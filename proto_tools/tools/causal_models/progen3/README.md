@@ -41,7 +41,7 @@ This tool performs de novo protein design, generating novel sequences that resem
 
 ### ProGen3 Scoring (`progen3-score`)
 
-Scores existing protein sequences under ProGen3 using bidirectional likelihood. For each sequence it runs both a forward (N→C) and a reverse (C→N) pass, averages the per-position log-likelihoods into a single bidirectional value, and aggregates these into a log-likelihood, an average log-likelihood per residue, and a perplexity. It also exposes the forward, reverse, and bidirectional per-position values, and optionally the per-position logits.
+Scores existing protein sequences under ProGen3 using bidirectional likelihood. For each sequence it runs both a forward (N→C) and a reverse (C→N) pass. Following upstream `ProGen3Scorer`, each pass averages the log-likelihood of every predicted token (the direction token, the residues, the closing direction token, and the end token), and the two passes are averaged into a log-likelihood, an average log-likelihood, and a perplexity. It also exposes each residue's forward, reverse, and bidirectional log-likelihood, and optionally the per-position logits.
 
 #### Applications
 
@@ -49,7 +49,7 @@ This tool gives a zero-shot measure of how consistent a protein sequence is with
 
 #### Usage Tips
 
-- **Scores are bidirectional, not a single-direction log-likelihood.** The reported `log_likelihood`, `avg_log_likelihood`, and `perplexity` are derived from the averaged forward and reverse per-position values, so they are not directly comparable to a one-directional model's scores.
+- **Scores are bidirectional, not a single-direction log-likelihood.** The reported `log_likelihood`, `avg_log_likelihood`, and `perplexity` average the forward and reverse passes and include the direction and end tokens, as upstream does, so they are not directly comparable to a one-directional model's scores. The per-position values cover residues only, so their mean differs slightly from `avg_log_likelihood`.
 - **Compare length-normalized scores within one checkpoint.** Total `log_likelihood` scales with sequence length, so use `perplexity` or `avg_log_likelihood` when comparing sequences of different lengths. Different checkpoints learn different distributions that are not calibrated to a common scale, so scores from different `model_checkpoint` values are hard to compare directly. A lower perplexity means the sequence is more consistent with that checkpoint's training distribution.
 - **`return_logits` defaults to `False`.** Leave it off unless you need the per-position distributions, since the logits tensor is large (sequence length by the token vocabulary).
 
