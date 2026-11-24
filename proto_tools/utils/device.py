@@ -64,8 +64,15 @@ def is_exclusive_process_mode() -> bool:
     return any(m == "Exclusive_Process" for m in get_gpu_compute_modes())
 
 
-# cuInit / "No visible GPU devices" — a CUDA context cannot be acquired (typically a device-handoff race).
-_GPU_ACQUISITION_ERROR_SIGNATURES = ("no visible gpu devices", "failed call to cuinit")
+# CUDA context acquisition failed; JAX may cache the failure in this worker.
+# Retire it before a later dispatch, without suppressing the original error or retrying indefinitely.
+_GPU_ACQUISITION_ERROR_SIGNATURES = (
+    "no visible gpu devices",
+    "failed call to cuinit",
+    "cuda_error_device_unavailable",
+    "cuda-capable device(s) is/are busy or unavailable",
+    "no supported devices found for platform cuda",
+)
 
 # Runtime faults of this family destroy the CUDA context rather than only the operation that raised:
 # device-side asserts, illegal memory accesses, misaligned addresses, unspecified launch failures.

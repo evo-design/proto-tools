@@ -1716,10 +1716,16 @@ def _build_error_worker(error_message: str) -> PersistentWorker:
     return worker
 
 
-def test_send_stops_worker_on_gpu_acquisition_error():
+@pytest.mark.parametrize("error_message", [
+    "Unable to initialize backend 'cuda': No visible GPU devices.",
+    "CUDA_ERROR_DEVICE_UNAVAILABLE: CUDA-capable device(s) is/are busy or unavailable",
+    "CUDA-capable device(s) is/are busy or unavailable",
+    "Unable to initialize backend 'cuda': INTERNAL: no supported devices found for platform CUDA",
+])
+def test_send_stops_worker_on_gpu_acquisition_error(error_message):
     """A GPU context-acquisition error tears the worker down so the next dispatch cold-starts fresh."""
-    worker = _build_error_worker("Unable to initialize backend 'cuda': No visible GPU devices.")
-    with pytest.raises(RuntimeError, match="No visible GPU devices"):
+    worker = _build_error_worker(error_message)
+    with pytest.raises(RuntimeError, match="worker error"):
         worker.send({"op": "x"})
     worker.stop.assert_called_once()
 
