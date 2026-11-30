@@ -266,14 +266,19 @@ def test_noise_line_before_real_header_still_returns_result(noise_then_result_sc
         worker.stop()
 
 
-@pytest.mark.timeout(20)
 @pytest.mark.parametrize("timeout", [10, None], ids=["deadline", "blocking"])
 def test_unterminated_native_output_does_not_swallow_the_response(unterminated_noise_script: Path, timeout):
     """Native stdout without a trailing newline must not prefix the response header and hide it."""
     worker = _make_worker(unterminated_noise_script)
+    results: list[dict] = []
+    # A thread bounds the blocking read, which a regression would otherwise hang forever.
+    caller = threading.Thread(
+        target=lambda: results.extend(worker.send({"v": v}, timeout=timeout) for v in (7, 8)), daemon=True
+    )
     try:
-        assert worker.send({"v": 7}, timeout=timeout) == {"echo": {"v": 7}}
-        assert worker.send({"v": 8}, timeout=timeout) == {"echo": {"v": 8}}
+        caller.start()
+        caller.join(15)
+        assert results == [{"echo": {"v": 7}}, {"echo": {"v": 8}}]
     finally:
         worker.stop()
 
