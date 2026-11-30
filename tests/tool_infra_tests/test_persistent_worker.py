@@ -166,6 +166,22 @@ def noise_then_result_script(tmp_path: Path) -> Path:
     return script
 
 
+@pytest.fixture
+def unterminated_noise_script(tmp_path: Path) -> Path:
+    """Writes a partial line to RAW fd 1 and returns, as Vina's energy table does at verbosity 2."""
+    script = tmp_path / "unterminated_noise.py"
+    script.write_text(
+        textwrap.dedent("""\
+        import os
+
+        def dispatch(input_dict):
+            os.write(1, b"Flex   - Receptor              : 0.00")  # no trailing newline
+            return {"echo": input_dict}
+        """)
+    )
+    return script
+
+
 def _make_worker(script_path: Path, verbose: int = 0) -> PersistentWorker:
     """Create a PersistentWorker using the current Python (no venv needed)."""
     # Use the current Python's directory as a fake venv
@@ -246,6 +262,18 @@ def test_noise_line_before_real_header_still_returns_result(noise_then_result_sc
     worker = _make_worker(noise_then_result_script)
     try:
         assert worker.send({"v": 7}, timeout=10) == {"echo": {"v": 7}}
+    finally:
+        worker.stop()
+
+
+@pytest.mark.timeout(20)
+@pytest.mark.parametrize("timeout", [10, None], ids=["deadline", "blocking"])
+def test_unterminated_native_output_does_not_swallow_the_response(unterminated_noise_script: Path, timeout):
+    """Native stdout without a trailing newline must not prefix the response header and hide it."""
+    worker = _make_worker(unterminated_noise_script)
+    try:
+        assert worker.send({"v": 7}, timeout=timeout) == {"echo": {"v": 7}}
+        assert worker.send({"v": 8}, timeout=timeout) == {"echo": {"v": 8}}
     finally:
         worker.stop()
 
@@ -627,25 +655,18 @@ def test_send_kills_worker_on_stale_frame(tmp_path: Path):
     """Mismatched-id raises AND kills the worker; the next dispatch must spawn fresh.
 
     Simulates the production scenario where an upstream-cancelled prior ``send()`` left
-    a stale response in the pipe. The script writes a stale PROTO_LENGTH frame via
-    ``sys.__stdout__`` ahead of the real reply — same byte layout the subprocess
-    produces when it finishes after the parent has unwound out of a cancelled call.
+    a stale response in the pipe: a request is queued that the parent never reads the
+    reply to, so that reply arrives ahead of the next call's.
     """
     script = tmp_path / "stale.py"
-    script.write_text(
-        textwrap.dedent("""\
-        import json, sys
-
-        def dispatch(input_dict):
-            body = json.dumps({"id": "deadbeef", "result": {"data": "stale"}}, separators=(",", ":"))
-            sys.__stdout__.write(f"PROTO_LENGTH:{len(body)}\\n{body}")
-            sys.__stdout__.flush()
-            return {"data": "real"}
-        """)
-    )
+    script.write_text("def dispatch(input_dict):\n    return {'data': 'real'}\n")
 
     worker = _make_worker(script)
     try:
+        worker.start()
+        assert worker._process is not None and worker._process.stdin is not None
+        worker._process.stdin.write(json.dumps({"id": "deadbeef", "input": {}}) + "\n")
+        worker._process.stdin.flush()
         with pytest.raises(RuntimeError, match="mismatched id"):
             worker.send({"x": 1})
         assert not worker.alive
