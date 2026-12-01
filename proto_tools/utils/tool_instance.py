@@ -391,7 +391,7 @@ def _run_setup_script(
     verbose = os.environ.get("PROTO_ENV_VERBOSE") == "1"
     mirror_dir = os.environ.get("PROTO_ENV_LOG_DIR")
 
-    # Its own process group, so an interrupted caller can stop setup.sh and every installer it started
+    # A separate process group, so an interrupted caller can stop setup.sh and every installer it started
     proc = subprocess.Popen(
         ["bash", str(setup_script)],
         cwd=cwd,
