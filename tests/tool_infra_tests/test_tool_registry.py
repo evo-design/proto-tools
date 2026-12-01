@@ -756,8 +756,8 @@ def test_tool_registry_list_gpu_tools(clean_registry):
     assert {s.key for s in cpu_tools} == {"cpu-1"}
 
 
-def test_tool_registry_list_local_cpu_tools(clean_registry, tmp_path):
-    """list_local_cpu_tools returns tools with no GPU and no standalone env."""
+def test_tool_registry_list_in_process_tools(clean_registry, tmp_path):
+    """list_in_process_tools returns tools with no GPU and no standalone env."""
 
     @clean_registry.register(
         key="gpu-tool",
@@ -803,12 +803,12 @@ def test_tool_registry_list_local_cpu_tools(clean_registry, tmp_path):
     spec_standalone = clean_registry.get("cpu-standalone")
     spec_standalone.source_file = fake_dir / "cpu_standalone.py"
 
-    local_cpu = clean_registry.list_local_cpu_tools()
-    assert {spec.key for spec in local_cpu} == {"cpu-inline"}
+    in_process = clean_registry.list_in_process_tools()
+    assert {spec.key for spec in in_process} == {"cpu-inline"}
 
-    assert clean_registry.get("cpu-inline").local_cpu is True
-    assert clean_registry.get("gpu-tool").local_cpu is False
-    assert spec_standalone.local_cpu is False
+    assert clean_registry.get("cpu-inline").in_process is True
+    assert clean_registry.get("gpu-tool").in_process is False
+    assert spec_standalone.in_process is False
 
 
 def _register_and_run(registry, key, func):
