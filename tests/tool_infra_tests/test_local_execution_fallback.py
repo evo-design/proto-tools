@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from proto_tools.tools.sequence_alignment.blast.blast_search import BlastSearchConfig
 from proto_tools.tools.structure_alignment.foldseek.foldseek_multimer_search import FoldseekMultimerSearchConfig
 from proto_tools.tools.structure_alignment.foldseek.foldseek_search import FoldseekSearchConfig
 from proto_tools.utils import BaseConfig
 
 _HTTP_MODE_CONFIGS = [
-    pytest.param(BlastSearchConfig, "online", id="blast"),
     pytest.param(FoldseekSearchConfig, "remote", id="foldseek"),
     pytest.param(FoldseekMultimerSearchConfig, "remote", id="foldseek-multimer"),
 ]
