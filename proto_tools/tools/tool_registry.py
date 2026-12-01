@@ -182,21 +182,6 @@ def _packaged_toolkit_names() -> dict[str, Path]:
     }
 
 
-def _has_deployment(key: str) -> bool:
-    """Whether a deployment is written for ``key``.
-
-    Read from the generated dispatch table, which is the repository's record of what any remote
-    backend can serve. A tool absent from it has no deployment for either device, so asking one to
-    run it could only fail. Only consulted for local_cpu tools, where running here is always a valid
-    answer; every other tool still gets the backend's own error if it is not deployed.
-    """
-    try:
-        from proto_tools.modal.tool_map import TOOL_MAP
-    except Exception:  # a client without the Modal extra still dispatches; treat as "no deployment"
-        return False
-    return key in TOOL_MAP
-
-
 # ---------------------------------------------------------------------------
 # Parallel iterable-field helpers
 #
@@ -811,9 +796,9 @@ class ToolSpec(BaseModel):
         description=(
             "Why this tool can never run on a remote device, or None if it can. A static property "
             "of the tool, so a catalogue can list what is deployable without constructing a config. "
-            "Required on every local_cpu tool. Setting it always means 'never deploy this', and for "
-            "a tool that is not local_cpu it also refuses remote dispatch; a local_cpu tool is "
-            "short-circuited to in-process before that refusal is reached, so for those it is a "
+            "Required on every in_process tool. Setting it always means 'never deploy this', and for "
+            "a tool that is not in_process it also refuses remote dispatch; an in_process tool runs "
+            "in the main process before that refusal is reached, so for those it is a "
             "declaration rather than a gate. For a refusal that depends on how the tool is "
             "configured, override BaseConfig.remote_unsupported_reason instead."
         ),
@@ -860,6 +845,22 @@ class ToolSpec(BaseModel):
         return self.source_file.parent
 
     @property
+    def has_deployment(self) -> bool:
+        """Whether a remote deployment is written for this tool.
+
+        Read from the generated dispatch table (``proto_tools.modal.tool_map.TOOL_MAP``), the
+        repository's record of what a remote device can serve. This says a deployment is
+        *written*, not that it is deployed in any particular workspace; that needs a call to the
+        workspace itself. A tool without one can still answer a remote device if it is
+        ``in_process``, since it then runs in the main process.
+        """
+        try:
+            from proto_tools.modal.tool_map import TOOL_MAP
+        except Exception:  # a client without the Modal extra still dispatches; treat as "no deployment"
+            return False
+        return self.key in TOOL_MAP
+
+    @property
     def is_external(self) -> bool:
         """Whether this tool is defined outside ``proto_tools/tools/``.
 
@@ -881,14 +882,15 @@ class ToolSpec(BaseModel):
         return (self.toolkit_dir / "standalone").is_dir()
 
     @property
-    def local_cpu(self) -> bool:
-        """Whether this tool runs trivially in-process on CPU.
+    def in_process(self) -> bool:
+        """Whether this tool runs in the main process.
 
-        ``True`` iff ``uses_gpu=False`` and ``has_standalone_env=False``, meaning there is
-        nothing to accelerate and nothing to build. Every remote device is a no-op for these
-        tools, since a worker can offer them nothing the calling process cannot. Opt out by
-        giving the tool a ``standalone/`` directory, which is why the CPU tools that are
-        deployed remotely are excluded: that environment is what makes remote worthwhile.
+        ``True`` iff ``uses_gpu=False`` and ``has_standalone_env=False``: there is nothing to
+        accelerate and no isolated environment to build, so the tool runs in the main process
+        instead of a worker subprocess. A remote device offers it nothing the main process
+        cannot, except a share of a large batch where a deployment exists. Opt out by giving
+        the tool a ``standalone/`` directory, which is why the CPU tools that are deployed
+        remotely are excluded: that environment is what makes remote worthwhile.
         """
         return not self.uses_gpu and not self.has_standalone_env
 
@@ -1297,12 +1299,12 @@ class ToolRegistry:
 
                     if is_remote_device(device_str):
                         # --- Nothing to offload ---
-                        # A local_cpu tool has no GPU and no environment, so a worker can only help
-                        # it by taking a share of a large batch. That is worth a round trip for some
+                        # An in_process tool runs in the main process, so a worker can only help it
+                        # by taking a share of a large batch. That is worth a round trip for some
                         # of them and not others, so the deciding question is whether one was
                         # deployed — not whether the tool could run here. Where none exists the call
-                        # runs in-process rather than failing, since it always can.
-                        if spec is not None and spec.local_cpu and not _has_deployment(key):
+                        # runs in the main process rather than failing, since it always can.
+                        if spec is not None and spec.in_process and not spec.has_deployment:
                             logger.debug(
                                 "Tool %s: device=%r has no deployment and needs none; running in-process",
                                 key,
@@ -1928,9 +1930,9 @@ class ToolRegistry:
         return [spec for spec in cls._registry.values() if not spec.uses_gpu]
 
     @classmethod
-    def list_local_cpu_tools(cls) -> list[ToolSpec]:
-        """List all registered tools that run trivially in-process on CPU (no GPU, no standalone env)."""
-        return [spec for spec in cls._registry.values() if spec.local_cpu]
+    def list_in_process_tools(cls) -> list[ToolSpec]:
+        """List all registered tools that run in the main process (no GPU, no standalone env)."""
+        return [spec for spec in cls._registry.values() if spec.in_process]
 
     @classmethod
     def list_categories(cls) -> list[str]:

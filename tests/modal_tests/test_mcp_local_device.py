@@ -7,7 +7,7 @@ import pytest
 from proto_tools.mcp.device import DeviceUnavailableError, is_remote, resolve_device
 from proto_tools.tools import ToolRegistry
 
-# local_only, not local_cpu, and overriding neither config hook — the combination that used to
+# local_only, not in_process, and overriding neither config hook — the combination that used to
 # reach a container and come back asking for a deployment that will never exist.
 _LOCAL_ONLY_TOOL = "pyhmmer-hmmscan"
 
@@ -89,8 +89,8 @@ def test_a_deployed_tool_is_still_dispatched(monkeypatch) -> None:
     assert result["ok"] is False
 
 
-def test_a_deployed_local_cpu_tool_is_not_flagged_as_running_here() -> None:
-    """local_cpu means a deployment is optional, not absent — two of them have one.
+def test_a_deployed_in_process_tool_is_not_flagged_as_running_here() -> None:
+    """in_process means a deployment is optional, not absent — two of them have one.
 
     Reporting these as in-process would misstate where the call went, and would contradict the
     ``deployed`` flag sitting beside it.
@@ -101,7 +101,7 @@ def test_a_deployed_local_cpu_tool_is_not_flagged_as_running_here() -> None:
     assert not runs_in_process("structure-metrics")
 
 
-def test_an_undeployed_local_cpu_tool_is_flagged_as_running_here() -> None:
+def test_an_undeployed_in_process_tool_is_flagged_as_running_here() -> None:
     """With nothing to serve it, the wrapper runs it in-process and ran_on must say so."""
     from proto_tools.mcp.tools import runs_in_process
 

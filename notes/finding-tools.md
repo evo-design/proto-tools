@@ -69,12 +69,12 @@ ToolRegistry.list_by_category("masked_models")
 ToolRegistry.catalog()
 ToolRegistry.list_gpu_tools()
 ToolRegistry.list_cpu_tools()
-ToolRegistry.list_local_cpu_tools()
+ToolRegistry.list_in_process_tools()
 ```
 
 `ToolRegistry.list_all()` and related list methods return `ToolSpec` objects, not string keys. To test membership or build a set of tool names, use `{spec.key for spec in ToolRegistry.list_all()}`, and do not call `set(ToolRegistry.list_all())`, because `ToolSpec` objects are Pydantic models and are not hashable.
 
-Each `ToolSpec` carries structured metadata including registry key, label, category, description, device requirements, Pydantic input/config/output model classes, run function, iterable fields, cache behavior, and source path. `spec.toolkit_dir` is the directory of the defining file. `spec.is_external` is true when that file is outside `proto_tools/tools/` (a downstream package, a test file, or a notebook). External tools are registered when their module is imported, so they appear in `list_all()` only after that import. See `external-toolkits.md`.
+Each `ToolSpec` carries structured metadata including registry key, label, category, description, device requirements, Pydantic input/config/output model classes, run function, iterable fields, cache behavior, and source path. `spec.in_process` is true when the tool runs in the main process: it uses no GPU and has no `standalone/` environment, so a call naming a remote device runs in the main process unless a deployment exists to fan a large batch out. `spec.has_deployment` is true when a remote deployment is written for the tool in `proto_tools.modal.tool_map.TOOL_MAP`; it does not say whether that deployment is live in a given workspace. `spec.local_only` is the reason a tool may never run remotely, or `None`. `spec.toolkit_dir` is the directory of the defining file. `spec.is_external` is true when that file is outside `proto_tools/tools/` (a downstream package, a test file, or a notebook). External tools are registered when their module is imported, so they appear in `list_all()` only after that import. See `external-toolkits.md`.
 
 ## Documentation Extraction
 
