@@ -192,7 +192,7 @@ _UNSET = "<unset>"
 
 # Per toolkit, the reload fields a tool may leave undeclared without replacing a live worker. Add one
 # only after checking that omitting it cannot change the model that tool gets, since whether the worker
-# already holds the right model is a property of its own cache, which this layer cannot see. A field
+# already holds the right model is a property of the worker's cache, which this layer cannot see. A field
 # every tool declares needs no entry: those values are always compared.
 _SHARED_RELOAD_FIELDS: dict[str, frozenset[str]] = {
     # The worker keys its model on ``(model_checkpoint, lm_dropout)`` and every tool sends both, so it
@@ -259,7 +259,7 @@ def _dispatch_pins_worker() -> bool:
     True when the tool declares ``pin_visible_devices``, or when it is a GPU tool on a host whose
     GPUs are in Exclusive_Process mode (``DeviceManager.pins_gpu_workers``). Read from the
     ``@tool`` wrapper's invocation, so direct ``ToolInstance.run`` calls with no invocation keep
-    their own setting.
+    the instance's setting.
     """
     invocation = _current_tool_invocation.get() or {}
     if invocation.get("pin_visible_devices"):
@@ -280,7 +280,7 @@ def _local_visible_device(device: str) -> str:
 
 # Overlay of toolkit -> ToolInstance used by _auto_persist_scope. Checked by
 # dispatch() Path 2 BEFORE the shared cache. ContextVar-backed so two
-# concurrent callers each with their own instance don't cross-contaminate.
+# concurrent callers each with a separate instance don't cross-contaminate.
 _auto_persist_overlay: contextvars.ContextVar[dict[str, "ToolInstance"] | None] = contextvars.ContextVar(
     "_auto_persist_overlay", default=None
 )
@@ -740,7 +740,7 @@ class ToolInstance:
                     "will NOT be automatically used by tool calls and "
                     "must be explicitly specified — pass instance=<this "
                     "instance> to run_*() calls, or use instance_name= "
-                    "to give it a unique cache key. It runs its own worker, "
+                    "to give it a unique cache key. It runs a separate worker, "
                     "so unless GPU sharing is enabled it evicts the cached "
                     "instance's worker from a GPU they both want.",
                     toolkit,
@@ -793,7 +793,7 @@ class ToolInstance:
                 run_esmfold(inputs3, config)  # reuses cached
             # everything cleaned up on exit
 
-        Nestable — each ``persist()`` block gets its own scope.
+        Nestable — each ``persist()`` block gets a separate scope.
         Thread-safe — persist mode is per-thread (uses contextvars).
         """
         token = _persist_mode.set(True)
@@ -1148,7 +1148,7 @@ class ToolInstance:
     def _device_manager_name(self) -> str:
         """Return the name of this instance's DeviceManager allocation, fixing it on first use.
 
-        An instance owns at most one worker process, so it gets its own allocation record: its
+        An instance owns at most one worker process, so it gets a dedicated allocation record: its
         cache key when it has one, otherwise a unique ``<toolkit>#<n>``. Falling back to the
         toolkit name would let an uncached instance (a nested ``persist_tool``, a direct
         ``ToolInstance(toolkit)``) share a cached instance's record. DeviceManager would then
@@ -1272,8 +1272,8 @@ class ToolInstance:
         Args:
             reload_params (dict[str, Any]): Current reload_on_change field values.
 
-        Each unique set of reload_on_change values (e.g., model_name) gets its
-        own marker, so switching to a new checkpoint triggers the warmup timeout.
+        Each unique set of reload_on_change values (e.g., model_name) gets a
+        separate marker, so switching to a new checkpoint triggers the warmup timeout.
         """
         key = hashlib.sha256(json.dumps(reload_params, sort_keys=True, default=str).encode()).hexdigest()[:12]
         return self.env_path / f".warmup_complete_{key}"
@@ -1607,7 +1607,7 @@ class ToolInstance:
             effective_timeout = self._apply_warmup_timeout(timeout)
 
             # Show a spinner only when no tool-level progress bar is active
-            # (tools like ESMFold create their own bar for batch iteration)
+            # (tools like ESMFold show a bar for batch iteration)
             show_spinner = not has_active_progress_bar()
             display_name = get_current_tool_function() or self.toolkit
             pbar = progress_bar(
@@ -1631,7 +1631,7 @@ class ToolInstance:
                     bufsize=1,  # line-buffered so the drain thread sees lines promptly
                     stdout=None if inherit_stdout else subprocess.DEVNULL,
                     stderr=subprocess.PIPE,  # always PIPE so the drain thread can demux tagged JSON
-                    start_new_session=True,  # own process group so timeouts can SIGKILL grandchildren
+                    start_new_session=True,  # separate process group so timeouts can SIGKILL grandchildren
                 )
                 assert proc.stderr is not None  # PIPE guarantees this
                 drain_thread = threading.Thread(
@@ -2314,7 +2314,7 @@ class ToolInstance:
 
         The persistent worker is protected by ``_prepend_helpers_dir_to_sys_path``, but
         ``_run_oneshot`` execs the script directly with no bootstrap, so CPython pins
-        ``sys.path[0]`` to the script's own directory and a leftover copy there outranks the
+        ``sys.path[0]`` to the script's directory and a leftover copy there outranks the
         published one. One-shot is the default path for a plain ``run_*()`` call, so the
         leftovers have to go rather than be out-ranked.
 
@@ -2525,7 +2525,7 @@ class ToolInstance:
         """Return a user override standalone dir from ``PROTO_<TOOLKIT>_STANDALONE_DIR``.
 
         The variable lets a user replace a tool's packaged ``standalone/`` env
-        definition with their own editable copy (see ``proto-tools
+        definition with an editable copy (see ``proto-tools
         eject-standalone``), e.g. to patch ``setup.sh`` for a specific cluster or
         project. Returns ``None`` when the variable is unset.
 
@@ -2925,7 +2925,7 @@ class ToolInstance:
         return None
 
     # Object-store and transfer errors that indicate an incomplete clone rather
-    # than a bad package. Paired with uv's own wrapper text so a tool that runs
+    # than a bad package. Paired with the wrapper text uv adds so a tool that runs
     # git itself does not get pointed at uv's cache.
     _GIT_CACHE_CORRUPTION_SIGNATURES: ClassVar[tuple[str, ...]] = (
         "unable to read tree",
@@ -2947,7 +2947,7 @@ class ToolInstance:
         at the package rather than at the cache.
 
         Returns an empty string unless the output carries both a git
-        object-store error and uv's own git wrapper text.
+        object-store error and the git wrapper text uv adds.
         """
         if not output or not any(sig in output for sig in ToolInstance._GIT_CACHE_CORRUPTION_SIGNATURES):
             return ""
@@ -3121,7 +3121,7 @@ class ToolInstance:
                     shutil.rmtree(self.env_path, ignore_errors=True)
                     previous.rename(self.env_path)
                 except OSError:
-                    # The build's own error is the one to raise; the next rebuild restores or replaces the kept env
+                    # The build's error is the one to raise; the next rebuild restores or replaces the kept env
                     logger.error(
                         "Could not restore the previous %s environment, which stays at %s",
                         self.toolkit,
