@@ -204,6 +204,8 @@ When `ToolInstance._create_env()` runs `standalone/setup.sh` to build a tool's v
 
 Regardless of either flag, the combined output is always written to `<env_path>/setup.log` during setup, so you can inspect it after the fact from any env that still has its files on disk.
 
+A working env whose setup files changed (or that was built without a GPU and now sees one) is moved to `<env_path>.previous` while it rebuilds. If the rebuild fails, the working env is restored and the failure is recorded in it: the failed build's log is kept as `<env_path>/failed_setup.log`, and STATUS.txt gains `Last failed rebuild`, `Last failed setup hash`, `Last failed error` and `Last failed log` lines. The next session that rebuilds with the same setup files warns that they previously failed. A successful rebuild starts from a fresh env, so both are dropped.
+
 Both variables default to off, so setup output stays quiet unless a caller opts in. See `tests/tool_infra_tests/test_tool_instance.py::test_run_setup_script_*` for the behavior contract.
 
 ## Overriding a tool's standalone env (`PROTO_<TOOLKIT>_STANDALONE_DIR`)

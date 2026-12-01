@@ -159,6 +159,22 @@ def _is_transient_os_error(exc: BaseException) -> bool:
     return False
 
 
+def _status_field(status: str, name: str) -> str | None:
+    """Return the value of the first ``name: value`` line in a STATUS.txt.
+
+    Matches whole line prefixes, so ``Setup hash`` never matches ``Last failed setup hash``.
+
+    Args:
+        status (str): The STATUS.txt contents.
+        name (str): The field name, without the colon.
+
+    Returns:
+        str | None: The stripped value, or None when the field is absent.
+    """
+    prefix = f"{name}:"
+    return next((line[len(prefix) :].strip() for line in status.splitlines() if line.startswith(prefix)), None)
+
+
 def _device_change_needed(current: str, requested: str) -> bool:
     """Whether a worker on ``current`` must move to satisfy ``requested`` (auto/equivalent device forms = no move)."""
     if not requested:
@@ -937,11 +953,22 @@ class ToolInstance:
                 if status_file.exists():
                     status = status_file.read_text()
                     if status.startswith("SUCCESS"):
+                        current_hash = self._setup_hash()
                         # With unchanged setup files, the env is being set up again for its weights
-                        unchanged = f"Setup hash: {self._setup_hash()}" in status
+                        unchanged = _status_field(status, "Setup hash") == current_hash
                         problem = weights_problem(self.env_path) if unchanged else None
+                        # A rebuild that failed with these setup files was recorded when the working env was restored
+                        if _status_field(status, "Last failed setup hash") == current_hash:
+                            logger.warning(
+                                "'%s' previously failed to rebuild with the same setup files (hash=%s): %s. "
+                                "Retrying; the failed build's log is at %s",
+                                self.toolkit,
+                                current_hash,
+                                _status_field(status, "Last failed error"),
+                                _status_field(status, "Last failed log"),
+                            )
                         # A CPU build being rebuilt for the GPU is reported by _create_env, which every rebuild runs
-                        if unchanged and self._built_without_gpu_now_visible(status):
+                        elif unchanged and self._built_without_gpu_now_visible(status):
                             pass
                         elif problem is not None:
                             logger.info(
@@ -956,7 +983,7 @@ class ToolInstance:
                             )
                     elif status.startswith("FAILED"):
                         current_hash = self._setup_hash()
-                        if f"Setup hash: {current_hash}" in status:
+                        if _status_field(status, "Setup hash") == current_hash:
                             summary = self._failure_summary()
                             hint = f": {summary}" if summary else ""
                             logger.warning(
@@ -2978,10 +3005,7 @@ class ToolInstance:
 
         if detect_compute_environment()["DETECTED_COMPUTE_PLATFORM"] != "cuda":
             return False
-        recorded = next(
-            (line.split(":", 1)[1].strip() for line in status.splitlines() if line.startswith("Compute platform:")),
-            None,
-        )
+        recorded = _status_field(status, "Compute platform")
         if recorded is not None:
             stale = recorded == "cpu"
         else:
@@ -3010,8 +3034,7 @@ class ToolInstance:
             if result.returncode != 0:
                 return False
             # Compare stored hash to current setup files
-            current_hash = self._setup_hash()
-            if f"Setup hash: {current_hash}" not in status:
+            if _status_field(status, "Setup hash") != self._setup_hash():
                 return False
             if self._built_without_gpu_now_visible(status):
                 return False
@@ -3066,8 +3089,9 @@ class ToolInstance:
         """Create (or rebuild) the tool's isolated environment.
 
         A previously working env (STATUS ``SUCCESS``) is moved aside while the new one builds and is
-        restored if the build fails, so a failed rebuild never destroys the last working env. Any
-        other existing env is removed.
+        restored if the build fails, so a failed rebuild never destroys the last working env. The restored
+        env's STATUS.txt records the failure (see :meth:`_record_failed_rebuild`). Any other existing env is
+        removed.
         """
         previous = self.env_path.with_name(f"{self.env_path.name}.previous")
         if self.env_path.exists() and not self._is_env_ok():
@@ -3087,13 +3111,51 @@ class ToolInstance:
                 shutil.rmtree(self.env_path)
         try:
             self._build_env()
-        except BaseException:
+        except BaseException as exc:
             if previous.exists():
+                # An interrupted build says nothing about the setup files, so only a real failure is recorded
+                if isinstance(exc, Exception):
+                    with suppress(OSError):
+                        self._record_failed_rebuild(previous, exc)
                 logger.warning("Rebuild of %s failed; restoring the previous environment", self.toolkit)
                 shutil.rmtree(self.env_path, ignore_errors=True)
                 previous.rename(self.env_path)
             raise
         shutil.rmtree(previous, ignore_errors=True)
+
+    def _record_failed_rebuild(self, previous: Path, exc: Exception) -> None:
+        """Record a failed rebuild in the working env at ``previous`` before it is restored.
+
+        The failed build's ``setup.log`` is kept as ``failed_setup.log``, and ``Last failed`` lines replace any
+        earlier ones in STATUS.txt. A later successful rebuild writes a fresh env, which drops both.
+
+        Args:
+            previous (Path): The working env, moved aside while the rebuild ran.
+            exc (Exception): What the rebuild raised.
+        """
+        restored_log = self.env_path / "failed_setup.log"
+        (previous / restored_log.name).unlink(missing_ok=True)
+        log_line: list[str] = []
+        with suppress(OSError):
+            shutil.copy2(self.env_path / "setup.log", previous / restored_log.name)
+            log_line = [f"Last failed log: {restored_log}"]
+        # The last line of the build's output usually names the error
+        detail = self._build_failures.get(self.toolkit) or str(exc)
+        error = next((line.strip() for line in reversed(detail.splitlines()) if line.strip()), type(exc).__name__)
+        status_file = previous / "STATUS.txt"
+        kept = [line for line in status_file.read_text().splitlines() if not line.startswith("Last failed ")]
+        status_file.write_text(
+            "\n".join(
+                [
+                    *kept,
+                    f"Last failed rebuild: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}",
+                    f"Last failed setup hash: {self._setup_hash()}",
+                    f"Last failed error: {error[:200]}",
+                    *log_line,
+                ]
+            )
+            + "\n"
+        )
 
     def _build_env(self) -> None:
         """Build the tool's environment at ``env_path``.

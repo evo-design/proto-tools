@@ -1418,8 +1418,12 @@ def _rebuild_case(tmp_path: Path, setup_returncode: int) -> ToolInstance:
     (tmp_path / "python_version.txt").write_text("default: 3.12\n")
     inst._tool_env_vars = {"passthrough": [], "set": [], "no_passthrough": []}
     inst.env_path.mkdir()
-    (inst.env_path / "STATUS.txt").write_text("SUCCESS\nSetup hash: old\n")
+    (inst.env_path / "STATUS.txt").write_text("SUCCESS\nSetup hash: old\nLast failed setup hash: earlier\n")
     (inst.env_path / "marker").write_text("working env")
+
+    def run_setup(*args, log_path: Path, **kwargs):
+        log_path.write_text("setup output\nthe real error\n")
+        return setup_returncode, "setup output\nthe real error\n"
 
     with (
         patch.object(inst, "_is_env_ok", return_value=False),
@@ -1429,7 +1433,7 @@ def _rebuild_case(tmp_path: Path, setup_returncode: int) -> ToolInstance:
             "proto_tools.utils.tool_instance.subprocess.run",
             side_effect=lambda *a, **k: inst.env_path.mkdir(parents=True, exist_ok=True),
         ),
-        patch("proto_tools.utils.tool_instance._run_setup_script", return_value=(setup_returncode, "setup output")),
+        patch("proto_tools.utils.tool_instance._run_setup_script", side_effect=run_setup),
     ):
         if setup_returncode:
             with pytest.raises(RuntimeError, match=r"setup\.sh failed"):
@@ -1440,10 +1444,16 @@ def _rebuild_case(tmp_path: Path, setup_returncode: int) -> ToolInstance:
 
 
 def test_failed_rebuild_restores_previous_env(tmp_path: Path):
-    """A rebuild that fails puts the previously working env back instead of leaving it deleted."""
+    """A rebuild that fails puts the previously working env back, recording why the rebuild failed."""
     inst = _rebuild_case(tmp_path, setup_returncode=1)
     assert (inst.env_path / "marker").read_text() == "working env"
-    assert (inst.env_path / "STATUS.txt").read_text().startswith("SUCCESS")
+    status = (inst.env_path / "STATUS.txt").read_text()
+    assert status.startswith("SUCCESS\nSetup hash: old\n")
+    assert "earlier" not in status, "the newest failure replaces the record of an earlier one"
+    assert f"Last failed setup hash: {inst._setup_hash()}\n" in status
+    assert "Last failed error: the real error\n" in status
+    assert f"Last failed log: {inst.env_path / 'failed_setup.log'}\n" in status
+    assert (inst.env_path / "failed_setup.log").read_text() == "setup output\nthe real error\n"
     assert not (tmp_path / "fake_env.previous").exists()
 
 
@@ -1451,7 +1461,9 @@ def test_successful_rebuild_discards_previous_env(tmp_path: Path):
     """After a rebuild succeeds, the moved-aside env is deleted and the new env is in place."""
     inst = _rebuild_case(tmp_path, setup_returncode=0)
     assert not (inst.env_path / "marker").exists()
-    assert "Setup hash: old" not in (inst.env_path / "STATUS.txt").read_text()
+    status = (inst.env_path / "STATUS.txt").read_text()
+    assert "Setup hash: old" not in status
+    assert "Last failed" not in status
     assert not (tmp_path / "fake_env.previous").exists()
 
 
@@ -1633,8 +1645,15 @@ def test_purged_weights_rebuild_the_env(tmp_path: Path, monkeypatch, caplog):
     assert "Setting up esm2 again to download its weights: 1 weight file(s) are missing" in caplog.text
 
 
-def test_success_status_with_stale_hash_rebuilds(tmp_path: Path, caplog):
-    """A SUCCESS STATUS.txt with a stale hash triggers a rebuild."""
+@pytest.mark.parametrize(
+    ("failed_record", "expected"),
+    [
+        (False, "Setup files changed"),
+        (True, "previously failed to rebuild with the same setup files"),
+    ],
+)
+def test_success_status_with_stale_hash_rebuilds(tmp_path: Path, caplog, failed_record, expected):
+    """A SUCCESS STATUS.txt with a stale hash rebuilds, warning when these setup files already failed to."""
     inst = _make_fake_instance()
     inst._env_ready = False
     inst.env_path = tmp_path / "fake_env"
@@ -1642,14 +1661,16 @@ def test_success_status_with_stale_hash_rebuilds(tmp_path: Path, caplog):
     inst.setup_script = tmp_path / "setup.sh"
     inst.setup_script.write_text("#!/bin/bash\necho updated\n")
 
-    status_file = inst.env_path / "STATUS.txt"
-    status_file.write_text("SUCCESS\nSetup hash: 0000000000000000\n")
+    status = "SUCCESS\nSetup hash: 0000000000000000\n"
+    if failed_record:
+        status += f"Last failed setup hash: {inst._setup_hash()}\nLast failed error: boom\nLast failed log: /x.log\n"
+    (inst.env_path / "STATUS.txt").write_text(status)
 
     with patch.object(ToolInstance, "_create_env") as mock_create, caplog.at_level(logging.INFO):
         inst._ensure_env()
 
     mock_create.assert_called_once()
-    assert "Setup files changed" in caplog.text
+    assert expected in caplog.text
 
 
 # ── Setup hash tests ──────────────────────────────────────────────────────
