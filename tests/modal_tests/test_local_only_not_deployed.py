@@ -34,9 +34,7 @@ def real_tools() -> list[ToolSpec]:
 # Tools we deliberately do not host, though nothing stops them running remotely. This is a
 # statement about our own deployment, not about the tool: a caller with their own Modal workspace
 # can still deploy one, which is why these are not local_only.
-EXCEPTIONS: dict[str, str] = {
-    "blast-search": "The reference databases are far too large to host.",
-}
+EXCEPTIONS: dict[str, str] = {}
 
 
 def test_local_only_tools_have_no_deployment() -> None:

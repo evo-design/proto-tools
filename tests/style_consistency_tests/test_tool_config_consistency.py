@@ -206,3 +206,20 @@ def test_config_carries_its_tool_key(spec):
 
 
 # ── Fan-out granularity (max_chunk_size) ─────────────────────────────────────
+
+
+_EXAMPLE_CONFIG_KEYS = sorted(spec.key for spec in ToolRegistry.list_all() if spec.example_config is not None)
+
+
+@pytest.mark.parametrize("key", _EXAMPLE_CONFIG_KEYS)
+def test_example_config_builds_the_tools_config(key: str) -> None:
+    """A registered example config must name real fields with valid values.
+
+    Nothing else builds one unless the tool declares an outage, so a misspelled key would only
+    surface when someone runs the example.
+    """
+    spec = ToolRegistry.get(key)
+    try:
+        spec.config_model(**ToolRegistry.get_example_config(key))
+    except ValidationError as exc:
+        pytest.fail(f"{key}: example_config does not build {spec.config_model.__name__}: {exc}")

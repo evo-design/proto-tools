@@ -25,13 +25,13 @@ def test_batch_query_coverage_including_no_hits(monkeypatch, tmp_path, returned)
     inputs = blast_search.BlastSearchInput(query=str(path))
     config = blast_search.BlastSearchConfig()
     if returned == ["b", "a"]:
-        output = blast_search._online_search(inputs, config)
+        output = blast_search.run_blast_search(inputs, config)
         assert output.hits == []
         assert output.metadata["query_ids"] == returned
         assert output.metadata["query_length"] == 8
     else:
         with pytest.raises(ValueError, match="identifiers do not match"):
-            blast_search._online_search(inputs, config)
+            blast_search.run_blast_search(inputs, config)
     assert requests[0]["QUERY"] == ">a\nACGT\n>b\nTGCA\n"
 
 
@@ -42,5 +42,5 @@ def test_invalid_batch_rejected_before_submission(monkeypatch, tmp_path, fasta):
     calls = []
     monkeypatch.setattr(_online_client, "search_xml", lambda *args, **kwargs: calls.append(args))
     with pytest.raises(ValueError, match="requires"):
-        blast_search._online_search(blast_search.BlastSearchInput(query=str(path)), blast_search.BlastSearchConfig())
+        blast_search.run_blast_search(blast_search.BlastSearchInput(query=str(path)), blast_search.BlastSearchConfig())
     assert calls == []
