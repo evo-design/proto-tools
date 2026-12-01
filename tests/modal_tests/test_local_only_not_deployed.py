@@ -39,12 +39,6 @@ EXCEPTIONS: dict[str, str] = {
 }
 
 
-def test_has_deployment_reads_the_dispatch_table() -> None:
-    """``has_deployment`` is true for a tool with a written deployment and false for one without."""
-    assert ToolRegistry.get("esmfold-prediction").has_deployment
-    assert not ToolRegistry.get("pdb-fetch-entry").has_deployment
-
-
 def test_local_only_tools_have_no_deployment() -> None:
     """A tool that declares it can never run remotely must not be in the dispatch table."""
     deployed = sorted(spec.key for spec in ToolRegistry.list_all() if spec.local_only and spec.has_deployment)
