@@ -1407,8 +1407,8 @@ def test_failure_writes_status_and_raises(tmp_path: Path):
     assert f"uv={UV_VERSION}" in commands[0], "every setup.sh relies on the env being created with pinned uv"
 
 
-def _rebuild_case(tmp_path: Path, setup_returncode: int) -> ToolInstance:
-    """Rebuild a working env whose setup files changed, with setup.sh exiting ``setup_returncode``."""
+def _rebuild_case(tmp_path: Path, setup_returncode: int, raises: BaseException | None = None) -> ToolInstance:
+    """Rebuild a working env whose setup files changed, with setup.sh exiting ``setup_returncode`` or raising."""
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = "fake_tool"
     inst.device = "cpu"
@@ -1423,6 +1423,8 @@ def _rebuild_case(tmp_path: Path, setup_returncode: int) -> ToolInstance:
 
     def run_setup(*args, log_path: Path, **kwargs):
         log_path.write_text("setup output\nthe real error\n")
+        if raises is not None:
+            raise raises
         return setup_returncode, "setup output\nthe real error\n"
 
     with (
@@ -1435,7 +1437,10 @@ def _rebuild_case(tmp_path: Path, setup_returncode: int) -> ToolInstance:
         ),
         patch("proto_tools.utils.tool_instance._run_setup_script", side_effect=run_setup),
     ):
-        if setup_returncode:
+        if raises is not None:
+            with pytest.raises(type(raises)):
+                inst._create_env()
+        elif setup_returncode:
             with pytest.raises(RuntimeError, match=r"setup\.sh failed"):
                 inst._create_env()
         else:
@@ -1455,6 +1460,30 @@ def test_failed_rebuild_restores_previous_env(tmp_path: Path):
     assert f"Last failed log: {inst.env_path / 'failed_setup.log'}\n" in status
     assert (inst.env_path / "failed_setup.log").read_text() == "setup output\nthe real error\n"
     assert not (tmp_path / "fake_env.previous").exists()
+
+
+@pytest.mark.parametrize("raises", [KeyboardInterrupt(), OSError(errno.ETXTBSY, "Text file busy")])
+def test_interrupted_or_transient_rebuild_restores_without_recording(tmp_path: Path, raises: BaseException):
+    """An interrupt or a busy-file error restores the env but is not recorded as a failure of these setup files."""
+    inst = _rebuild_case(tmp_path, setup_returncode=1, raises=raises)
+    assert (inst.env_path / "marker").read_text() == "working env"
+    assert (inst.env_path / "STATUS.txt").read_text() == "SUCCESS\nSetup hash: old\nLast failed setup hash: earlier\n"
+    assert not (inst.env_path / "failed_setup.log").exists()
+
+
+def _rename_unless_restoring(src: Path, dst: Path) -> Path:
+    """Rename as usual, except refuse to move ``*.previous`` back, as a leftover file in the target would."""
+    if src.name.endswith(".previous"):
+        raise OSError(errno.ENOTEMPTY, "Directory not empty")
+    os.rename(src, dst)
+    return Path(dst)
+
+
+def test_failed_restore_raises_the_build_error(tmp_path: Path):
+    """When the working env cannot be moved back, the build's error is raised and the env is kept aside."""
+    with patch.object(Path, "rename", autospec=True, side_effect=_rename_unless_restoring):
+        _rebuild_case(tmp_path, setup_returncode=1)
+    assert (tmp_path / "fake_env.previous" / "marker").read_text() == "working env"
 
 
 def test_successful_rebuild_discards_previous_env(tmp_path: Path):

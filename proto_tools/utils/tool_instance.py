@@ -391,23 +391,32 @@ def _run_setup_script(
     verbose = os.environ.get("PROTO_ENV_VERBOSE") == "1"
     mirror_dir = os.environ.get("PROTO_ENV_LOG_DIR")
 
+    # Its own process group, so an interrupted caller can stop setup.sh and every installer it started
     proc = subprocess.Popen(
         ["bash", str(setup_script)],
         cwd=cwd,
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
+        start_new_session=True,
     )
     assert proc.stdout is not None  # stdout=PIPE guarantees this
 
-    with open(log_path, "wb") as log_file:
-        for line in iter(proc.stdout.readline, b""):
-            log_file.write(line)
-            log_file.flush()
-            if verbose:
-                sys.stderr.buffer.write(line)
-                sys.stderr.buffer.flush()
-    proc.wait()
+    try:
+        with open(log_path, "wb") as log_file:
+            for line in iter(proc.stdout.readline, b""):
+                log_file.write(line)
+                log_file.flush()
+                if verbose:
+                    sys.stderr.buffer.write(line)
+                    sys.stderr.buffer.flush()
+        proc.wait()
+    finally:
+        # Left running, it would keep installing into a folder the caller is about to delete or restore
+        if proc.poll() is None:
+            with suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
 
     if mirror_dir:
         mirror_path = Path(mirror_dir)
@@ -3103,13 +3112,22 @@ class ToolInstance:
             self._build_env()
         except BaseException as exc:
             if previous.exists():
-                # An interrupted build says nothing about the setup files, so only a real failure is recorded
-                if isinstance(exc, Exception):
+                # Interrupts and transient OS errors say nothing about the setup files, so they are not recorded
+                if isinstance(exc, Exception) and not _is_transient_os_error(exc):
                     with suppress(OSError):
                         self._record_failed_rebuild(previous, exc)
                 logger.warning("Rebuild of %s failed; restoring the previous environment", self.toolkit)
-                shutil.rmtree(self.env_path, ignore_errors=True)
-                previous.rename(self.env_path)
+                try:
+                    shutil.rmtree(self.env_path, ignore_errors=True)
+                    previous.rename(self.env_path)
+                except OSError:
+                    # The build's own error is the one to raise; the next rebuild restores or replaces the kept env
+                    logger.error(
+                        "Could not restore the previous %s environment, which stays at %s",
+                        self.toolkit,
+                        previous,
+                        exc_info=True,
+                    )
             raise
         shutil.rmtree(previous, ignore_errors=True)
 
@@ -3134,7 +3152,9 @@ class ToolInstance:
         error = next((line.strip() for line in reversed(detail.splitlines()) if line.strip()), type(exc).__name__)
         status_file = previous / "STATUS.txt"
         kept = [line for line in status_file.read_text().splitlines() if not line.startswith("Last failed ")]
-        status_file.write_text(
+        # Swapped in whole, so an interrupted write never leaves the working env without its SUCCESS line
+        staged = status_file.with_name(f"{status_file.name}.tmp")
+        staged.write_text(
             "\n".join(
                 [
                     *kept,
@@ -3146,6 +3166,7 @@ class ToolInstance:
             )
             + "\n"
         )
+        os.replace(staged, status_file)
 
     def _build_env(self) -> None:
         """Build the tool's environment at ``env_path``.
