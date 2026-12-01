@@ -929,7 +929,7 @@ def pytest_addoption(parser):
         "everything that isn't benchmark-marked (similar to --env-report). The 'slow' gate is "
         "bypassed for benchmarks (no need to also pass --slow); hardware gates (uses_gpu, GPU "
         "count) are bypassed only when --use-modal is set. Without this flag (or any of "
-        "--benchmark-report / --benchmark-tool / --benchmark-toolkit, which imply --benchmark), "
+        "--benchmark-report / --benchmark-tool / --benchmark-toolkit / --benchmark-app, which imply --benchmark), "
         "benchmark-marked tests are skipped — they do NOT run under --all or --slow.",
     )
     parser.addoption(
@@ -959,6 +959,13 @@ def pytest_addoption(parser):
         metavar="TOOLKIT",
         help="Narrow --benchmark selection to one toolkit (e.g. --benchmark-toolkit=esm2 "
         "selects every benchmark whose tool_key resolves to the esm2 toolkit). Implies --benchmark.",
+    )
+    parser.addoption(
+        "--benchmark-app",
+        default=None,
+        metavar="APP",
+        help="Narrow --benchmark selection to the tools one Modal app serves (e.g. "
+        "--benchmark-app=in-process runs every tool in proto-tools-in-process). Implies --benchmark.",
     )
     parser.addoption(
         "--no-log-console",
@@ -1442,9 +1449,24 @@ def pytest_collection_modifyitems(config, items):
     run_slow_only = config.getoption("--slow")
     tool_filter = config.getoption("--benchmark-tool")
     toolkit_filter = config.getoption("--benchmark-toolkit")
+    app_filter = config.getoption("--benchmark-app")
     benchmark_mode = (
-        config.getoption("--benchmark") or config.getoption("--benchmark-report") or tool_filter or toolkit_filter
+        config.getoption("--benchmark")
+        or config.getoption("--benchmark-report")
+        or tool_filter
+        or toolkit_filter
+        or app_filter
     )
+    app_tool_keys: set[str] = set()
+    if app_filter:
+        from proto_tools.modal.manifest import app_name_for_slug
+        from proto_tools.modal.tool_map import TOOL_MAP
+
+        try:
+            app_name = app_name_for_slug(app_filter)
+        except KeyError as exc:
+            raise pytest.UsageError(f"--benchmark-app: {exc.args[0]}") from None
+        app_tool_keys = {key for key, entry in TOOL_MAP.items() if entry.app == app_name}
 
     if run_slow_only:
         # When --slow is specified, skip tests NOT marked as slow
@@ -1491,13 +1513,16 @@ def pytest_collection_modifyitems(config, items):
             if "benchmark" not in item.keywords:
                 deselected.append(item)
                 continue
-            if tool_filter or toolkit_filter:
+            if tool_filter or toolkit_filter or app_filter:
                 marker = item.get_closest_marker("benchmark")
                 tool_key = marker.args[0] if marker and marker.args else None
                 if tool_filter and tool_key != tool_filter:
                     deselected.append(item)
                     continue
                 if toolkit_filter and (tool_key is None or _resolve_toolkit(tool_key) != toolkit_filter):
+                    deselected.append(item)
+                    continue
+                if app_filter and tool_key not in app_tool_keys:
                     deselected.append(item)
                     continue
             selected.append(item)
@@ -1862,7 +1887,7 @@ def make_persistent_fixture(toolkit: str, *, gpu: bool = True):
 
     Note:
         Skipped in benchmark mode (any of ``--benchmark``, ``--benchmark-report``,
-        ``--benchmark-tool``, ``--benchmark-toolkit``). Benchmarks measure
+        ``--benchmark-tool``, ``--benchmark-toolkit``, ``--benchmark-app``). Benchmarks measure
         cold-start vs warm by running their workload twice with their own
         ``ToolInstance.persist()`` scope; a warm pooled worker would
         steal the cold-start measurement.
@@ -1884,6 +1909,7 @@ def make_persistent_fixture(toolkit: str, *, gpu: bool = True):
             or request.config.getoption("--benchmark-report")
             or request.config.getoption("--benchmark-tool")
             or request.config.getoption("--benchmark-toolkit")
+            or request.config.getoption("--benchmark-app")
         ):
             yield
             return
