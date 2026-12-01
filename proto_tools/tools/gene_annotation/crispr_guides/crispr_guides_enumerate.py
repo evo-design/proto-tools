@@ -335,7 +335,6 @@ def example_input() -> CRISPRGuideEnumerationInput:
 
 @tool(
     key="crispr-guides-enumerate",
-    local_only="crispr-guides-enumerate is a deterministic in-process sequence operation",
     label="CRISPR Guide Enumeration",
     category="gene_annotation",
     input_class=CRISPRGuideEnumerationInput,

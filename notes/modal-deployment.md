@@ -45,7 +45,9 @@ and a startup check raises an error if they disagree.
 
 Grouping several services into one app is how tools sharing a model and environment
 share an image and a warm container. Splitting them would mean paying for the same
-weights twice.
+weights twice. In-process tools that compute need only proto-tools, so one service,
+`InProcessService` in `proto-tools-in-process`, serves all of them (see
+`tool-environments.md`).
 
 ## App entrypoints
 

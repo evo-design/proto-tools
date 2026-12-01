@@ -341,7 +341,7 @@ def test_gpu_execution():
 Create `tools/{category}/{toolkit}/README.md` using the structured template. Schemas / configs / output specs are auto-generated from Pydantic field descriptions, so the README focuses on prose — biology, when to use, and per-tool tips. The four H2 sections are canonical: `Overview`, `Background`, `Tools`, `Toolkit Notes`.
 
 ```markdown
-<a href="https://bio-pro.mintlify.app/tools/{category-kebab}/{toolkit-kebab}"><img align="right" src="https://img.shields.io/badge/View_Docs-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="View Docs"></a><a href="examples/example.ipynb"><img align="right" src="https://img.shields.io/badge/Example_Notebook-2e7d32?style=flat-square&logo=data:image/svg+xml;base64,…" alt="Example Notebook"></a><img align="right" src="https://img.shields.io/badge/Use_on_Proto-coming_soon-6c5ce7?style=flat-square&labelColor=6c5ce7&logo=data:image/svg+xml;base64,…&logoColor=white" alt="Use on Proto (coming soon)">
+<a href="https://bio-pro.mintlify.app/tools/{category-kebab}/{toolkit-kebab}"><img align="right" src="https://img.shields.io/badge/View_Docs-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="View Docs"></a><a href="examples/example.ipynb"><img align="right" src="https://img.shields.io/badge/Example_Notebook-2e7d32?style=flat-square&logo=data:image/svg+xml;base64,…" alt="Example Notebook"></a>
 
 # {Toolkit Display Name}
 

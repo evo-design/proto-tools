@@ -1,9 +1,9 @@
 """``local_only`` and the deployment map must not disagree about what can run remotely.
 
-``local_only`` is the declaration that a tool must never have a deployment. ``in_process`` is a
-weaker, derived statement — the tool runs in the main process, with no GPU and no standalone
-environment — which means a deployment is *unnecessary*, not forbidden. An in_process tool with
-a large iterable input can still be worth fanning out, so the two must not be conflated.
+``local_only`` is the declaration that a tool must never have a deployment. ``in_process`` says
+only where a tool's computation happens: in the main process, with no GPU and no standalone
+environment. An in_process tool whose work is someone else's API, or too cheap to be worth a
+container, is local_only. One that computes is deployed, in the app shared by such tools.
 
 The rules enforced here run in both directions: a local_only tool must have no deployment, and
 a tool that is not local_only must have one.
@@ -79,26 +79,16 @@ def test_deployment_exceptions_are_still_exceptions() -> None:
     assert not unregistered, f"EXCEPTIONS names tools that no longer exist: {unregistered}."
 
 
-def test_deployed_in_process_tools_are_worth_fanning_out() -> None:
-    """A deployed in_process tool must be iterable with a real chunk size, or the hop buys nothing.
+def test_deployed_in_process_tools_share_one_app() -> None:
+    """An in_process tool needs only proto-tools, so it joins the shared app rather than adding its own."""
+    from proto_tools.modal.tool_map import TOOL_MAP
 
-    Such a tool has no model to keep warm and no environment to build, so the only thing a container
-    offers is a share of a batch. Chunking one item at a time would spend a round trip per item and
-    lose to running in-process, which is the outcome this guards against.
-
-    ``pdockq2`` is the deliberate exception: it takes a single structure and is deployed so a caller
-    on a remote device can reach it beside the tools that do fan out.
-    """
-    exempt = {"pdockq2"}
-    bad = sorted(
-        f"{spec.key} (iterable={bool(spec.iterable_input_fields)}, chunk={spec.max_chunk_size})"
+    elsewhere = sorted(
+        f"{spec.key} ({TOOL_MAP[spec.key].app})"
         for spec in ToolRegistry.list_all()
-        if spec.in_process
-        and spec.has_deployment
-        and spec.key not in exempt
-        and not (spec.iterable_input_fields and (spec.max_chunk_size or 1) > 1)
+        if spec.in_process and spec.has_deployment and TOOL_MAP[spec.key].app != "proto-tools-in-process"
     )
-    assert not bad, (
-        f"Deployed in_process tools that cannot fan out: {bad}. Give the tool iterable_input_fields "
-        f"and a max_chunk_size above 1, or do not deploy it — a container offers it nothing else."
+    assert not elsewhere, (
+        f"Deployed in_process tools outside proto-tools-in-process: {elsewhere}. Add a method to "
+        f"InProcessService instead of a new service."
     )
