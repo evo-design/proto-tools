@@ -890,6 +890,10 @@ class ToolSpec(BaseModel):
         the tool a ``standalone/`` directory, which is why the CPU tools that are deployed
         remotely are excluded: that environment is what makes remote worthwhile. Where a
         remote device is named, ``has_deployment`` decides whether the call goes to it.
+
+        Never true for a GPU tool. GPU work needs device management: the device manager pins
+        each worker subprocess to its GPUs (``CUDA_VISIBLE_DEVICES``) and moves models between
+        them, and the main process can be neither pinned nor moved.
         """
         return not self.uses_gpu and not self.has_standalone_env
 
