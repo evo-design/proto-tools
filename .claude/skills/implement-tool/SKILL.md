@@ -199,7 +199,7 @@ def remote_unsupported_reason(self, device: str) -> str | None:
     return None
 ```
 
-A tool whose *only* mode needs a local file (e.g. a required local DB/HMM input, like `blast-search` local mode or `pyhmmer-hmmscan`) returns the reason unconditionally. Scope this to **intrinsically** local configs — do **not** encode deployment-specific hosting knowledge here (e.g. which model checkpoints are pre-warmed on a hosted service); that stays in the private hosting layer. The router invokes this on any remote device path, after the `in_process` no-op and the license gate.
+A tool whose *only* mode needs a local file (e.g. a required local DB/HMM input, like `pyhmmer-hmmscan`) returns the reason unconditionally. Scope this to **intrinsically** local configs — do **not** encode deployment-specific hosting knowledge here (e.g. which model checkpoints are pre-warmed on a hosted service); that stays in the private hosting layer. The router invokes this on any remote device path, after the `in_process` no-op and the license gate.
 
 ## Mutual-exclusion fields (XOR groups)
 
