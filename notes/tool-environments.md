@@ -161,6 +161,17 @@ is dispatched to a worker: `ToolInstance.dispatch` takes a `DeviceManager` alloc
 the GPU, then starts the worker subprocess with `CUDA_VISIBLE_DEVICES` pinned to it. A tool running
 in the main process never crosses that boundary, so nothing would allocate, pin, or evict its GPU.
 
+Whether an in-process tool is deployed is a separate decision:
+
+- A tool whose work is a call to someone else's API (the `database_retrieval` fetchers,
+  `blast-search`), or too cheap to be worth a container (`random-protein-sample`), declares
+  `local_only` and is never deployed. A call naming a remote device runs in the main process.
+- A tool that does local computation (`structure-metrics`, `pdockq2`, `crispr-guides-enumerate`)
+  is deployed, so a remote device takes the work off the caller's machine. These tools need only
+  proto-tools, so they share one app, `proto-tools-in-process`: add a method to
+  `InProcessService` rather than a new service. `tests/modal_tests/test_local_only_not_deployed.py`
+  enforces both halves.
+
 ## Hosted execution
 
 `PROTO_IS_HOSTED_ENV=1` marks a process that runs tools on behalf of another
