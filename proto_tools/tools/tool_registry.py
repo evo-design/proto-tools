@@ -794,13 +794,11 @@ class ToolSpec(BaseModel):
         default=None,
         exclude=True,
         description=(
-            "Why this tool can never run on a remote device, or None if it can. A static property "
-            "of the tool, so a catalogue can list what is deployable without constructing a config. "
-            "Required on every in_process tool without a deployment. Setting it always means 'never "
-            "deploy this', and for a tool that is not in_process it also refuses remote dispatch; an "
-            "in_process tool runs in the main process before that refusal is reached, so for those it "
-            "is a declaration rather than a gate. For a refusal that depends on how the tool is "
-            "configured, override BaseConfig.remote_unsupported_reason instead."
+            "Why this tool may never run remotely, or None if it can. The tool is never deployed. "
+            "A call naming a remote device is refused with this reason, unless the tool is "
+            "in_process, in which case it runs in the main process instead. Required on every "
+            "in_process tool without a deployment. For a refusal that depends on the config, "
+            "override BaseConfig.remote_unsupported_reason instead."
         ),
     )
     cacheable: bool = Field(
