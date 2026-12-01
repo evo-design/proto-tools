@@ -8,8 +8,18 @@ from proto_tools.tools.sequence_alignment.blast import (
     CreateBlastDbConfig,
     CreateBlastDbInput,
     CreateBlastDbOutput,
+    LocalBlastSearchConfig,
     run_blast_search,
     run_create_blast_db,
+    run_local_blast_search,
+)
+from proto_tools.tools.sequence_alignment.crispritz import (
+    CRISPRITZ_VERSION,
+    CRISPRitzHit,
+    CRISPRitzSearchConfig,
+    CRISPRitzSearchInput,
+    CRISPRitzSearchOutput,
+    run_crispritz_search,
 )
 from proto_tools.tools.sequence_alignment.mafft import MafftConfig, MafftInput, MafftOutput, run_mafft_align
 from proto_tools.tools.sequence_alignment.mmseqs2 import (
@@ -40,14 +50,23 @@ from proto_tools.tools.sequence_alignment.mmseqs2 import (
 __all__ = [
     # BLAST
     "run_blast_search",
+    "run_local_blast_search",
     "run_create_blast_db",
     "BlastHit",
     "BlastSearchInput",
     "BlastSearchConfig",
     "BlastSearchOutput",
+    "LocalBlastSearchConfig",
     "CreateBlastDbInput",
     "CreateBlastDbConfig",
     "CreateBlastDbOutput",
+    # CRISPRitz
+    "CRISPRITZ_VERSION",
+    "CRISPRitzHit",
+    "CRISPRitzSearchInput",
+    "CRISPRitzSearchConfig",
+    "CRISPRitzSearchOutput",
+    "run_crispritz_search",
     # MAFFT
     "run_mafft_align",
     "MafftInput",

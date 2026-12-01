@@ -1,5 +1,7 @@
 """Tests for BLAST tools."""
 
+import io
+import json
 import warnings
 from pathlib import Path
 
@@ -8,18 +10,18 @@ import pytest
 from pydantic import ValidationError
 
 from proto_tools.tools.sequence_alignment import (
+    BlastHit,
     BlastSearchConfig,
     BlastSearchInput,
     BlastSearchOutput,
     CreateBlastDbConfig,
     CreateBlastDbInput,
+    LocalBlastSearchConfig,
     run_blast_search,
     run_create_blast_db,
+    run_local_blast_search,
 )
-from proto_tools.tools.sequence_alignment.blast.blast_search import (
-    BlastHit,
-    _blast_results_to_hits,
-)
+from proto_tools.tools.sequence_alignment.blast.blast_search import _blast_results_to_hits
 from tests.conftest import (
     benchmark_twice,
     make_persistent_fixture,
@@ -142,7 +144,7 @@ def test_input_fasta_path(tmp_path):
 
 
 def test_input_rejects_invalid_chars():
-    with pytest.raises(ValidationError, match="unexpected characters"):
+    with pytest.raises(ValidationError, match="neither a valid sequence nor a path"):
         BlastSearchInput(query="ATGCGT123!@#")
 
 
@@ -152,42 +154,55 @@ def test_input_rejects_empty():
 
 
 def test_input_rejects_nonexistent_path():
-    with pytest.raises(ValidationError, match="unexpected characters"):
+    with pytest.raises(ValidationError, match="no such file exists"):
         BlastSearchInput(query="/nonexistent/file.fasta")
 
 
 # ── Config validation ─────────────────────────────────────────────────────
 
 
-def test_config_local_requires_db():
-    with pytest.raises(ValidationError, match="local_db is required"):
-        BlastSearchConfig(search_mode="local")
+def test_local_config_requires_a_database():
+    with pytest.raises(ValidationError, match="database is required"):
+        LocalBlastSearchConfig()
 
 
-def test_config_online_only_warns_in_local(caplog):
-    import logging
+def test_blast_search_answers_a_remote_device_in_the_main_process(monkeypatch):
+    """blast-search declares in_process, so device='modal' runs the NCBI client here instead of dispatching."""
+    xml = (Path(__file__).parents[1] / "dummy_data" / "blast_single_hit.xml").read_text()
+    monkeypatch.setattr("proto_tools.tools.sequence_alignment.blast._online_client.search_xml", lambda *a, **k: xml)
 
-    with caplog.at_level(logging.WARNING, logger="proto_tools"):
-        BlastSearchConfig(
-            search_mode="local",
-            local_db="/data/blast/nr",
-            hitlist_size=10,
-            entrez_query="Homo sapiens[Organism]",
-        )
+    def refuse(*args, **kwargs):
+        raise AssertionError("blast-search must not reach a remote worker")
 
-    msgs = [r.message for r in caplog.records]
-    assert any("hitlist_size" in m and "online-only" in m for m in msgs)
-    assert any("entrez_query" in m and "online-only" in m for m in msgs)
+    monkeypatch.setattr("proto_tools.modal.dispatch_to_modal", refuse)
+    result = run_blast_search(
+        BlastSearchInput(query="MKTLLILAVVAAALA"), BlastSearchConfig(program="blastp", device="modal")
+    )
+
+    assert result.success, result.errors
+    assert result.num_hits >= 1
 
 
-def test_config_local_only_warns_in_online(caplog):
-    import logging
+def test_local_search_builds_blast_plus_arguments_and_removes_its_query_file(monkeypatch):
+    """Typed fields become BLAST+ flags (booleans only when true), extra_args follow, and the temp FASTA is deleted."""
+    from proto_tools.utils import ToolInstance
 
-    with caplog.at_level(logging.WARNING, logger="proto_tools"):
-        BlastSearchConfig(search_mode="online", num_threads=8)
+    seen: dict = {}
 
-    msgs = [r.message for r in caplog.records]
-    assert any("num_threads" in m and "local-only" in m for m in msgs)
+    def fake_dispatch(toolkit, input_data, **kwargs):
+        seen.update(input_data, query_existed=Path(input_data["query_path"]).exists())
+        return {"stdout": ""}
+
+    monkeypatch.setattr(ToolInstance, "dispatch", staticmethod(fake_dispatch))
+    config = LocalBlastSearchConfig(
+        database="/data/db", evalue=1e-5, ungapped=True, lcase_masking=False, extra_args=["-max_hsps", "1"]
+    )
+    run_local_blast_search(BlastSearchInput(query="ACGTACGT"), config)
+
+    assert seen["db"] == "/data/db"
+    assert seen["cli_args"] == ["-evalue", "1e-05", "-ungapped", "-max_hsps", "1", "-outfmt", "6 std qseq sseq btop"]
+    assert seen["query_existed"]
+    assert not Path(seen["query_path"]).exists()
 
 
 # ── XML → DataFrame parsing ───────────────────────────────────────────────
@@ -222,6 +237,9 @@ def test_results_to_hits_field_values():
     assert hit.send == 110
     assert hit.evalue == pytest.approx(1e-5)
     assert hit.bitscore == pytest.approx(42.0)
+    assert hit.qseq == "ATGC--GTAA"
+    assert hit.sseq == "ATGCAAGTAA"
+    assert hit.btop is None
 
 
 def test_results_to_hits_multiple_gap_opens():
@@ -343,40 +361,133 @@ def test_output_export_invalid_format(tmp_path):
         output._export_output(tmp_path / "results", "xlsx")
 
 
+def test_csv_export_preserves_standard_twelve_column_contract(tmp_path):
+    """Additive alignment details do not change the established CSV schema."""
+    output = BlastSearchOutput(
+        hits=[
+            BlastHit(
+                qseqid="q",
+                sseqid="s",
+                pident=75.0,
+                length=4,
+                mismatch=1,
+                gapopen=0,
+                qstart=1,
+                qend=4,
+                sstart=1,
+                send=4,
+                evalue=0.01,
+                bitscore=8.0,
+                qseq="ACGT",
+                sseq="ACCT",
+                btop="2GC1",
+            )
+        ]
+    )
+
+    output._export_output(tmp_path / "results", "csv")
+
+    assert list(pd.read_csv(tmp_path / "results.csv").columns) == [
+        "qseqid",
+        "sseqid",
+        "pident",
+        "length",
+        "mismatch",
+        "gapopen",
+        "qstart",
+        "qend",
+        "sstart",
+        "send",
+        "evalue",
+        "bitscore",
+    ]
+
+
+def test_json_export_retains_alignment_details(tmp_path):
+    """The full-fidelity JSON export includes additive aligned strings and BTOP."""
+    hit = BlastHit(
+        qseqid="q",
+        sseqid="s",
+        pident=75.0,
+        length=4,
+        mismatch=1,
+        gapopen=0,
+        qstart=1,
+        qend=4,
+        sstart=1,
+        send=4,
+        evalue=0.01,
+        bitscore=8.0,
+        qseq="ACGT",
+        sseq="ACCT",
+        btop="2GC1",
+    )
+    BlastSearchOutput(hits=[hit])._export_output(tmp_path / "results", "json")
+
+    exported = json.loads((tmp_path / "results.json").read_text())
+    assert exported[0]["qseq"] == "ACGT"
+    assert exported[0]["sseq"] == "ACCT"
+    assert exported[0]["btop"] == "2GC1"
+
+
+def test_golden_online_xml_parses_alignment_detail():
+    """A representative NCBI XML response retains standard and aligned fields."""
+    from Bio.Blast import NCBIXML
+
+    fixture = Path(__file__).parent.parent / "dummy_data" / "blast_single_hit.xml"
+    records = list(NCBIXML.parse(io.StringIO(fixture.read_text())))
+
+    hit = _blast_results_to_hits(records)[0]
+    assert hit.model_dump() == {
+        "qseqid": "query",
+        "sseqid": "S1",
+        "pident": 75.0,
+        "length": 4,
+        "mismatch": 1,
+        "gapopen": 0,
+        "qstart": 1,
+        "qend": 4,
+        "sstart": 1,
+        "send": 4,
+        "evalue": 0.01,
+        "bitscore": 8.0,
+        "qseq": "ACGT",
+        "sseq": "ACCT",
+        "btop": None,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Integration tests
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.integration
+@pytest.mark.uses_env
 def test_local_blastn_exact_match(nucl_blast_db):
     """Exact subsequence from the database → 100% identity hit."""
     query = "ATGCGTAAACCCGGGTTTTTTAAACCCGGGTTTATGCGTAAACCCGGGTTTTTTAAACCC"
-    result = run_blast_search(
+    result = run_local_blast_search(
         BlastSearchInput(query=query),
-        BlastSearchConfig(
-            search_mode="local",
+        LocalBlastSearchConfig(
             program="blastn",
-            local_db=nucl_blast_db,
+            database=nucl_blast_db,
             task="blastn",
         ),
     )
     assert result.num_hits >= 1
     assert result.hits[0].pident == pytest.approx(100.0)
     assert result.execution_time > 0
-    assert result.metadata["search_mode"] == "local"
     assert result.metadata["program"] == "blastn"
 
 
-@pytest.mark.integration
+@pytest.mark.uses_env
 def test_local_blastn_no_hits(nucl_blast_db):
     """Unrelated sequence with strict evalue → 0 hits."""
-    result = run_blast_search(
+    result = run_local_blast_search(
         BlastSearchInput(query="TATATATATATATATATATATATATATATAT"),
-        BlastSearchConfig(
-            search_mode="local",
+        LocalBlastSearchConfig(
             program="blastn",
-            local_db=nucl_blast_db,
+            database=nucl_blast_db,
             evalue=1e-10,
             task="blastn",
         ),
@@ -384,78 +495,100 @@ def test_local_blastn_no_hits(nucl_blast_db):
     assert result.num_hits == 0
 
 
-@pytest.mark.integration
+@pytest.mark.uses_env
 def test_local_blastn_fasta_file_query(nucl_blast_db, tmp_path):
     """Query from a FASTA file instead of raw sequence."""
     fasta = tmp_path / "query.fasta"
     fasta.write_text(">query\nATGCGTAAACCCGGGTTTTTTAAACCCGGGTTT\n")
-    result = run_blast_search(
+    result = run_local_blast_search(
         BlastSearchInput(query=str(fasta)),
-        BlastSearchConfig(
-            search_mode="local",
+        LocalBlastSearchConfig(
             program="blastn",
-            local_db=nucl_blast_db,
+            database=nucl_blast_db,
             task="blastn",
         ),
     )
     assert result.num_hits >= 1
 
 
-@pytest.mark.integration
+@pytest.mark.uses_env
+def test_local_blastn_reports_alignment_traceback(nucl_blast_db):
+    """Local hits carry the aligned query/subject and BTOP traceback."""
+    query = "ATGCGTAAACCCGGGTTTTTTAAACCCGGGTTTATGCGTAAACCCGGGTTTTTTAAACCC"
+    result = run_local_blast_search(
+        BlastSearchInput(query=query),
+        LocalBlastSearchConfig(program="blastn", database=nucl_blast_db, task="blastn"),
+    )
+    hit = result.hits[0]
+    assert hit.qseq is not None
+    assert hit.sseq is not None
+    assert hit.btop is not None
+
+
+@pytest.mark.uses_env
 def test_local_blastp_exact_match(prot_blast_db):
     """Exact protein subsequence → 100% identity hit."""
     query = "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSH"
-    result = run_blast_search(
+    result = run_local_blast_search(
         BlastSearchInput(query=query),
-        BlastSearchConfig(
-            search_mode="local",
+        LocalBlastSearchConfig(
             program="blastp",
-            local_db=prot_blast_db,
+            database=prot_blast_db,
         ),
     )
     assert result.num_hits >= 1
     assert result.hits[0].pident == pytest.approx(100.0)
 
 
-@pytest.mark.integration
+@pytest.mark.uses_env
 def test_local_blastp_no_hits(prot_blast_db):
     """Unrelated protein sequence with strict evalue → 0 hits."""
-    result = run_blast_search(
+    result = run_local_blast_search(
         BlastSearchInput(query="WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"),
-        BlastSearchConfig(
-            search_mode="local",
+        LocalBlastSearchConfig(
             program="blastp",
-            local_db=prot_blast_db,
+            database=prot_blast_db,
             evalue=1e-10,
         ),
     )
     assert result.num_hits == 0
 
 
-@pytest.mark.integration
+_ONLINE_BLAST_TIMEOUT = 900
+
+
+@pytest.mark.network
+@pytest.mark.uses_env
+@pytest.mark.slow
 @pytest.mark.skip_ci
 def test_online_blastp():
-    """Search a known hemoglobin fragment against swissprot → expect hits."""
-    result = run_blast_search(
-        BlastSearchInput(query="MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTT"),
-        BlastSearchConfig(
-            search_mode="online",
-            program="blastp",
-            database="swissprot",
-            hitlist_size=5,
-        ),
-    )
+    """Search a known hemoglobin fragment against swissprot → expect hits.
+
+    NCBI's public queue sometimes holds a search for over an hour, which says nothing about this
+    client, so the test waits at most ``_ONLINE_BLAST_TIMEOUT`` and skips when the queue is slower.
+    """
+    try:
+        result = run_blast_search(
+            BlastSearchInput(query="MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTT"),
+            BlastSearchConfig(
+                program="blastp",
+                database="swissprot",
+                max_target_seqs=5,
+                timeout=_ONLINE_BLAST_TIMEOUT,
+            ),
+        )
+    except TimeoutError as exc:
+        pytest.skip(f"NCBI BLAST queue did not finish within {_ONLINE_BLAST_TIMEOUT}s: {exc}")
     assert isinstance(result, BlastSearchOutput)
     assert result.success, f"BLAST search failed: {result.errors}"
     assert result.num_hits >= 1
     assert len(result.hits) > 0
-    assert result.metadata["search_mode"] == "online"
     assert result.metadata["program"] == "blastp"
     # Hemoglobin is highly conserved, so top hit should be high identity
     assert result.hits[0].pident > 80.0
 
 
-@pytest.mark.integration
+@pytest.mark.uses_env
 def test_full_pipeline_create_db_search_export(tmp_path):
     """Full pipeline: create database → search → export results."""
     # Create database
@@ -470,12 +603,11 @@ def test_full_pipeline_create_db_search_export(tmp_path):
 
     # Search
     query = "ATGCGTAAACCCGGGTTTTTTAAACCCGGGTTTATGCGTAAACCCGGGTTTTTTAAACCC"
-    search_result = run_blast_search(
+    search_result = run_local_blast_search(
         BlastSearchInput(query=query),
-        BlastSearchConfig(
-            search_mode="local",
+        LocalBlastSearchConfig(
             program="blastn",
-            local_db=db_result.db_path,
+            database=db_result.db_path,
             task="blastn",
         ),
     )
@@ -511,10 +643,10 @@ def test_full_pipeline_create_db_search_export(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.benchmark("blast-search")
+@pytest.mark.benchmark("local-blast-search")
 @pytest.mark.slow
-def test_blast_search_benchmark(request: pytest.FixtureRequest, tmp_path: Path) -> None:
-    """Benchmark blast-search: 20 sequential local blastn searches of a 2000 nt query against a 100-sequence nucleotide DB containing it (cold + warm)."""
+def test_local_blast_search_benchmark(request: pytest.FixtureRequest, tmp_path: Path) -> None:
+    """Benchmark local-blast-search: 20 sequential local blastn searches of a 2000 nt query against a 100-sequence nucleotide DB containing it (cold + warm)."""
     db_seqs = random_dna_sequences(n=100, length=2000, seed=1)
     query = db_seqs[0]
     fasta = tmp_path / "bench_db.fasta"
@@ -525,12 +657,11 @@ def test_blast_search_benchmark(request: pytest.FixtureRequest, tmp_path: Path) 
     ).db_path
     inputs = BlastSearchInput(query=query)
     # device is pinned deliberately: this measures local BLAST+ throughput against a database built
-    # on this machine, which BlastSearchConfig.remote_unsupported_reason refuses on a remote device.
-    # search_mode='online' would measure NCBI's queue instead — a different thing entirely.
-    config = BlastSearchConfig(
-        search_mode="local",
+    # on this machine, which local-blast-search (local_only) refuses on a remote device. blast-search
+    # would measure NCBI's queue instead — a different thing entirely.
+    config = LocalBlastSearchConfig(
         program="blastn",
-        local_db=db_path,
+        database=db_path,
         task="blastn",
         num_threads=4,
         device="cpu",
@@ -539,12 +670,12 @@ def test_blast_search_benchmark(request: pytest.FixtureRequest, tmp_path: Path) 
     def run_batch():
         last = None
         for _ in range(20):
-            last = run_blast_search(inputs, config)
+            last = run_local_blast_search(inputs, config)
         return last
 
     result = benchmark_twice(request, "blast", run_batch)
     validate_output(result)
 
-    assert result.tool_id == "blast-search"
+    assert result.tool_id == "local-blast-search"
     assert isinstance(result, BlastSearchOutput)
     assert result.num_hits >= 1

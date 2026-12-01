@@ -1,1 +1,1 @@
-"""CPU services for structure-scoring tools (DSSP, pDockQ2)."""
+"""CPU services for structure-scoring tools."""
