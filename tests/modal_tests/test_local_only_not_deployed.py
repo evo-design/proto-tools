@@ -2,8 +2,8 @@
 
 ``local_only`` is the declaration that a tool must never have a deployment. ``in_process`` is a
 weaker, derived statement — the tool runs in the main process, with no GPU and no standalone
-environment — which means a deployment is *unnecessary*, not forbidden. An in_process tool with a large iterable input can still be worth
-fanning out, so the two must not be conflated.
+environment — which means a deployment is *unnecessary*, not forbidden. An in_process tool with
+a large iterable input can still be worth fanning out, so the two must not be conflated.
 
 The rules enforced here run in both directions: a local_only tool must have no deployment, and
 a tool that is not local_only must have one.

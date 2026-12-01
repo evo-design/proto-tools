@@ -59,9 +59,8 @@ def _all_registered() -> set[str]:
 def runs_in_process(tool_key: str) -> bool:
     """Report whether a call to ``tool_key`` on a remote device is answered here instead.
 
-    A ``local_only`` tool always runs on this machine. An ``in_process`` tool runs in the main
-    process, needing neither a GPU nor an isolated environment, and runs here only when it has
-    no deployment.
+    A ``local_only`` tool always runs on this machine. An ``in_process`` tool needs neither a GPU
+    nor an isolated environment, so it runs here when it has no deployment.
     Such tools can still be deployed, as ``pdockq2`` and ``structure-metrics`` are.
     This matches the tool wrapper's routing decision.
 
@@ -736,7 +735,7 @@ def _dispatch(
     if device == "local":
         return spec.function(payload, cfg), "local"
 
-    # An in_process tool runs in the main process, so a deployment is optional. The wrapper
+    # An in_process tool has no GPU and no environment, so a deployment is optional. The wrapper
     # decides between dispatching and running here on whether one exists; ``runs_in_process`` asks
     # the same question, so the reported device matches where the call actually went.
     if spec.in_process:

@@ -854,10 +854,8 @@ class ToolSpec(BaseModel):
         workspace itself. A tool without one can still answer a remote device if it is
         ``in_process``, since it then runs in the main process.
         """
-        try:
-            from proto_tools.modal.tool_map import TOOL_MAP
-        except Exception:  # a client without the Modal extra still dispatches; treat as "no deployment"
-            return False
+        from proto_tools.modal.tool_map import TOOL_MAP
+
         return self.key in TOOL_MAP
 
     @property
@@ -883,14 +881,15 @@ class ToolSpec(BaseModel):
 
     @property
     def in_process(self) -> bool:
-        """Whether this tool runs in the main process.
+        """Whether this tool runs in the main process when it runs locally.
 
         ``True`` iff ``uses_gpu=False`` and ``has_standalone_env=False``: there is nothing to
         accelerate and no isolated environment to build, so the tool runs in the main process
         instead of a worker subprocess. A remote device offers it nothing the main process
         cannot, except a share of a large batch where a deployment exists. Opt out by giving
         the tool a ``standalone/`` directory, which is why the CPU tools that are deployed
-        remotely are excluded: that environment is what makes remote worthwhile.
+        remotely are excluded: that environment is what makes remote worthwhile. Where a
+        remote device is named, ``has_deployment`` decides whether the call goes to it.
         """
         return not self.uses_gpu and not self.has_standalone_env
 
