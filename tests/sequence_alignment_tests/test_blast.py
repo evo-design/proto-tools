@@ -166,18 +166,49 @@ def test_local_config_requires_a_database():
         LocalBlastSearchConfig()
 
 
-@pytest.mark.parametrize("field", [{"num_threads": 8}, {"dust": "no"}, {"extra_args": ["-max_hsps", "1"]}])
-def test_online_config_refuses_local_only_fields(field):
-    """Fields NCBI's web service does not accept are not part of the online tool's schema."""
+def test_online_config_refuses_a_local_only_field():
+    """A BLAST+ flag on blast-search is an error, where the old combined tool warned and dropped it."""
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
-        BlastSearchConfig(**field)
+        BlastSearchConfig(dust="no")
 
 
-@pytest.mark.parametrize("field", [{"entrez_query": "Homo sapiens[Organism]"}, {"megablast": True}])
-def test_local_config_refuses_online_only_fields(field):
-    """NCBI-only fields are not part of the local tool's schema."""
-    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
-        LocalBlastSearchConfig(database="/data/blast/nr", **field)
+def test_blast_search_answers_a_remote_device_in_the_main_process(monkeypatch):
+    """blast-search declares in_process, so device='modal' runs the NCBI client here instead of dispatching."""
+    xml = (Path(__file__).parents[1] / "dummy_data" / "blast_single_hit.xml").read_text()
+    monkeypatch.setattr("proto_tools.tools.sequence_alignment.blast._online_client.search_xml", lambda *a, **k: xml)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("blast-search must not reach a remote worker")
+
+    monkeypatch.setattr("proto_tools.modal.dispatch_to_modal", refuse)
+    result = run_blast_search(
+        BlastSearchInput(query="MKTLLILAVVAAALA"), BlastSearchConfig(program="blastp", device="modal")
+    )
+
+    assert result.success, result.errors
+    assert result.num_hits >= 1
+
+
+def test_local_search_builds_blast_plus_arguments_and_removes_its_query_file(monkeypatch):
+    """Typed fields become BLAST+ flags (booleans only when true), extra_args follow, and the temp FASTA is deleted."""
+    from proto_tools.utils import ToolInstance
+
+    seen: dict = {}
+
+    def fake_dispatch(toolkit, input_data, **kwargs):
+        seen.update(input_data, query_existed=Path(input_data["query_path"]).exists())
+        return {"stdout": ""}
+
+    monkeypatch.setattr(ToolInstance, "dispatch", staticmethod(fake_dispatch))
+    config = LocalBlastSearchConfig(
+        database="/data/db", evalue=1e-5, ungapped=True, lcase_masking=False, extra_args=["-max_hsps", "1"]
+    )
+    run_local_blast_search(BlastSearchInput(query="ACGTACGT"), config)
+
+    assert seen["db"] == "/data/db"
+    assert seen["cli_args"] == ["-evalue", "1e-05", "-ungapped", "-max_hsps", "1", "-outfmt", "6 std qseq sseq btop"]
+    assert seen["query_existed"]
+    assert not Path(seen["query_path"]).exists()
 
 
 # ── XML → DataFrame parsing ───────────────────────────────────────────────

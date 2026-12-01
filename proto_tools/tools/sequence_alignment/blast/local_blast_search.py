@@ -168,7 +168,10 @@ def example_input() -> Any:
 
 
 def example_config() -> dict[str, Any]:
-    """Search the database ``blast-create-db``'s example builds from the GFP fixture."""
+    """Search the database ``blast-create-db``'s example builds from the GFP fixture.
+
+    Run ``blast-create-db``'s example first; until then this database does not exist.
+    """
     return {"program": "blastp", "database": str(Path(__file__).parent / "example_input_fixture")}
 
 

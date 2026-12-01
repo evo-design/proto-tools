@@ -1154,7 +1154,7 @@ class ToolRegistry:
             elif max_chunk_size == _UNSET_CHUNK_SIZE:
                 # A tool with no GPU and no standalone environment always runs in this process, so
                 # it never splits across executions and has no granularity to state.
-                if uses_gpu or (source_file.parent / "standalone").is_dir():
+                if uses_gpu or ((toolkit_dir / "standalone").is_dir() and not in_process):
                     raise ValueError(
                         f"@tool({key!r}): iterable tools must state max_chunk_size, the number of items "
                         f"one execution takes. Pass an int to fan out, or None to send the whole batch "

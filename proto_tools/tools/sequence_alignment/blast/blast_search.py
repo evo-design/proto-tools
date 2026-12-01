@@ -51,8 +51,9 @@ class BlastSearchConfig(BlastConfig):
     """Configuration for a BLAST search on NCBI's servers.
 
     Searches go through NCBI's BLAST URL API, which accepts the parameters
-    below. Low-complexity filters, strand selection and raw BLAST+ flags are
-    only available with ``local-blast-search``.
+    below. Query coverage, masking and low-complexity filters, strand
+    selection, task presets, threads and raw BLAST+ flags are only available
+    with ``local-blast-search``.
 
     Attributes:
         program (BLAST_PROGRAMS): BLAST algorithm (blastn, blastp, blastx,
@@ -122,7 +123,7 @@ def example_config() -> dict[str, Any]:
     example_input=example_input,
     example_config=example_config,
     in_process=True,
-    local_only="blast-search submits to NCBI's BLAST service over HTTP and needs no environment, so it runs in process",
+    local_only="blast-search calls NCBI's BLAST web service, so there is nothing to deploy",
     cacheable=True,
 )
 def run_blast_search(
