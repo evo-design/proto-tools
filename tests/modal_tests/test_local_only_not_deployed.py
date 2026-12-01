@@ -81,14 +81,16 @@ def test_deployment_exceptions_are_still_exceptions() -> None:
 
 def test_deployed_in_process_tools_share_one_app() -> None:
     """An in_process tool needs only proto-tools, so it joins the shared app rather than adding its own."""
+    from proto_tools.modal.manifest import get_app_name_for_service
     from proto_tools.modal.tool_map import TOOL_MAP
 
+    shared = get_app_name_for_service("InProcessService")
     elsewhere = sorted(
         f"{spec.key} ({TOOL_MAP[spec.key].app})"
         for spec in ToolRegistry.list_all()
-        if spec.in_process and spec.has_deployment and TOOL_MAP[spec.key].app != "proto-tools-in-process"
+        if spec.in_process and spec.has_deployment and TOOL_MAP[spec.key].app != shared
     )
     assert not elsewhere, (
-        f"Deployed in_process tools outside proto-tools-in-process: {elsewhere}. Add a method to "
-        f"InProcessService instead of a new service."
+        f"Deployed in_process tools outside {shared}: {elsewhere}. Add a method to InProcessService "
+        f"instead of a new service."
     )

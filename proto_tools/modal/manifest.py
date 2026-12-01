@@ -465,5 +465,5 @@ def _undeployable_reason(slug: str) -> str | None:
 
     serving = sorted({app_slug(TOOL_MAP[s.key].app) for s in matches if s.key in TOOL_MAP})
     if serving:
-        return f"{slug!r} is a tool, not a deployable app. Deploy {', '.join(serving)}, the app that serves it."
+        return f"{slug!r} is a tool, not a deployable app. Deploy the app that serves it: {', '.join(serving)}."
     return f"{slug!r} is a tool, not a deployable app. Deploy the app that serves it — see `proto-tools deploy --list`."

@@ -345,6 +345,7 @@ def example_input() -> CRISPRGuideEnumerationInput:
     example_input=example_input,
     iterable_input_fields=["regions"],
     iterable_output_field="results",
+    max_chunk_size=256,
 )
 def run_crispr_guides_enumerate(
     inputs: CRISPRGuideEnumerationInput,

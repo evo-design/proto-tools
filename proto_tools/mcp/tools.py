@@ -61,7 +61,7 @@ def runs_in_process(tool_key: str) -> bool:
 
     A ``local_only`` tool always runs on this machine. An ``in_process`` tool needs neither a GPU
     nor an isolated environment, so it runs here when it has no deployment.
-    Such tools can still be deployed, as ``pdockq2`` and ``structure-metrics`` are.
+    Such tools can still be deployed, as those served by ``InProcessService`` are.
     This matches the tool wrapper's routing decision.
 
     Config-dependent redirects — a search mode that is an HTTP call — are excluded, because

@@ -1152,8 +1152,8 @@ class ToolRegistry:
                     raise ValueError(f"@tool({key!r}): max_chunk_size is only valid for iterable tools")
                 resolved_max_chunk_size: int | None = None
             elif max_chunk_size == _UNSET_CHUNK_SIZE:
-                # A tool with no GPU and no standalone environment always runs in this process, so
-                # it never splits across executions and has no granularity to state.
+                # A tool with no GPU and no standalone environment runs in this process unless it is
+                # deployed, so it may leave this unset; a deployment then takes the whole batch at once.
                 if uses_gpu or ((toolkit_dir / "standalone").is_dir() and not in_process):
                     raise ValueError(
                         f"@tool({key!r}): iterable tools must state max_chunk_size, the number of items "
