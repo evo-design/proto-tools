@@ -6,9 +6,10 @@
 # package; the `opendde[gpu]` extra adds cuequivariance + triton (Linux x86_64,
 # CUDA 12.6). It requires Python 3.11-3.13 (we pin 3.12) and torch 2.7.1.
 #
-# Weights (opendde.pt, opendde_abag.pt) plus the runtime `common/` assets are
-# pulled from HuggingFace (aurekaresearch/OpenDDE — public, Apache-2.0) into the
-# resolved OPENDDE_ROOT_DIR, which OpenDDE reads at runtime. Expected layout:
+# Weights (checkpoints/v1/opendde.pt, checkpoints/v1/opendde_abag.pt) plus the
+# runtime `common/` assets are pulled from HuggingFace (aurekaresearch/OpenDDE,
+# public, Apache-2.0) at a pinned revision into the resolved OPENDDE_ROOT_DIR,
+# which OpenDDE reads at runtime. Expected layout:
 #   $OPENDDE_ROOT_DIR/checkpoint/opendde.pt
 #   $OPENDDE_ROOT_DIR/checkpoint/opendde_abag.pt
 #   $OPENDDE_ROOT_DIR/common/...
@@ -39,17 +40,26 @@ CKPT_DIR="${WEIGHTS_DIR}/checkpoint"
 mkdir -p "$CKPT_DIR"
 
 HF_REPO="aurekaresearch/OpenDDE"
+# Release revision that holds checkpoints/v1/ and common/; digests from upstream's docs/supported_models.md
+HF_REVISION="e37b53cd1a703bb96a51daa48981126721768369"
+HF_BASE="https://huggingface.co/${HF_REPO}/resolve/${HF_REVISION}"
+OPENDDE_SHA256="7b826620390afad877ee2babc6a4d0df81b94d3a0be030959853d6a7da0807cc"
+OPENDDE_ABAG_SHA256="5cf37441ddef2a2f148b81dd4a218ad274f996fecaf17dec901ab6cf1351713d"
 
-# Fetch checkpoints (into CKPT_DIR) + common/ assets via huggingface_hub — idempotent, resumable, no curl needed.
-echo "Downloading OpenDDE checkpoints and common assets..."
+# Checkpoints land at the paths OpenDDE loads by default; a file already there with the right digest is kept
+echo "Downloading OpenDDE checkpoints..."
+proto_download_verified "${HF_BASE}/checkpoints/v1/opendde.pt" "${CKPT_DIR}/opendde.pt" "$OPENDDE_SHA256"
+proto_download_verified "${HF_BASE}/checkpoints/v1/opendde_abag.pt" "${CKPT_DIR}/opendde_abag.pt" "$OPENDDE_ABAG_SHA256"
+
+# common/ assets via huggingface_hub, which is idempotent and resumable
+echo "Downloading OpenDDE common assets..."
 uv pip install "huggingface_hub"
 python - <<PY
-from huggingface_hub import hf_hub_download, snapshot_download
+from huggingface_hub import snapshot_download
 
-repo = "${HF_REPO}"
-for ckpt in ("opendde.pt", "opendde_abag.pt"):
-    hf_hub_download(repo, ckpt, local_dir="${CKPT_DIR}")
-snapshot_download(repo, allow_patterns=["common/*", "common/**"], local_dir="${WEIGHTS_DIR}")
+snapshot_download(
+    "${HF_REPO}", revision="${HF_REVISION}", allow_patterns=["common/*", "common/**"], local_dir="${WEIGHTS_DIR}"
+)
 PY
 
 echo "OpenDDE setup complete! (OPENDDE_ROOT_DIR=${WEIGHTS_DIR})"
