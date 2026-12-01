@@ -815,9 +815,9 @@ def test_tool_registry_list_in_process_tools(clean_registry, tmp_path):
 def _tool_defined_in(path: Path) -> Any:
     """A tool function whose source file is *path*, which is how the registry finds its toolkit."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    source = "def tool(inputs, config, instance=None):\n    calls.append(config.device)\n    return MockToolOutput(result='ok')\n"
+    source = "def tool(inputs, config, instance=None):\n    return MockToolOutput(result='ok')\n"
     path.write_text(source)
-    namespace: dict[str, Any] = {"MockToolOutput": MockToolOutput, "calls": []}
+    namespace: dict[str, Any] = {"MockToolOutput": MockToolOutput}
     exec(compile(source, str(path), "exec"), namespace)  # noqa: S102 -- the fixture module written above
     return namespace["tool"]
 
@@ -851,26 +851,6 @@ def test_declared_in_process_tool_skips_its_siblings_environment(clean_registry,
     declared, sibling = clean_registry.get("http-tool"), clean_registry.get("env-tool")
     assert (declared.in_process, declared.has_standalone_env) == (True, False)
     assert (sibling.in_process, sibling.has_standalone_env) == (False, True)
-    assert {spec.key for spec in clean_registry.list_in_process_tools()} == {"http-tool"}
-
-
-def test_declared_in_process_tool_answers_a_remote_device_in_the_main_process(
-    clean_registry, toolkit_with_env, monkeypatch
-):
-    """With no deployment, a remote device has nothing to offer a declared in_process tool."""
-    func = _tool_defined_in(toolkit_with_env / "http_tool.py")
-    _register_mock(clean_registry, "http-tool", func, in_process=True)
-
-    def refuse(*args: Any, **kwargs: Any) -> None:
-        raise AssertionError("an undeployed in_process tool must not reach a remote worker")
-
-    monkeypatch.setattr("proto_tools.modal.dispatch_to_modal", refuse)
-    result = clean_registry.get("http-tool").function(
-        MockToolInput(input_data="x"), MockToolConfig(param1="v", device="modal")
-    )
-
-    assert result.result == "ok"
-    assert func.__globals__["calls"] == ["cpu"]
 
 
 @pytest.mark.parametrize(

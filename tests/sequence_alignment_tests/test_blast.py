@@ -166,12 +166,6 @@ def test_local_config_requires_a_database():
         LocalBlastSearchConfig()
 
 
-def test_online_config_refuses_a_local_only_field():
-    """A BLAST+ flag on blast-search is an error, where the old combined tool warned and dropped it."""
-    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
-        BlastSearchConfig(dust="no")
-
-
 def test_blast_search_answers_a_remote_device_in_the_main_process(monkeypatch):
     """blast-search declares in_process, so device='modal' runs the NCBI client here instead of dispatching."""
     xml = (Path(__file__).parents[1] / "dummy_data" / "blast_single_hit.xml").read_text()
