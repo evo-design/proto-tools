@@ -8,6 +8,7 @@ import logging
 import math
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, computed_field
@@ -809,6 +810,84 @@ def test_tool_registry_list_in_process_tools(clean_registry, tmp_path):
     assert clean_registry.get("cpu-inline").in_process is True
     assert clean_registry.get("gpu-tool").in_process is False
     assert spec_standalone.in_process is False
+
+
+def _tool_defined_in(path: Path) -> Any:
+    """A tool function whose source file is *path*, which is how the registry finds its toolkit."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    source = "def tool(inputs, config, instance=None):\n    calls.append(config.device)\n    return MockToolOutput(result='ok')\n"
+    path.write_text(source)
+    namespace: dict[str, Any] = {"MockToolOutput": MockToolOutput, "calls": []}
+    exec(compile(source, str(path), "exec"), namespace)  # noqa: S102 -- the fixture module written above
+    return namespace["tool"]
+
+
+def _register_mock(registry: Any, key: str, func: Any, **kwargs: Any) -> None:
+    registry.register(
+        key=key,
+        label=key,
+        category="test",
+        input_class=MockToolInput,
+        config_class=MockToolConfig,
+        output_class=MockToolOutput,
+        description=key,
+        **kwargs,
+    )(func)
+
+
+@pytest.fixture
+def toolkit_with_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A packaged-looking toolkit directory with a standalone/ environment."""
+    monkeypatch.setattr("proto_tools.tools.tool_registry._is_packaged_toolkit_dir", lambda _: True)
+    (tmp_path / "toolkit" / "standalone").mkdir(parents=True)
+    return tmp_path / "toolkit"
+
+
+def test_declared_in_process_tool_skips_its_siblings_environment(clean_registry, toolkit_with_env):
+    """A tool declaring in_process shares the directory's env without using it; its sibling still does."""
+    _register_mock(clean_registry, "http-tool", _tool_defined_in(toolkit_with_env / "http_tool.py"), in_process=True)
+    _register_mock(clean_registry, "env-tool", _tool_defined_in(toolkit_with_env / "env_tool.py"))
+
+    declared, sibling = clean_registry.get("http-tool"), clean_registry.get("env-tool")
+    assert (declared.in_process, declared.has_standalone_env) == (True, False)
+    assert (sibling.in_process, sibling.has_standalone_env) == (False, True)
+    assert {spec.key for spec in clean_registry.list_in_process_tools()} == {"http-tool"}
+
+
+def test_declared_in_process_tool_answers_a_remote_device_in_the_main_process(
+    clean_registry, toolkit_with_env, monkeypatch
+):
+    """With no deployment, a remote device has nothing to offer a declared in_process tool."""
+    func = _tool_defined_in(toolkit_with_env / "http_tool.py")
+    _register_mock(clean_registry, "http-tool", func, in_process=True)
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("an undeployed in_process tool must not reach a remote worker")
+
+    monkeypatch.setattr("proto_tools.modal.dispatch_to_modal", refuse)
+    result = clean_registry.get("http-tool").function(
+        MockToolInput(input_data="x"), MockToolConfig(param1="v", device="modal")
+    )
+
+    assert result.result == "ok"
+    assert func.__globals__["calls"] == ["cpu"]
+
+
+@pytest.mark.parametrize(
+    ("in_env_dir", "extra", "match"),
+    [
+        (False, {}, "redundant without a standalone/ directory"),
+        (True, {"uses_gpu": True}, "contradicts uses_gpu=True"),
+    ],
+    ids=["no-standalone", "uses-gpu"],
+)
+def test_declared_in_process_is_rejected_where_it_changes_nothing_or_needs_a_gpu(
+    clean_registry, toolkit_with_env, tmp_path, in_env_dir, extra, match
+):
+    """in_process=True is accepted only where derivation says False because of a sibling's env."""
+    folder = toolkit_with_env if in_env_dir else tmp_path / "plain_toolkit"
+    with pytest.raises(ValueError, match=match):
+        _register_mock(clean_registry, "bad-tool", _tool_defined_in(folder / "bad_tool.py"), in_process=True, **extra)
 
 
 def _register_and_run(registry, key, func):

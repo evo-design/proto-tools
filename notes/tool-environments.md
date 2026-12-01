@@ -140,6 +140,27 @@ Based on official sources (PyTorch RELEASE.md, JAX docs, NVIDIA CUDA compatibili
 
 See `tests/tool_infra_tests/test_compute_deps.py` for comprehensive test coverage.
 
+## Tools that run in the main process
+
+A toolkit's `standalone/` directory gives its tools an isolated environment, and each call
+dispatches into a worker subprocess inside it. A tool whose toolkit has no `standalone/`
+directory and which uses no GPU is `in_process`: its computation happens in the main process,
+with no dispatch into a tool environment. `ToolSpec.in_process` derives this.
+
+Tools in one toolkit can differ. `blast-search` is a client for NCBI's BLAST web service and
+never touches the BLAST+ environment that `local-blast-search` and `blast-create-db` run in.
+Register such a tool with `in_process=True`:
+
+```python
+@tool(key="blast-search", in_process=True, local_only="...", ...)
+```
+
+The declaration is rejected where it changes nothing (a toolkit without `standalone/` is already
+derived as in process) and on a GPU tool. GPU placement is enforced at the boundary where a call
+is dispatched to a worker: `ToolInstance.dispatch` takes a `DeviceManager` allocation or lease for
+the GPU, then starts the worker subprocess with `CUDA_VISIBLE_DEVICES` pinned to it. A tool running
+in the main process never crosses that boundary, so nothing would allocate, pin, or evict its GPU.
+
 ## Hosted execution
 
 `PROTO_IS_HOSTED_ENV=1` marks a process that runs tools on behalf of another

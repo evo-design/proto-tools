@@ -527,9 +527,9 @@ DEVICE_PINNED_BENCHMARKS: dict[str, str] = {
         "measures local-DB multimer search against a database built on this machine, which the "
         "config refuses on a remote device; search_mode='remote' would measure the public server"
     ),
-    "blast-search": (
-        "measures local BLAST+ throughput against a database built on this machine, which the "
-        "config refuses on a remote device; search_mode='online' would measure NCBI's queue"
+    "local-blast-search": (
+        "measures local BLAST+ throughput against a database built on this machine, which a remote "
+        "device cannot reach (local_only); blast-search would measure NCBI's queue"
     ),
 }
 

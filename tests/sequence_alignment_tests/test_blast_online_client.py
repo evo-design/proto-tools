@@ -150,10 +150,10 @@ def test_online_search_preserves_config_mapping(monkeypatch):
 
     monkeypatch.setattr(client, "search_xml", capture)
     config = search.BlastSearchConfig(
-        evalue=0.001, perc_identity=70, hitlist_size=20, gapopen=5, gapextend=2, timeout=300
+        evalue=0.001, perc_identity=70, max_target_seqs=20, gapopen=5, gapextend=2, timeout=300
     )
     with pytest.raises(RuntimeError, match="stop before parse"):
-        search._online_search(search.BlastSearchInput(query="ACGT"), config)
+        search.run_blast_search(search.BlastSearchInput(query="ACGT"), config)
     assert captured == {
         "PROGRAM": "blastn",
         "DATABASE": "nt",

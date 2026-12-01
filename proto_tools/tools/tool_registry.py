@@ -23,11 +23,11 @@ from contextvars import ContextVar
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 import requests
 import yaml
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import BaseModel, Field, PrivateAttr, field_serializer
 
 if TYPE_CHECKING:
     from proto_tools.utils.tool_docs import ModelDoc, ReadmeSections, ToolReadmeEntry
@@ -801,6 +801,8 @@ class ToolSpec(BaseModel):
             "override BaseConfig.remote_unsupported_reason instead."
         ),
     )
+    # Set from @tool(in_process=True); private so the public surface stays the single ``in_process`` property.
+    _declared_in_process: bool = PrivateAttr(default=False)
     cacheable: bool = Field(
         default=False,
         exclude=True,
@@ -874,8 +876,10 @@ class ToolSpec(BaseModel):
         (most GPU/ML tools). ``False`` for pure-Python in-process tools
         (e.g. ``random_nucleotide``, ``random_protein``, simple sequence
         utilities) — these cannot be used with ``ToolInstance.persist_tool``.
+        Also ``False`` for a tool registered with ``in_process=True``, whose
+        directory's environment belongs to a sibling tool it never calls.
         """
-        return (self.toolkit_dir / "standalone").is_dir()
+        return (self.toolkit_dir / "standalone").is_dir() and not self._declared_in_process
 
     @property
     def in_process(self) -> bool:
@@ -936,7 +940,9 @@ class ToolRegistry:
         ...     BlastSearchInput,
         ...     BlastSearchConfig,
         ... )
-        >>> result = run_blast_search(BlastSearchInput(query="MVLSP"), BlastSearchConfig(database="/data/nr"))
+        >>> result = run_blast_search(
+        ...     BlastSearchInput(query="MVLSP"), BlastSearchConfig(program="blastp", database="nr")
+        ... )
     """
 
     _registry: ClassVar[dict[str, ToolSpec]] = {}
@@ -1013,6 +1019,7 @@ class ToolRegistry:
         iterable_output_field: str | None = None,
         max_chunk_size: int | None = _UNSET_CHUNK_SIZE,
         local_only: str | None = None,
+        in_process: Literal[True] | None = None,
         cacheable: bool = False,
         stochastic: bool = False,
         post_process_iterable: Callable[[list[Any]], None] | None = None,
@@ -1072,6 +1079,12 @@ class ToolRegistry:
                 Being static, it lets a catalogue list what is deployable without constructing a
                 config. For a refusal that depends on how the tool is configured, override
                 ``BaseConfig.remote_unsupported_reason`` instead.
+            in_process (Literal[True] | None): ``None`` derives ``in_process`` from ``uses_gpu`` and
+                the toolkit's ``standalone/`` directory. ``True`` declares that this tool's
+                computation happens in the main process although its toolkit directory has a
+                ``standalone/`` environment, which belongs to a sibling tool this one never calls.
+                Rejected where the directory has no ``standalone/`` (it is already derived) and for
+                a GPU tool, which needs the device manager's worker subprocesses.
             outages (list[Outage] | None): Upstream outages affecting the whole tool or one mode
                 of it. A matching call is refused before dispatch, on every device, with
                 ``OutageError``; ``PROTO_IGNORE_OUTAGES=1`` lets it through.
@@ -1115,6 +1128,15 @@ class ToolRegistry:
                 cls._check_reserved_standalone_names(key, toolkit_dir)
                 if resolved_local_only is None:
                     resolved_local_only = _EXTERNAL_LOCAL_ONLY_REASON.format(key=key)
+
+            # Declared only where derivation gets it wrong, so it never restates what is already true.
+            if in_process and not (toolkit_dir / "standalone").is_dir():
+                raise ValueError(f"@tool({key!r}): in_process=True is redundant without a standalone/ directory")
+            if in_process and uses_gpu:
+                raise ValueError(
+                    f"@tool({key!r}): in_process=True contradicts uses_gpu=True; GPU work needs the device "
+                    "manager's worker subprocesses"
+                )
 
             if (iterable_input_fields is None) != (iterable_output_field is None):
                 raise ValueError(
@@ -1681,6 +1703,7 @@ class ToolRegistry:
                 post_process_iterable=post_process_iterable,
                 outages=outages or [],
             )
+            cls._registry[key]._declared_in_process = in_process is True
             return wrapper
 
         return decorator
