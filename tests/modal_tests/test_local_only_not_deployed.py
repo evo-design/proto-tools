@@ -1,9 +1,9 @@
 """``local_only`` and the deployment map must not disagree about what can run remotely.
 
-``local_only`` is the declaration that a tool must never have a deployment. ``local_cpu`` is a
-weaker, derived statement — no GPU and no standalone environment — which means a deployment is
-*unnecessary*, not forbidden. A local_cpu tool with a large iterable input can still be worth
-fanning out, so the two must not be conflated.
+``local_only`` is the declaration that a tool must never have a deployment. ``in_process`` is a
+weaker, derived statement — the tool runs in the main process, with no GPU and no standalone
+environment — which means a deployment is *unnecessary*, not forbidden. An in_process tool with
+a large iterable input can still be worth fanning out, so the two must not be conflated.
 
 The rules enforced here run in both directions: a local_only tool must have no deployment, and
 a tool that is not local_only must have one.
@@ -14,7 +14,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import proto_tools
-from proto_tools.modal.tool_map import TOOL_MAP
 from proto_tools.tools import ToolRegistry, ToolSpec
 
 MOCK_TOOLKITS_DIR = Path(proto_tools.__file__).resolve().parent / "tools" / "testing"
@@ -42,7 +41,7 @@ EXCEPTIONS: dict[str, str] = {
 
 def test_local_only_tools_have_no_deployment() -> None:
     """A tool that declares it can never run remotely must not be in the dispatch table."""
-    deployed = sorted(spec.key for spec in ToolRegistry.list_all() if spec.local_only and spec.key in TOOL_MAP)
+    deployed = sorted(spec.key for spec in ToolRegistry.list_all() if spec.local_only and spec.has_deployment)
     assert not deployed, (
         f"Tools declare local_only but are in TOOL_MAP: {deployed}. Either remove the deployment "
         f"(delete its service and manifest entries, then regenerate the tool map) or drop the "
@@ -63,7 +62,7 @@ def test_every_remotely_runnable_tool_has_a_deployment() -> None:
     missing = sorted(
         spec.key
         for spec in real_tools()
-        if not spec.local_only and spec.key not in TOOL_MAP and spec.key not in EXCEPTIONS
+        if not spec.local_only and not spec.has_deployment and spec.key not in EXCEPTIONS
     )
     assert not missing, (
         f"Registered tools have no Modal deployment: {missing}. Add a method to the toolkit's "
@@ -74,7 +73,7 @@ def test_every_remotely_runnable_tool_has_a_deployment() -> None:
 
 def test_deployment_exceptions_are_still_exceptions() -> None:
     """A tool we exempt from hosting must still be registered, and still be undeployed."""
-    deployed = sorted(key for key in EXCEPTIONS if key in TOOL_MAP)
+    deployed = sorted(key for key in EXCEPTIONS if ToolRegistry.get(key).has_deployment)
     assert not deployed, f"EXCEPTIONS entries now have deployments and must be removed: {deployed}."
 
     registered = {spec.key for spec in real_tools()}
@@ -82,8 +81,8 @@ def test_deployment_exceptions_are_still_exceptions() -> None:
     assert not unregistered, f"EXCEPTIONS names tools that no longer exist: {unregistered}."
 
 
-def test_deployed_local_cpu_tools_are_worth_fanning_out() -> None:
-    """A deployed local_cpu tool must be iterable with a real chunk size, or the hop buys nothing.
+def test_deployed_in_process_tools_are_worth_fanning_out() -> None:
+    """A deployed in_process tool must be iterable with a real chunk size, or the hop buys nothing.
 
     Such a tool has no model to keep warm and no environment to build, so the only thing a container
     offers is a share of a batch. Chunking one item at a time would spend a round trip per item and
@@ -96,12 +95,12 @@ def test_deployed_local_cpu_tools_are_worth_fanning_out() -> None:
     bad = sorted(
         f"{spec.key} (iterable={bool(spec.iterable_input_fields)}, chunk={spec.max_chunk_size})"
         for spec in ToolRegistry.list_all()
-        if spec.local_cpu
-        and spec.key in TOOL_MAP
+        if spec.in_process
+        and spec.has_deployment
         and spec.key not in exempt
         and not (spec.iterable_input_fields and (spec.max_chunk_size or 1) > 1)
     )
     assert not bad, (
-        f"Deployed local_cpu tools that cannot fan out: {bad}. Give the tool iterable_input_fields "
+        f"Deployed in_process tools that cannot fan out: {bad}. Give the tool iterable_input_fields "
         f"and a max_chunk_size above 1, or do not deploy it — a container offers it nothing else."
     )

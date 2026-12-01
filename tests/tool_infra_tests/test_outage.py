@@ -46,7 +46,7 @@ class _OutageOutput(MockToolOutputBase):
 def _register(key: str, outage: Outage, calls: list[str], *, uses_gpu: bool = False) -> None:
     """Register a tool declaring ``outage`` that records each real execution.
 
-    ``uses_gpu=False`` makes it local_cpu, which the wrapper runs in-process even for a remote
+    ``uses_gpu=False`` makes it in_process, which the wrapper runs in the main process even for a remote
     device; ``True`` is what makes a remote device actually bind its dispatch endpoint.
     """
 
@@ -129,7 +129,7 @@ def test_ignore_outages_env_lets_the_call_through_with_a_warning(degraded_tool, 
 def test_outage_is_refused_before_remote_dispatch(monkeypatch):
     """A remote device never receives a call that matches an outage.
 
-    The tool uses a GPU so ``device="modal"`` really binds the remote endpoint; a local_cpu tool
+    The tool uses a GPU so ``device="modal"`` really binds the remote endpoint; an in_process tool
     would be run in-process instead, and the test would pass whatever the check's position.
     """
     import proto_tools.modal as modal_module
