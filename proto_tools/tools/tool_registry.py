@@ -796,10 +796,10 @@ class ToolSpec(BaseModel):
         description=(
             "Why this tool can never run on a remote device, or None if it can. A static property "
             "of the tool, so a catalogue can list what is deployable without constructing a config. "
-            "Required on every in_process tool. Setting it always means 'never deploy this', and for "
-            "a tool that is not in_process it also refuses remote dispatch; an in_process tool runs "
-            "in the main process before that refusal is reached, so for those it is a "
-            "declaration rather than a gate. For a refusal that depends on how the tool is "
+            "Required on every in_process tool without a deployment. Setting it always means 'never "
+            "deploy this', and for a tool that is not in_process it also refuses remote dispatch; an "
+            "in_process tool runs in the main process before that refusal is reached, so for those it "
+            "is a declaration rather than a gate. For a refusal that depends on how the tool is "
             "configured, override BaseConfig.remote_unsupported_reason instead."
         ),
     )
@@ -886,9 +886,8 @@ class ToolSpec(BaseModel):
         ``True`` iff ``uses_gpu=False`` and ``has_standalone_env=False``: there is nothing to
         accelerate and no isolated environment to build, so the tool runs in the main process
         instead of a worker subprocess. A remote device offers it nothing the main process
-        cannot, except a share of a large batch where a deployment exists. Opt out by giving
-        the tool a ``standalone/`` directory, which is why the CPU tools that are deployed
-        remotely are excluded: that environment is what makes remote worthwhile. Where a
+        cannot, except a share of a large batch where a deployment exists. A CPU tool opts out
+        by having a ``standalone/`` directory: that environment is what a worker provides. Where a
         remote device is named, ``has_deployment`` decides whether the call goes to it.
 
         Never true for a GPU tool. GPU work needs device management: the device manager pins
@@ -1302,8 +1301,8 @@ class ToolRegistry:
 
                     if is_remote_device(device_str):
                         # --- Nothing to offload ---
-                        # An in_process tool runs in the main process, so a worker can only help it
-                        # by taking a share of a large batch. That is worth a round trip for some
+                        # An in_process tool has no GPU and no environment, so a worker can only help
+                        # it by taking a share of a large batch. That is worth a round trip for some
                         # of them and not others, so the deciding question is whether one was
                         # deployed — not whether the tool could run here. Where none exists the call
                         # runs in the main process rather than failing, since it always can.
