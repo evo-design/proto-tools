@@ -1572,7 +1572,7 @@ def test_stale_failure_warns_and_retries(tmp_path: Path, caplog):
         f"Command: {inst.setup_script}\n"
         f"Setup hash: {setup_hash}\n"
         f"Timestamp: 2025-01-01\n\n"
-        f"STDERR:\npip install exploded\n"
+        f"OUTPUT:\nInstalling dependencies...\npip install exploded\n"
     )
 
     with (
@@ -1584,7 +1584,7 @@ def test_stale_failure_warns_and_retries(tmp_path: Path, caplog):
 
     mock_create.assert_called_once()
     assert "previously failed to build" in caplog.text
-    assert setup_hash in caplog.text
+    assert f"(hash={setup_hash}): pip install exploded." in caplog.text
 
 
 def test_changed_setup_hash_logs_info_and_retries(tmp_path: Path, caplog):
@@ -1603,7 +1603,7 @@ def test_changed_setup_hash_logs_info_and_retries(tmp_path: Path, caplog):
         "Command: setup.sh\n"
         "Setup hash: 0000000000000000\n"
         "Timestamp: 2025-01-01\n\n"
-        "STDERR:\n\n"
+        "OUTPUT:\n\n"
     )
 
     with (

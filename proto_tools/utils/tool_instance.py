@@ -2969,23 +2969,13 @@ class ToolInstance:
         )
 
     def _failure_summary(self) -> str:
-        """Extract a one-line error summary from a FAILED STATUS.txt."""
+        """Return the last line of setup output in a FAILED STATUS.txt, which usually names the error."""
         status_file = self.env_path / "STATUS.txt"
         if not status_file.exists():
             return ""
-        skip = (
-            "FAILED",
-            "Return code:",
-            "Command:",
-            "Setup hash:",
-            "Timestamp:",
-            "STDERR:",
-        )
-        for raw_line in status_file.read_text().splitlines():
-            line = raw_line.strip()
-            if line and not line.startswith(skip):
-                return line[:200]
-        return ""
+        output = status_file.read_text().partition("\nOUTPUT:\n")[2]
+        lines = [line.strip() for line in output.splitlines() if line.strip()]
+        return lines[-1][:200] if lines else ""
 
     def _built_without_gpu_now_visible(self, status: str) -> bool:
         """Whether the env was built where no GPU was visible, and one is visible now.
