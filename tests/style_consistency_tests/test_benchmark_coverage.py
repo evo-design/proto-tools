@@ -28,6 +28,7 @@ _EXEMPT_CATEGORIES = frozenset({"testing", "database_retrieval"})
 _EXEMPT_TOOLS = frozenset(
     {
         "blast-create-db",
+        "blast-search",
         "bindcraft-design",
         "freebindcraft-design",
         "germinal-design",

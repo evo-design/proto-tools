@@ -159,6 +159,22 @@ def _is_transient_os_error(exc: BaseException) -> bool:
     return False
 
 
+def _status_field(status: str, name: str) -> str | None:
+    """Return the value of the first ``name: value`` line in a STATUS.txt.
+
+    Matches whole line prefixes, so ``Setup hash`` never matches ``Last failed setup hash``.
+
+    Args:
+        status (str): The STATUS.txt contents.
+        name (str): The field name, without the colon.
+
+    Returns:
+        str | None: The stripped value, or None when the field is absent.
+    """
+    prefix = f"{name}:"
+    return next((line[len(prefix) :].strip() for line in status.splitlines() if line.startswith(prefix)), None)
+
+
 def _device_change_needed(current: str, requested: str) -> bool:
     """Whether a worker on ``current`` must move to satisfy ``requested`` (auto/equivalent device forms = no move)."""
     if not requested:
@@ -176,7 +192,7 @@ _UNSET = "<unset>"
 
 # Per toolkit, the reload fields a tool may leave undeclared without replacing a live worker. Add one
 # only after checking that omitting it cannot change the model that tool gets, since whether the worker
-# already holds the right model is a property of its own cache, which this layer cannot see. A field
+# already holds the right model is a property of the worker's cache, which this layer cannot see. A field
 # every tool declares needs no entry: those values are always compared.
 _SHARED_RELOAD_FIELDS: dict[str, frozenset[str]] = {
     # The worker keys its model on ``(model_checkpoint, lm_dropout)`` and every tool sends both, so it
@@ -243,7 +259,7 @@ def _dispatch_pins_worker() -> bool:
     True when the tool declares ``pin_visible_devices``, or when it is a GPU tool on a host whose
     GPUs are in Exclusive_Process mode (``DeviceManager.pins_gpu_workers``). Read from the
     ``@tool`` wrapper's invocation, so direct ``ToolInstance.run`` calls with no invocation keep
-    their own setting.
+    the instance's setting.
     """
     invocation = _current_tool_invocation.get() or {}
     if invocation.get("pin_visible_devices"):
@@ -264,7 +280,7 @@ def _local_visible_device(device: str) -> str:
 
 # Overlay of toolkit -> ToolInstance used by _auto_persist_scope. Checked by
 # dispatch() Path 2 BEFORE the shared cache. ContextVar-backed so two
-# concurrent callers each with their own instance don't cross-contaminate.
+# concurrent callers each with a separate instance don't cross-contaminate.
 _auto_persist_overlay: contextvars.ContextVar[dict[str, "ToolInstance"] | None] = contextvars.ContextVar(
     "_auto_persist_overlay", default=None
 )
@@ -375,23 +391,32 @@ def _run_setup_script(
     verbose = os.environ.get("PROTO_ENV_VERBOSE") == "1"
     mirror_dir = os.environ.get("PROTO_ENV_LOG_DIR")
 
+    # A separate process group, so an interrupted caller can stop setup.sh and every installer it started
     proc = subprocess.Popen(
         ["bash", str(setup_script)],
         cwd=cwd,
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
+        start_new_session=True,
     )
     assert proc.stdout is not None  # stdout=PIPE guarantees this
 
-    with open(log_path, "wb") as log_file:
-        for line in iter(proc.stdout.readline, b""):
-            log_file.write(line)
-            log_file.flush()
-            if verbose:
-                sys.stderr.buffer.write(line)
-                sys.stderr.buffer.flush()
-    proc.wait()
+    try:
+        with open(log_path, "wb") as log_file:
+            for line in iter(proc.stdout.readline, b""):
+                log_file.write(line)
+                log_file.flush()
+                if verbose:
+                    sys.stderr.buffer.write(line)
+                    sys.stderr.buffer.flush()
+        proc.wait()
+    finally:
+        # Left running, it would keep installing into a folder the caller is about to delete or restore
+        if proc.poll() is None:
+            with suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
 
     if mirror_dir:
         mirror_path = Path(mirror_dir)
@@ -715,7 +740,7 @@ class ToolInstance:
                     "will NOT be automatically used by tool calls and "
                     "must be explicitly specified — pass instance=<this "
                     "instance> to run_*() calls, or use instance_name= "
-                    "to give it a unique cache key. It runs its own worker, "
+                    "to give it a unique cache key. It runs a separate worker, "
                     "so unless GPU sharing is enabled it evicts the cached "
                     "instance's worker from a GPU they both want.",
                     toolkit,
@@ -768,7 +793,7 @@ class ToolInstance:
                 run_esmfold(inputs3, config)  # reuses cached
             # everything cleaned up on exit
 
-        Nestable — each ``persist()`` block gets its own scope.
+        Nestable — each ``persist()`` block gets a separate scope.
         Thread-safe — persist mode is per-thread (uses contextvars).
         """
         token = _persist_mode.set(True)
@@ -937,11 +962,22 @@ class ToolInstance:
                 if status_file.exists():
                     status = status_file.read_text()
                     if status.startswith("SUCCESS"):
+                        current_hash = self._setup_hash()
                         # With unchanged setup files, the env is being set up again for its weights
-                        unchanged = f"Setup hash: {self._setup_hash()}" in status
+                        unchanged = _status_field(status, "Setup hash") == current_hash
                         problem = weights_problem(self.env_path) if unchanged else None
+                        # A rebuild that failed with these setup files was recorded when the working env was restored
+                        if _status_field(status, "Last failed setup hash") == current_hash:
+                            logger.warning(
+                                "'%s' previously failed to rebuild with the same setup files (hash=%s): %s. "
+                                "Retrying; the failed build's log is at %s",
+                                self.toolkit,
+                                current_hash,
+                                _status_field(status, "Last failed error"),
+                                _status_field(status, "Last failed log"),
+                            )
                         # A CPU build being rebuilt for the GPU is reported by _create_env, which every rebuild runs
-                        if unchanged and self._built_without_gpu_now_visible(status):
+                        elif unchanged and self._built_without_gpu_now_visible(status):
                             pass
                         elif problem is not None:
                             logger.info(
@@ -956,7 +992,7 @@ class ToolInstance:
                             )
                     elif status.startswith("FAILED"):
                         current_hash = self._setup_hash()
-                        if f"Setup hash: {current_hash}" in status:
+                        if _status_field(status, "Setup hash") == current_hash:
                             summary = self._failure_summary()
                             hint = f": {summary}" if summary else ""
                             logger.warning(
@@ -1112,7 +1148,7 @@ class ToolInstance:
     def _device_manager_name(self) -> str:
         """Return the name of this instance's DeviceManager allocation, fixing it on first use.
 
-        An instance owns at most one worker process, so it gets its own allocation record: its
+        An instance owns at most one worker process, so it gets a dedicated allocation record: its
         cache key when it has one, otherwise a unique ``<toolkit>#<n>``. Falling back to the
         toolkit name would let an uncached instance (a nested ``persist_tool``, a direct
         ``ToolInstance(toolkit)``) share a cached instance's record. DeviceManager would then
@@ -1236,8 +1272,8 @@ class ToolInstance:
         Args:
             reload_params (dict[str, Any]): Current reload_on_change field values.
 
-        Each unique set of reload_on_change values (e.g., model_name) gets its
-        own marker, so switching to a new checkpoint triggers the warmup timeout.
+        Each unique set of reload_on_change values (e.g., model_name) gets a
+        separate marker, so switching to a new checkpoint triggers the warmup timeout.
         """
         key = hashlib.sha256(json.dumps(reload_params, sort_keys=True, default=str).encode()).hexdigest()[:12]
         return self.env_path / f".warmup_complete_{key}"
@@ -1571,7 +1607,7 @@ class ToolInstance:
             effective_timeout = self._apply_warmup_timeout(timeout)
 
             # Show a spinner only when no tool-level progress bar is active
-            # (tools like ESMFold create their own bar for batch iteration)
+            # (tools like ESMFold show a bar for batch iteration)
             show_spinner = not has_active_progress_bar()
             display_name = get_current_tool_function() or self.toolkit
             pbar = progress_bar(
@@ -1595,7 +1631,7 @@ class ToolInstance:
                     bufsize=1,  # line-buffered so the drain thread sees lines promptly
                     stdout=None if inherit_stdout else subprocess.DEVNULL,
                     stderr=subprocess.PIPE,  # always PIPE so the drain thread can demux tagged JSON
-                    start_new_session=True,  # own process group so timeouts can SIGKILL grandchildren
+                    start_new_session=True,  # separate process group so timeouts can SIGKILL grandchildren
                 )
                 assert proc.stderr is not None  # PIPE guarantees this
                 drain_thread = threading.Thread(
@@ -2278,7 +2314,7 @@ class ToolInstance:
 
         The persistent worker is protected by ``_prepend_helpers_dir_to_sys_path``, but
         ``_run_oneshot`` execs the script directly with no bootstrap, so CPython pins
-        ``sys.path[0]`` to the script's own directory and a leftover copy there outranks the
+        ``sys.path[0]`` to the script's directory and a leftover copy there outranks the
         published one. One-shot is the default path for a plain ``run_*()`` call, so the
         leftovers have to go rather than be out-ranked.
 
@@ -2489,7 +2525,7 @@ class ToolInstance:
         """Return a user override standalone dir from ``PROTO_<TOOLKIT>_STANDALONE_DIR``.
 
         The variable lets a user replace a tool's packaged ``standalone/`` env
-        definition with their own editable copy (see ``proto-tools
+        definition with an editable copy (see ``proto-tools
         eject-standalone``), e.g. to patch ``setup.sh`` for a specific cluster or
         project. Returns ``None`` when the variable is unset.
 
@@ -2889,7 +2925,7 @@ class ToolInstance:
         return None
 
     # Object-store and transfer errors that indicate an incomplete clone rather
-    # than a bad package. Paired with uv's own wrapper text so a tool that runs
+    # than a bad package. Paired with the wrapper text uv adds so a tool that runs
     # git itself does not get pointed at uv's cache.
     _GIT_CACHE_CORRUPTION_SIGNATURES: ClassVar[tuple[str, ...]] = (
         "unable to read tree",
@@ -2911,7 +2947,7 @@ class ToolInstance:
         at the package rather than at the cache.
 
         Returns an empty string unless the output carries both a git
-        object-store error and uv's own git wrapper text.
+        object-store error and the git wrapper text uv adds.
         """
         if not output or not any(sig in output for sig in ToolInstance._GIT_CACHE_CORRUPTION_SIGNATURES):
             return ""
@@ -2942,23 +2978,13 @@ class ToolInstance:
         )
 
     def _failure_summary(self) -> str:
-        """Extract a one-line error summary from a FAILED STATUS.txt."""
+        """Return the last line of setup output in a FAILED STATUS.txt, which usually names the error."""
         status_file = self.env_path / "STATUS.txt"
         if not status_file.exists():
             return ""
-        skip = (
-            "FAILED",
-            "Return code:",
-            "Command:",
-            "Setup hash:",
-            "Timestamp:",
-            "STDERR:",
-        )
-        for raw_line in status_file.read_text().splitlines():
-            line = raw_line.strip()
-            if line and not line.startswith(skip):
-                return line[:200]
-        return ""
+        output = status_file.read_text().partition("\nOUTPUT:\n")[2]
+        lines = [line.strip() for line in output.splitlines() if line.strip()]
+        return lines[-1][:200] if lines else ""
 
     def _built_without_gpu_now_visible(self, status: str) -> bool:
         """Whether the env was built where no GPU was visible, and one is visible now.
@@ -2978,10 +3004,7 @@ class ToolInstance:
 
         if detect_compute_environment()["DETECTED_COMPUTE_PLATFORM"] != "cuda":
             return False
-        recorded = next(
-            (line.split(":", 1)[1].strip() for line in status.splitlines() if line.startswith("Compute platform:")),
-            None,
-        )
+        recorded = _status_field(status, "Compute platform")
         if recorded is not None:
             stale = recorded == "cpu"
         else:
@@ -3010,8 +3033,7 @@ class ToolInstance:
             if result.returncode != 0:
                 return False
             # Compare stored hash to current setup files
-            current_hash = self._setup_hash()
-            if f"Setup hash: {current_hash}" not in status:
+            if _status_field(status, "Setup hash") != self._setup_hash():
                 return False
             if self._built_without_gpu_now_visible(status):
                 return False
@@ -3065,22 +3087,94 @@ class ToolInstance:
     def _create_env(self) -> None:
         """Create (or rebuild) the tool's isolated environment.
 
-        Removes a broken existing env, creates a fresh one via
-        ``micromamba create``, runs ``standalone/setup.sh`` with the tool
+        A previously working env (STATUS ``SUCCESS``) is moved aside while the new one builds and is
+        restored if the build fails, so a failed rebuild never destroys the last working env. The restored
+        env's STATUS.txt records the failure (see :meth:`_record_failed_rebuild`). Any other existing env is
+        removed.
+        """
+        previous = self.env_path.with_name(f"{self.env_path.name}.previous")
+        if self.env_path.exists() and not self._is_env_ok():
+            status_file = self.env_path / "STATUS.txt"
+            status = status_file.read_text() if status_file.exists() else ""
+            if status.startswith("SUCCESS"):
+                if self._built_without_gpu_now_visible(status):
+                    logger.info(
+                        "Rebuilding %s for the GPU: it was built where no GPU was visible, so it has CPU-only packages",
+                        self.toolkit,
+                    )
+                logger.info("Moving environment at %s aside to %s while it rebuilds", self.env_path, previous)
+                shutil.rmtree(previous, ignore_errors=True)
+                self.env_path.rename(previous)
+            else:
+                logger.info("Removing environment at %s", self.env_path)
+                shutil.rmtree(self.env_path)
+        try:
+            self._build_env()
+        except BaseException as exc:
+            if previous.exists():
+                # Interrupts and transient OS errors say nothing about the setup files, so they are not recorded
+                if isinstance(exc, Exception) and not _is_transient_os_error(exc):
+                    with suppress(OSError):
+                        self._record_failed_rebuild(previous, exc)
+                logger.warning("Rebuild of %s failed; restoring the previous environment", self.toolkit)
+                try:
+                    shutil.rmtree(self.env_path, ignore_errors=True)
+                    previous.rename(self.env_path)
+                except OSError:
+                    # The build's error is the one to raise; the next rebuild restores or replaces the kept env
+                    logger.error(
+                        "Could not restore the previous %s environment, which stays at %s",
+                        self.toolkit,
+                        previous,
+                        exc_info=True,
+                    )
+            raise
+        shutil.rmtree(previous, ignore_errors=True)
+
+    def _record_failed_rebuild(self, previous: Path, exc: Exception) -> None:
+        """Record a failed rebuild in the working env at ``previous`` before it is restored.
+
+        The failed build's ``setup.log`` is kept as ``failed_setup.log``, and ``Last failed`` lines replace any
+        earlier ones in STATUS.txt. A later successful rebuild writes a fresh env, which drops both.
+
+        Args:
+            previous (Path): The working env, moved aside while the rebuild ran.
+            exc (Exception): What the rebuild raised.
+        """
+        restored_log = self.env_path / "failed_setup.log"
+        (previous / restored_log.name).unlink(missing_ok=True)
+        log_line: list[str] = []
+        with suppress(OSError):
+            shutil.copy2(self.env_path / "setup.log", previous / restored_log.name)
+            log_line = [f"Last failed log: {restored_log}"]
+        # The last line of the build's output usually names the error
+        detail = self._build_failures.get(self.toolkit) or str(exc)
+        error = next((line.strip() for line in reversed(detail.splitlines()) if line.strip()), type(exc).__name__)
+        status_file = previous / "STATUS.txt"
+        kept = [line for line in status_file.read_text().splitlines() if not line.startswith("Last failed ")]
+        # Swapped in whole, so an interrupted write never leaves the working env without its SUCCESS line
+        staged = status_file.with_name(f"{status_file.name}.tmp")
+        staged.write_text(
+            "\n".join(
+                [
+                    *kept,
+                    f"Last failed rebuild: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}",
+                    f"Last failed setup hash: {self._setup_hash()}",
+                    f"Last failed error: {error[:200]}",
+                    *log_line,
+                ]
+            )
+            + "\n"
+        )
+        os.replace(staged, status_file)
+
+    def _build_env(self) -> None:
+        """Build the tool's environment at ``env_path``.
+
+        Creates a fresh env via ``micromamba create``, runs ``standalone/setup.sh`` with the tool
         env on PATH, and writes STATUS.txt to record success or failure.
         """
         status_file = self.env_path / "STATUS.txt"
-
-        # Remove env if setup files changed, or it was built without a GPU and one is visible now
-        if self.env_path.exists() and not self._is_env_ok():
-            status = status_file.read_text() if status_file.exists() else ""
-            if status.startswith("SUCCESS") and self._built_without_gpu_now_visible(status):
-                logger.info(
-                    "Rebuilding %s for the GPU: it was built where no GPU was visible, so it has CPU-only packages",
-                    self.toolkit,
-                )
-            logger.info("Removing environment at %s", self.env_path)
-            shutil.rmtree(self.env_path)
 
         # Ensure micromamba is available
         mamba_bin = self._ensure_micromamba()

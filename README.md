@@ -11,8 +11,8 @@
   </a>
 </p>
 
-[![Checks](https://github.com/evo-design/proto-tools/actions/workflows/checks.yml/badge.svg)](https://github.com/evo-design/proto-tools/actions/workflows/checks.yml)
-[![Unit Tests](https://github.com/evo-design/proto-tools/actions/workflows/unit-tests.yml/badge.svg)](https://github.com/evo-design/proto-tools/actions/workflows/unit-tests.yml)
+[![Checks](https://github.com/evo-design/proto-tools/actions/workflows/checks.yml/badge.svg?branch=main&event=push)](https://github.com/evo-design/proto-tools/actions/workflows/checks.yml)
+[![Unit Tests](https://github.com/evo-design/proto-tools/actions/workflows/unit-tests.yml/badge.svg?branch=main&event=push)](https://github.com/evo-design/proto-tools/actions/workflows/unit-tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/evo-design/proto-tools/blob/main/LICENSE)
 [![Docs](https://img.shields.io/badge/docs-proto.evodesign.org-blue)](https://proto.evodesign.org/docs/tools/introduction)
 [![MCP](https://img.shields.io/badge/MCP-connect-046e7a?logo=modelcontextprotocol&logoColor=white)](https://proto.evodesign.org/docs/mcp/installation)
@@ -186,6 +186,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/structure_prediction/esmfold2/">esmfold2/</a>
 ├── <a href="proto_tools/tools/structure_prediction/mol1/">mol1/</a>
 ├── <a href="proto_tools/tools/structure_prediction/opendde/">opendde/</a>
+├── <a href="proto_tools/tools/structure_prediction/opendde_v2/">opendde_v2/</a>
 ├── <a href="proto_tools/tools/structure_prediction/protenix/">protenix/</a>
 ├── <a href="proto_tools/tools/structure_prediction/rf3/">rf3/</a>
 ├── <a href="proto_tools/tools/structure_prediction/viennarna/">viennarna/</a>

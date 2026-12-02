@@ -335,7 +335,6 @@ def example_input() -> CRISPRGuideEnumerationInput:
 
 @tool(
     key="crispr-guides-enumerate",
-    local_only="crispr-guides-enumerate is a deterministic in-process sequence operation",
     label="CRISPR Guide Enumeration",
     category="gene_annotation",
     input_class=CRISPRGuideEnumerationInput,
@@ -346,6 +345,7 @@ def example_input() -> CRISPRGuideEnumerationInput:
     example_input=example_input,
     iterable_input_fields=["regions"],
     iterable_output_field="results",
+    max_chunk_size=256,
 )
 def run_crispr_guides_enumerate(
     inputs: CRISPRGuideEnumerationInput,
