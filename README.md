@@ -186,6 +186,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/structure_prediction/esmfold2/">esmfold2/</a>
 ├── <a href="proto_tools/tools/structure_prediction/mol1/">mol1/</a>
 ├── <a href="proto_tools/tools/structure_prediction/opendde/">opendde/</a>
+├── <a href="proto_tools/tools/structure_prediction/opendde_v2/">opendde_v2/</a>
 ├── <a href="proto_tools/tools/structure_prediction/protenix/">protenix/</a>
 ├── <a href="proto_tools/tools/structure_prediction/rf3/">rf3/</a>
 ├── <a href="proto_tools/tools/structure_prediction/viennarna/">viennarna/</a>

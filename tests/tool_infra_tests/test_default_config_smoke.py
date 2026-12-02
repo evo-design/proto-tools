@@ -26,6 +26,7 @@ _SMOKE_KEYS: dict[str, str] = {
     "esmfold2-prediction": "test_esmfold2.py's prediction tests are mocked; defaults only in its benchmark",
     "glm2-score": "test_glm2.py pins gLM2_150M; the default is gLM2_650M",
     "opendde-prediction": "test_opendde.py pins 50 steps; defaults only in its benchmark",
+    "opendde-v2-prediction": "test_opendde_v2.py pins 50 steps; defaults only in its benchmark",
     "progen2-score": "test_progen2.py pins progen2-small; the default is progen2-large",
     "progen3-score": "test_progen3.py pins progen3-112m; the default is progen3-762m",
     "protenix-prediction": "test_protenix.py pins mini/tiny models and 50 steps; the default is base v1.0",
