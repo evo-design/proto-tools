@@ -32,6 +32,7 @@ from proto_tools.utils import (
     InputField,
     ToolInstance,
 )
+from proto_tools.utils.base_config import fold_seed
 from proto_tools.utils.tool_io import Metrics, MetricSpec
 
 logger = logging.getLogger(__name__)
@@ -303,7 +304,8 @@ def run_pyrosetta_relax(
     """
     logger.debug("Using local venv for PyRosetta FastRelax")
 
-    seed = config.seed if config.seed is not None else config.get_random_int()  # type: ignore[union-attr]
+    # PyRosetta's rg().set_seed takes a signed int32, so fold a set seed into [0, 2**31)
+    seed = fold_seed(config.seed) if config.seed is not None else config.get_random_int()  # type: ignore[union-attr]
     pdb_contents, _, pdb_to_mmcif_maps = prepare_pdb_and_chain_maps(inputs.inputs)
 
     input_data = {
@@ -359,6 +361,7 @@ def run_pyrosetta_relax(
             "num_structures": len(inputs.inputs),
             "scorefxn": config.scorefxn,  # type: ignore[union-attr]
             "relax_cycles": config.relax_cycles,  # type: ignore[union-attr]
+            "seed": seed,
         },
         results=results,
     )

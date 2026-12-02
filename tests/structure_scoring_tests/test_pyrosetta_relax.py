@@ -83,6 +83,38 @@ def test_relax_forwards_bindcraft_fastrelax_options(monkeypatch):
     assert payload["seed"] == 7
 
 
+@pytest.mark.parametrize(
+    ("config_seed", "rosetta_seed"),
+    [(0, 0), (7, 7), (2**31 - 1, 2**31 - 1), (2**31, 0), (2**31 + 7, 7), (2**32 - 1, 2**31 - 1)],
+)
+def test_relax_folds_a_base_config_seed_into_rosettas_range(monkeypatch, config_seed, rosetta_seed):
+    """Any seed BaseConfig accepts reaches rg().set_seed as a signed int32; in-range seeds are unchanged."""
+    captured = {}
+
+    def fake_dispatch(toolkit, input_data, *, instance=None, config=None):
+        captured["seed"] = input_data["seed"]
+        result = {"relaxed_pdb": input_data["pdb_contents"][0], "total_score": -1.0, "relax_cycles": 1}
+        return {"results": [result | {"dropped_residues": []}]}
+
+    monkeypatch.setattr(relax_module.ToolInstance, "dispatch", staticmethod(fake_dispatch))
+
+    output = run_pyrosetta_relax(PyRosettaRelaxInput(inputs=[TEST_PDB]), PyRosettaRelaxConfig(seed=config_seed))
+
+    assert captured["seed"] == rosetta_seed
+    assert output.metadata["seed"] == rosetta_seed
+
+
+@pytest.mark.uses_env
+def test_relax_runs_with_a_seed_above_signed_int32():
+    """A seed of 2**31, valid for BaseConfig, used to crash rg().set_seed; it now relaxes with seed 0."""
+    output = run_pyrosetta_relax(
+        PyRosettaRelaxInput(inputs=[Structure(structure=TEST_PDB)]),
+        PyRosettaRelaxConfig(relax_cycles=1, seed=2**31),
+    )
+    assert output.success
+    assert output.metadata["seed"] == 0
+
+
 # ── Integration ───────────────────────────────────────────────────────────────
 
 

@@ -27,6 +27,7 @@ from proto_tools.utils import (
     InputField,
     ToolInstance,
 )
+from proto_tools.utils.base_config import fold_seed
 from proto_tools.utils.tool_io import Metrics, MetricSpec
 
 logger = logging.getLogger(__name__)
@@ -415,6 +416,8 @@ def run_pyrosetta_interface_analyzer(
     """
     logger.debug("Using local venv for PyRosetta interface analysis")
 
+    # PyRosetta's rg().set_seed takes a signed int32, so fold a set seed into [0, 2**31)
+    seed = fold_seed(config.seed) if config.seed is not None else None  # type: ignore[union-attr]
     pdb_contents: list[str] = []
     target_sides: list[list[str]] = []
     binder_chains: list[str] = []
@@ -432,7 +435,7 @@ def run_pyrosetta_interface_analyzer(
         "target_chains": target_sides,
         "scorefxn": config.scorefxn,  # type: ignore[union-attr]
         BETA_NOV16_CORRECTIONS: uses_beta_nov16_corrections(config.scorefxn),  # type: ignore[union-attr]
-        "seed": config.seed,  # type: ignore[union-attr]
+        "seed": seed,
         "device": "cpu",
     }
 
@@ -451,6 +454,7 @@ def run_pyrosetta_interface_analyzer(
             "num_structures": len(inputs.inputs),
             "scorefxn": config.scorefxn,  # type: ignore[union-attr]
             "pre_relax_structures": config.pre_relax_structures,  # type: ignore[union-attr]
+            "seed": seed,
         },
         results=results,
     )

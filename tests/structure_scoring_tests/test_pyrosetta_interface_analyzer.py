@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from proto_tools.entities.structures import Structure
+from proto_tools.tools.structure_scoring.pyrosetta import pyrosetta_interface_analyzer as interface_module
 from proto_tools.tools.structure_scoring.pyrosetta.pyrosetta_interface_analyzer import (
     InterfaceStructureInput,
     PyRosettaInterfaceAnalyzerConfig,
@@ -85,6 +86,28 @@ def test_interface_analyzer_accepts_multi_chain_target():
 
 
 # ── Integration ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("config_seed", "rosetta_seed"),
+    [(None, None), (0, 0), (7, 7), (2**31, 0), (2**32 - 1, 2**31 - 1)],
+)
+def test_interface_analyzer_folds_a_base_config_seed_into_rosettas_range(monkeypatch, config_seed, rosetta_seed):
+    """Any seed BaseConfig accepts reaches rg().set_seed as a signed int32; in-range and unset seeds are unchanged."""
+    captured = {}
+
+    def fake_dispatch(toolkit, input_data, *, instance=None, config=None):
+        captured["seed"] = input_data["seed"]
+        return {"results": [{"interface_sc": 0.5, "dropped_residues": []}]}
+
+    monkeypatch.setattr(interface_module.ToolInstance, "dispatch", staticmethod(fake_dispatch))
+
+    output = run_pyrosetta_interface_analyzer(
+        PyRosettaInterfaceAnalyzerInput(inputs=[TEST_PDB]), PyRosettaInterfaceAnalyzerConfig(seed=config_seed)
+    )
+
+    assert captured["seed"] == rosetta_seed
+    assert output.metadata["seed"] == rosetta_seed
 
 
 @pytest.mark.uses_env
