@@ -7,6 +7,7 @@ import collections
 import json
 import logging
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -1742,18 +1743,47 @@ def _build_error_worker(error_message: str) -> PersistentWorker:
     return worker
 
 
-def test_send_stops_worker_on_gpu_acquisition_error():
+# JAX's texts are verbatim from jax.devices() with the GPU hidden (CUDA_VISIBLE_DEVICES="", JAX_PLATFORMS=cuda).
+@pytest.mark.parametrize(
+    "error_message",
+    [
+        pytest.param(
+            "Unable to initialize backend 'cuda': FAILED_PRECONDITION: No visible GPU devices. (set JAX_PLATFORMS='' to automatically choose an available backend)",
+            id="jax_0.5",
+        ),
+        pytest.param(
+            "Unable to initialize backend 'cuda': Backend 'cuda' is not in the list of known backends: ['cpu', 'tpu']. (set JAX_PLATFORMS='' to automatically choose an available backend)",
+            id="jax_0.9",
+        ),
+        pytest.param(
+            "Unable to initialize backend 'cuda': Backend 'cuda' is not in the list of known backends: ['cpu', 'tpu', 'proxy']. (set JAX_PLATFORMS='' to automatically choose an available backend)",
+            id="jax_0.12",
+        ),
+        pytest.param(
+            "CUDA_ERROR_DEVICE_UNAVAILABLE: CUDA-capable device(s) is/are busy or unavailable", id="driver_enum"
+        ),
+        pytest.param("CUDA-capable device(s) is/are busy or unavailable", id="driver_text"),
+    ],
+)
+def test_send_stops_worker_on_gpu_acquisition_error(error_message):
     """A GPU context-acquisition error tears the worker down so the next dispatch cold-starts fresh."""
-    worker = _build_error_worker("Unable to initialize backend 'cuda': No visible GPU devices.")
-    with pytest.raises(RuntimeError, match="No visible GPU devices"):
+    worker = _build_error_worker(error_message)
+    with pytest.raises(RuntimeError, match=re.escape(error_message)):
         worker.send({"op": "x"})
     worker.stop.assert_called_once()
 
 
-def test_send_keeps_worker_alive_on_generic_error():
+@pytest.mark.parametrize(
+    "error_message",
+    [
+        pytest.param("ValueError: chain 'A' not present", id="generic"),
+        pytest.param("Unable to initialize backend 'tpu': No TPU found", id="other_jax_backend"),
+    ],
+)
+def test_send_keeps_worker_alive_on_generic_error(error_message):
     """A non-GPU error response leaves the worker running (no needless restart)."""
-    worker = _build_error_worker("ValueError: chain 'A' not present")
-    with pytest.raises(RuntimeError, match="chain 'A' not present"):
+    worker = _build_error_worker(error_message)
+    with pytest.raises(RuntimeError, match=re.escape(error_message)):
         worker.send({"op": "x"})
     worker.stop.assert_not_called()
 

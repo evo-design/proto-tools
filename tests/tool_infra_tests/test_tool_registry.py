@@ -6,6 +6,7 @@ Tests for ToolRegistry.
 import importlib.util
 import logging
 import math
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -1006,6 +1007,38 @@ def test_gpu_acquisition_error_exhausts_under_exclusive_process(clean_registry, 
     with pytest.raises(RuntimeError, match="cuInit"):
         _register_and_run(clean_registry, "gpu-acq-exhaust", tool)
     assert call_count == 1 + MAX_RETRIES
+
+
+@pytest.mark.parametrize("exclusive", [True, False], ids=["exclusive_process", "default_mode"])
+@pytest.mark.parametrize(
+    "error_message",
+    [
+        "CUDA-capable device(s) is/are busy or unavailable",
+        "failed call to cuInit: CUDA_ERROR_DEVICE_UNAVAILABLE: CUDA-capable device(s) is/are busy or unavailable",
+        "Unable to initialize backend 'cuda': Backend 'cuda' is not in the list of known backends: ['cpu', 'tpu', 'proxy']. (set JAX_PLATFORMS='' to automatically choose an available backend)",
+    ],
+)
+def test_busy_or_missing_cuda_device_retried_only_under_exclusive_process(
+    clean_registry, monkeypatch, error_message, exclusive
+):
+    """A busy or missing CUDA device gets the 2/4/8 s Exclusive_Process retry, and fails fast under Default mode."""
+    import proto_tools.tools.tool_registry as reg_module
+    import proto_tools.utils.device as device_module
+
+    monkeypatch.setattr(device_module, "is_exclusive_process_mode", lambda: exclusive)
+    delays: list[float] = []
+    monkeypatch.setattr(reg_module.time, "sleep", delays.append)
+    call_count = 0
+
+    def tool(inputs, config, instance=None):
+        nonlocal call_count
+        call_count += 1
+        raise RuntimeError(error_message)
+
+    with pytest.raises(RuntimeError, match=re.escape(error_message)):
+        _register_and_run(clean_registry, "gpu-acq-busy-or-missing", tool)
+    assert delays == ([2.0, 4.0, 8.0] if exclusive else [])
+    assert call_count == 1 + len(delays)
 
 
 def test_gpu_acquisition_error_in_subprocess_stderr_retried(clean_registry, fast_retry, monkeypatch):

@@ -94,7 +94,8 @@ _CAPTURE_ERRORS_ENV_VAR = "PROTO_CAPTURE_ERRORS"
 def _is_transient_gpu_acquisition_error(exc: BaseException) -> bool:
     """Return True for a retryable GPU context-acquisition failure under Exclusive_Process mode.
 
-    cuInit / "No visible GPU devices" failures right after a device handoff are a race (the prior
+    A context-acquisition failure (see ``is_gpu_acquisition_error``: cuInit, no visible device, device
+    busy or unavailable, no CUDA platform device) right after a device handoff is a race (the prior
     process has not released its exclusive CUDA context yet), not a real fault. Gated on
     Exclusive_Process so the same error still fails fast under Default mode, where it signals a
     genuine misconfiguration or dead GPU.
