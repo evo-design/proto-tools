@@ -65,14 +65,16 @@ def is_exclusive_process_mode() -> bool:
 
 
 # A CUDA context could not be acquired: cuInit failed, no device is visible, the device is busy or
-# unavailable, or JAX found no CUDA device. The backend caches this, so the worker is retired
+# unavailable, or JAX could not initialize its CUDA backend. JAX words the cause differently across
+# versions ("No visible GPU devices" in 0.5, "Backend 'cuda' is not in the list of known backends" in
+# 0.9 and later), so its stable prefix is matched. The backend caches this, so the worker is retired
 # (leaves_worker_unusable). Under Exclusive_Process it is usually a device-handoff race and is retried
 # (tool_registry._is_transient_gpu_acquisition_error).
 _GPU_ACQUISITION_ERROR_SIGNATURES = (
     "no visible gpu devices",
     "failed call to cuinit",
     "cuda-capable device(s) is/are busy or unavailable",
-    "no supported devices found for platform cuda",
+    "unable to initialize backend 'cuda'",
 )
 
 # Runtime faults of this family destroy the CUDA context rather than only the operation that raised:
@@ -137,8 +139,8 @@ def _matches_signature(error: object, signatures: tuple[str, ...]) -> bool:
 def is_gpu_acquisition_error(error: object) -> bool:
     """Return True if *error* is a GPU context-acquisition failure.
 
-    Matches cuInit failures, "No visible GPU devices", a busy or unavailable device, and JAX's
-    "no supported devices found for platform CUDA". Accepts an exception or a message string.
+    Matches cuInit failures, "No visible GPU devices", a busy or unavailable device, and any JAX
+    "Unable to initialize backend 'cuda'" error. Accepts an exception or a message string.
     """
     return _matches_signature(error, _GPU_ACQUISITION_ERROR_SIGNATURES)
 

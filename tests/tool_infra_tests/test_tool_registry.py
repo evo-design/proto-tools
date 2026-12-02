@@ -1015,7 +1015,7 @@ def test_gpu_acquisition_error_exhausts_under_exclusive_process(clean_registry, 
     [
         "CUDA-capable device(s) is/are busy or unavailable",
         "failed call to cuInit: CUDA_ERROR_DEVICE_UNAVAILABLE: CUDA-capable device(s) is/are busy or unavailable",
-        "Unable to initialize backend 'cuda': INTERNAL: no supported devices found for platform CUDA",
+        "Unable to initialize backend 'cuda': Backend 'cuda' is not in the list of known backends: ['cpu', 'tpu', 'proxy']. (set JAX_PLATFORMS='' to automatically choose an available backend)",
     ],
 )
 def test_busy_or_missing_cuda_device_retried_only_under_exclusive_process(
