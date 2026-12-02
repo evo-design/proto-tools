@@ -227,14 +227,29 @@ def _send_response(json_out: Any, response_json: str) -> None:
         json_out.flush()
 
 
+def _claim_protocol_stdout() -> Any:
+    """Reserve the stdout pipe for the protocol and point fd 1 at stderr.
+
+    Native code (C++ extensions, child processes) writes to fd 1 directly, so
+    rebinding ``sys.stdout`` alone does not keep its output off the pipe. A
+    partial line written there (Vina's energy table at verbosity 2 ends without
+    a newline) prefixes the next response header and hides it from the parent.
+
+    Returns:
+        Any: Writable text stream on a private duplicate of the original stdout pipe.
+    """
+    protocol_out = os.fdopen(os.dup(1), "w")
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    return protocol_out
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         sys.stderr.write(f"Usage: {sys.argv[0]} <standalone_script_path>\n")
         sys.exit(1)
 
-    # Redirect stdout to stderr so tool output doesn't pollute the JSON protocol pipe
-    _json_out = sys.stdout
-    sys.stdout = sys.stderr
+    _json_out = _claim_protocol_stdout()
 
     script_path = sys.argv[1]
 

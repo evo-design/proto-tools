@@ -1,0 +1,12 @@
+code:
+  spdx: Apache-2.0
+  url: https://github.com/aurekaresearch/OpenDDE/blob/main/LICENSE
+weights:
+  spdx: Custom (OpenDDE-v2 Community License)
+  url: https://github.com/aurekaresearch/OpenDDE/blob/main/LICENSE-OpenDDE-v2.md
+  text: 'OpenDDE-v2 Community License (Aureka Biotechnologies, Inc.): covers the opendde_v2 weights (opendde_v2.pt, opendde_v2_co.pt) and model derivatives. Free of charge for research, education, evaluation, benchmarking, internal deployment, fine-tuning and model training, and for commercially motivated drug research and development by organizations of any size (Section 2, Section 4); resulting molecules and drugs may be developed, licensed and sold with no share of drug proceeds owed to Aureka. Providing an External Model Service, meaning running the model or a derivative for a party outside your corporate group through an API, website, agent, workflow, hosted endpoint or commissioned research, requires a prior signed written agreement with Aureka, even when access is free (Section 3); free non-commercial research services may sign a zero-revenue-share agreement, and such services must display "Based on OpenDDE by Aureka". When a molecule to which the model materially contributed enters a development pipeline, is publicly disclosed, transferred or commercialized, Aureka, OpenDDE, the base model version and the model''s actual contribution must be acknowledged (Section 5), and recipients of commercialization rights must give a written undertaking to keep those obligations (Section 6). Redistribution must retain the copyright notice and include the license, and derivatives must identify the base model version and material modifications (Section 1). Full terms at the canonical URL above.'
+commercial_use: 'restricted'
+redistribution: false
+attribution_required: true
+notes: OpenDDE code is Apache-2.0, but the opendde_v2 weights (HuggingFace aurekaresearch/OpenDDE, checkpoints/v2/) are under the OpenDDE-v2 Community License, which allows free internal research and drug development yet requires a prior written agreement with Aureka (ai@aureka.com) before running the model as a service for anyone outside your organization, including free hosted inference. The HuggingFace model card metadata reads apache-2.0, which upstream's README and LICENSE files scope to the code and the v1 weights only.
+last_updated: '2026-12-01'

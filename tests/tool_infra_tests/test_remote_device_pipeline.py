@@ -65,8 +65,8 @@ def _register_probe(
 ):
     """Register a cacheable iterable tool and capture what each remote dispatch receives.
 
-    ``uses_gpu`` decides ``local_cpu``: a test-registered tool has no ``standalone/`` directory,
-    so declaring no GPU is what makes it trivially local.
+    ``uses_gpu`` decides ``in_process``: a test-registered tool has no ``standalone/`` directory,
+    so declaring no GPU is what makes it run in the main process.
     """
     seen: dict[str, Any] = {"dispatches": [], "preprocess_completed": [], "envelope": [], "seeds": []}
     _RemoteConfig.preprocess_calls = 0
@@ -122,10 +122,10 @@ def remote_tool(monkeypatch):
 
 @pytest.fixture
 def trivially_local_tool(monkeypatch):
-    """A local_cpu tool: no GPU and no standalone environment, so a worker offers it nothing."""
+    """An in_process tool runs in the main process (no GPU, no standalone env), so a worker offers it nothing."""
     key = "remote-pipeline-probe-local"
     spec, seen = _register_probe(monkeypatch, key, uses_gpu=False)
-    assert spec.local_cpu, "fixture must produce a local_cpu tool for this to be meaningful"
+    assert spec.in_process, "fixture must produce an in_process tool for this to be meaningful"
     yield spec, seen
     ToolRegistry._registry.pop(key, None)
 

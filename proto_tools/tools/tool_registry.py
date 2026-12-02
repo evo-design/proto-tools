@@ -23,11 +23,11 @@ from contextvars import ContextVar
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 import requests
 import yaml
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import BaseModel, Field, PrivateAttr, field_serializer
 
 if TYPE_CHECKING:
     from proto_tools.utils.tool_docs import ModelDoc, ReadmeSections, ToolReadmeEntry
@@ -181,21 +181,6 @@ def _packaged_toolkit_names() -> dict[str, Path]:
         for toolkit_dir in category_dir.iterdir()
         if toolkit_dir.is_dir() and not toolkit_dir.name.startswith(("_", "."))
     }
-
-
-def _has_deployment(key: str) -> bool:
-    """Whether a deployment is written for ``key``.
-
-    Read from the generated dispatch table, which is the repository's record of what any remote
-    backend can serve. A tool absent from it has no deployment for either device, so asking one to
-    run it could only fail. Only consulted for local_cpu tools, where running here is always a valid
-    answer; every other tool still gets the backend's own error if it is not deployed.
-    """
-    try:
-        from proto_tools.modal.tool_map import TOOL_MAP
-    except Exception:  # a client without the Modal extra still dispatches; treat as "no deployment"
-        return False
-    return key in TOOL_MAP
 
 
 # ---------------------------------------------------------------------------
@@ -810,15 +795,15 @@ class ToolSpec(BaseModel):
         default=None,
         exclude=True,
         description=(
-            "Why this tool can never run on a remote device, or None if it can. A static property "
-            "of the tool, so a catalogue can list what is deployable without constructing a config. "
-            "Required on every local_cpu tool. Setting it always means 'never deploy this', and for "
-            "a tool that is not local_cpu it also refuses remote dispatch; a local_cpu tool is "
-            "short-circuited to in-process before that refusal is reached, so for those it is a "
-            "declaration rather than a gate. For a refusal that depends on how the tool is "
-            "configured, override BaseConfig.remote_unsupported_reason instead."
+            "Why this tool may never run remotely, or None if it can. The tool is never deployed. "
+            "A call naming a remote device is refused with this reason, unless the tool is "
+            "in_process, in which case it runs in the main process instead. Required on every "
+            "in_process tool without a deployment. For a refusal that depends on the config, "
+            "override BaseConfig.remote_unsupported_reason instead."
         ),
     )
+    # Set from @tool(in_process=True); private so the public surface stays the single ``in_process`` property.
+    _declared_in_process: bool = PrivateAttr(default=False)
     cacheable: bool = Field(
         default=False,
         exclude=True,
@@ -861,6 +846,20 @@ class ToolSpec(BaseModel):
         return self.source_file.parent
 
     @property
+    def has_deployment(self) -> bool:
+        """Whether a remote deployment is written for this tool.
+
+        Read from the generated dispatch table (``proto_tools.modal.tool_map.TOOL_MAP``), the
+        repository's record of what a remote device can serve. This says a deployment is
+        *written*, not that it is deployed in any particular workspace; that needs a call to the
+        workspace itself. A tool without one can still answer a remote device if it is
+        ``in_process``, since it then runs in the main process.
+        """
+        from proto_tools.modal.tool_map import TOOL_MAP
+
+        return self.key in TOOL_MAP
+
+    @property
     def is_external(self) -> bool:
         """Whether this tool is defined outside ``proto_tools/tools/``.
 
@@ -878,18 +877,25 @@ class ToolSpec(BaseModel):
         (most GPU/ML tools). ``False`` for pure-Python in-process tools
         (e.g. ``random_nucleotide``, ``random_protein``, simple sequence
         utilities) — these cannot be used with ``ToolInstance.persist_tool``.
+        Also ``False`` for a tool registered with ``in_process=True``, whose
+        directory's environment belongs to a sibling tool it never calls.
         """
-        return (self.toolkit_dir / "standalone").is_dir()
+        return (self.toolkit_dir / "standalone").is_dir() and not self._declared_in_process
 
     @property
-    def local_cpu(self) -> bool:
-        """Whether this tool runs trivially in-process on CPU.
+    def in_process(self) -> bool:
+        """Whether this tool runs in the main process when it runs locally.
 
-        ``True`` iff ``uses_gpu=False`` and ``has_standalone_env=False``, meaning there is
-        nothing to accelerate and nothing to build. Every remote device is a no-op for these
-        tools, since a worker can offer them nothing the calling process cannot. Opt out by
-        giving the tool a ``standalone/`` directory, which is why the CPU tools that are
-        deployed remotely are excluded: that environment is what makes remote worthwhile.
+        ``True`` iff ``uses_gpu=False`` and ``has_standalone_env=False``: there is nothing to
+        accelerate and no isolated environment to build, so the tool runs in the main process
+        instead of a worker subprocess. A remote device offers it nothing the main process
+        cannot, except a share of a large batch where a deployment exists. A CPU tool opts out
+        by having a ``standalone/`` directory: that environment is what a worker provides. Where a
+        remote device is named, ``has_deployment`` decides whether the call goes to it.
+
+        Never true for a GPU tool. GPU work needs device management: the device manager pins
+        each worker subprocess to its GPUs (``CUDA_VISIBLE_DEVICES``) and moves models between
+        them, and the main process can be neither pinned nor moved.
         """
         return not self.uses_gpu and not self.has_standalone_env
 
@@ -935,7 +941,9 @@ class ToolRegistry:
         ...     BlastSearchInput,
         ...     BlastSearchConfig,
         ... )
-        >>> result = run_blast_search(BlastSearchInput(query="MVLSP"), BlastSearchConfig(database="/data/nr"))
+        >>> result = run_blast_search(
+        ...     BlastSearchInput(query="MVLSP"), BlastSearchConfig(program="blastp", database="nr")
+        ... )
     """
 
     _registry: ClassVar[dict[str, ToolSpec]] = {}
@@ -1012,6 +1020,7 @@ class ToolRegistry:
         iterable_output_field: str | None = None,
         max_chunk_size: int | None = _UNSET_CHUNK_SIZE,
         local_only: str | None = None,
+        in_process: Literal[True] | None = None,
         cacheable: bool = False,
         stochastic: bool = False,
         post_process_iterable: Callable[[list[Any]], None] | None = None,
@@ -1071,6 +1080,12 @@ class ToolRegistry:
                 Being static, it lets a catalogue list what is deployable without constructing a
                 config. For a refusal that depends on how the tool is configured, override
                 ``BaseConfig.remote_unsupported_reason`` instead.
+            in_process (Literal[True] | None): ``None`` derives ``in_process`` from ``uses_gpu`` and
+                the toolkit's ``standalone/`` directory. ``True`` declares that this tool's
+                computation happens in the main process although its toolkit directory has a
+                ``standalone/`` environment, which belongs to a sibling tool this one never calls.
+                Rejected where the directory has no ``standalone/`` (it is already derived) and for
+                a GPU tool, which needs the device manager's worker subprocesses.
             outages (list[Outage] | None): Upstream outages affecting the whole tool or one mode
                 of it. A matching call is refused before dispatch, on every device, with
                 ``OutageError``; ``PROTO_IGNORE_OUTAGES=1`` lets it through.
@@ -1115,6 +1130,15 @@ class ToolRegistry:
                 if resolved_local_only is None:
                     resolved_local_only = _EXTERNAL_LOCAL_ONLY_REASON.format(key=key)
 
+            # Declared only where derivation gets it wrong, so it never restates what is already true.
+            if in_process and not (toolkit_dir / "standalone").is_dir():
+                raise ValueError(f"@tool({key!r}): in_process=True is redundant without a standalone/ directory")
+            if in_process and uses_gpu:
+                raise ValueError(
+                    f"@tool({key!r}): in_process=True contradicts uses_gpu=True; GPU work needs the device "
+                    "manager's worker subprocesses"
+                )
+
             if (iterable_input_fields is None) != (iterable_output_field is None):
                 raise ValueError(
                     f"@tool({key!r}): iterable_input_fields and iterable_output_field must both be set or both None"
@@ -1129,9 +1153,9 @@ class ToolRegistry:
                     raise ValueError(f"@tool({key!r}): max_chunk_size is only valid for iterable tools")
                 resolved_max_chunk_size: int | None = None
             elif max_chunk_size == _UNSET_CHUNK_SIZE:
-                # A tool with no GPU and no standalone environment always runs in this process, so
-                # it never splits across executions and has no granularity to state.
-                if uses_gpu or (source_file.parent / "standalone").is_dir():
+                # A tool with no GPU and no standalone environment runs in this process unless it is
+                # deployed, so it may leave this unset; a deployment then takes the whole batch at once.
+                if uses_gpu or ((toolkit_dir / "standalone").is_dir() and not in_process):
                     raise ValueError(
                         f"@tool({key!r}): iterable tools must state max_chunk_size, the number of items "
                         f"one execution takes. Pass an int to fan out, or None to send the whole batch "
@@ -1298,12 +1322,12 @@ class ToolRegistry:
 
                     if is_remote_device(device_str):
                         # --- Nothing to offload ---
-                        # A local_cpu tool has no GPU and no environment, so a worker can only help
+                        # An in_process tool has no GPU and no environment, so a worker can only help
                         # it by taking a share of a large batch. That is worth a round trip for some
                         # of them and not others, so the deciding question is whether one was
                         # deployed — not whether the tool could run here. Where none exists the call
-                        # runs in-process rather than failing, since it always can.
-                        if spec is not None and spec.local_cpu and not _has_deployment(key):
+                        # runs in the main process rather than failing, since it always can.
+                        if spec is not None and spec.in_process and not spec.has_deployment:
                             logger.debug(
                                 "Tool %s: device=%r has no deployment and needs none; running in-process",
                                 key,
@@ -1680,6 +1704,7 @@ class ToolRegistry:
                 post_process_iterable=post_process_iterable,
                 outages=outages or [],
             )
+            cls._registry[key]._declared_in_process = in_process is True
             return wrapper
 
         return decorator
@@ -1929,9 +1954,9 @@ class ToolRegistry:
         return [spec for spec in cls._registry.values() if not spec.uses_gpu]
 
     @classmethod
-    def list_local_cpu_tools(cls) -> list[ToolSpec]:
-        """List all registered tools that run trivially in-process on CPU (no GPU, no standalone env)."""
-        return [spec for spec in cls._registry.values() if spec.local_cpu]
+    def list_in_process_tools(cls) -> list[ToolSpec]:
+        """List all registered tools that run in the main process (no GPU, no standalone env)."""
+        return [spec for spec in cls._registry.values() if spec.in_process]
 
     @classmethod
     def list_categories(cls) -> list[str]:

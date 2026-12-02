@@ -140,6 +140,38 @@ Based on official sources (PyTorch RELEASE.md, JAX docs, NVIDIA CUDA compatibili
 
 See `tests/tool_infra_tests/test_compute_deps.py` for comprehensive test coverage.
 
+## Tools that run in the main process
+
+A toolkit's `standalone/` directory gives its tools an isolated environment, and each call
+dispatches into a worker subprocess inside it. A tool whose toolkit has no `standalone/`
+directory and which uses no GPU is `in_process`: its computation happens in the main process,
+with no dispatch into a tool environment. `ToolSpec.in_process` derives this.
+
+Tools in one toolkit can differ. `blast-search` is a client for NCBI's BLAST web service and
+never touches the BLAST+ environment that `local-blast-search` and `blast-create-db` run in.
+Register such a tool with `in_process=True`:
+
+```python
+@tool(key="blast-search", in_process=True, local_only="...", ...)
+```
+
+The declaration is rejected where it changes nothing (a toolkit without `standalone/` is already
+derived as in process) and on a GPU tool. GPU placement is enforced at the boundary where a call
+is dispatched to a worker: `ToolInstance.dispatch` takes a `DeviceManager` allocation or lease for
+the GPU, then starts the worker subprocess with `CUDA_VISIBLE_DEVICES` pinned to it. A tool running
+in the main process never crosses that boundary, so nothing would allocate, pin, or evict its GPU.
+
+Whether an in-process tool is deployed is a separate decision:
+
+- A tool whose work is a call to someone else's API (the `database_retrieval` fetchers,
+  `blast-search`), or too cheap to be worth a container (`random-protein-sample`), declares
+  `local_only` and is never deployed. A call naming a remote device runs in the main process.
+- A tool that does local computation (`structure-metrics`, `pdockq2`, `crispr-guides-enumerate`)
+  is deployed, so a remote device takes the work off the caller's machine. These tools need only
+  proto-tools, so they share one app, `proto-tools-in-process`: add a method to
+  `InProcessService` rather than a new service. `tests/modal_tests/test_local_only_not_deployed.py`
+  enforces both halves.
+
 ## Hosted execution
 
 `PROTO_IS_HOSTED_ENV=1` marks a process that runs tools on behalf of another
@@ -171,6 +203,8 @@ When `ToolInstance._create_env()` runs `standalone/setup.sh` to build a tool's v
 - `PROTO_ENV_LOG_DIR=<path>` copies the complete log to `<PROTO_ENV_LOG_DIR>/<toolkit>_setup.log` after `setup.sh` exits (success or failure). Useful when the env directory itself is ephemeral and you want the log to survive a rollback.
 
 Regardless of either flag, the combined output is always written to `<env_path>/setup.log` during setup, so you can inspect it after the fact from any env that still has its files on disk.
+
+A working env whose setup files changed (or that was built without a GPU and now sees one) is moved to `<env_path>.previous` while it rebuilds. If the rebuild fails, the working env is restored and the failure is recorded in it: the failed build's log is kept as `<env_path>/failed_setup.log`, and STATUS.txt gains `Last failed rebuild`, `Last failed setup hash`, `Last failed error` and `Last failed log` lines. The next session that rebuilds with the same setup files warns that they previously failed. A successful rebuild starts from a fresh env, so both are dropped.
 
 Both variables default to off, so setup output stays quiet unless a caller opts in. See `tests/tool_infra_tests/test_tool_instance.py::test_run_setup_script_*` for the behavior contract.
 

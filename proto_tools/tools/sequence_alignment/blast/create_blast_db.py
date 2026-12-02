@@ -47,7 +47,7 @@ class CreateBlastDbOutput(BaseToolOutput):
     Attributes:
         db_path (str): The base path to the generated BLAST database files (without
             file extensions). This path can be used directly as the value for
-            the ``local_db`` parameter in ``BlastSearchConfig``. For example, if
+            the ``database`` parameter in ``LocalBlastSearchConfig``. For example, if
             ``db_path`` is ``"/data/mydb"``, ``makeblastdb`` will have created
             multiple files like ``"/data/mydb.nhr"``, ``"/data/mydb.nin"``,
             ``"/data/mydb.nsq"`` (for nucleotide databases) or similar extensions
@@ -163,6 +163,11 @@ def example_input() -> Any:
     )
 
 
+def example_config() -> dict[str, Any]:
+    """The GFP fixture is a protein, so build a protein database from it."""
+    return {"dbtype": "prot"}
+
+
 @tool(
     key="blast-create-db",
     local_only=(
@@ -176,6 +181,7 @@ def example_input() -> Any:
     output_class=CreateBlastDbOutput,
     description="Create a local BLAST database from a FASTA file",
     example_input=example_input,
+    example_config=example_config,
 )
 def run_create_blast_db(
     inputs: CreateBlastDbInput,

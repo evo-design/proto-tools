@@ -40,6 +40,7 @@ APP_BUCKETS: dict[str, list[str]] = {
     "proto-tools-minerva": ["MinervaService"],
     "proto-tools-mol1": ["Mol1Service"],
     "proto-tools-opendde": ["OpenDDEService"],
+    "proto-tools-opendde-v2": ["OpenDDEV2Service"],
     "proto-tools-pangolin": ["PangolinService"],
     "proto-tools-parade": ["ParadeService"],
     "proto-tools-progen2": ["ProGen2Service"],
@@ -53,18 +54,19 @@ APP_BUCKETS: dict[str, list[str]] = {
     "proto-tools-splice-transformer": ["SpliceTransformerService"],
     "proto-tools-spliceai": ["SpliceAIService"],
     "proto-tools-spliceai2": ["SpliceAI2Service"],
-    # CPU services — one app each, so deploying one does not build the others.
+    # CPU services — one app each, so deploying one does not build the others. The exception is
+    # in-process tools that compute: they need only proto-tools, so one app serves them all.
     "proto-tools-ccd-lookup": ["CcdLookupService"],
     "proto-tools-crispr-tracr-rna": ["CrisprTracrRNAService"],
     "proto-tools-dssp": ["DSSPService"],
     "proto-tools-foldmason": ["FoldmasonService"],
     "proto-tools-foldseek": ["FoldseekService"],
+    "proto-tools-in-process": ["InProcessService"],
     "proto-tools-ipsae": ["IPSAEService"],
     "proto-tools-mafft": ["MafftAlignService"],
     "proto-tools-minced": ["MincedService"],
     "proto-tools-miranda": ["MirandaService"],
     "proto-tools-orfipy": ["OrfipyService"],
-    "proto-tools-pdockq2": ["PDockQ2Service"],
     "proto-tools-primer3": ["Primer3Service"],
     "proto-tools-prodigal": ["ProdigalService"],
     "proto-tools-promoter-calculator": ["PromoterCalculatorService"],
@@ -73,10 +75,10 @@ APP_BUCKETS: dict[str, list[str]] = {
     "proto-tools-pyrosetta": ["PyRosettaService"],
     "proto-tools-rs3": ["RS3Service"],
     "proto-tools-segmasker": ["SegmaskerService"],
-    "proto-tools-structure-metrics": ["StructureMetricsService"],
     "proto-tools-tmalign": ["TMalignService"],
     "proto-tools-usalign": ["USalignService"],
     "proto-tools-viennarna": ["ViennaRNAService"],
+    "proto-tools-vina": ["VinaService"],
 }
 
 
@@ -149,6 +151,7 @@ SERVICE_TIERS: dict[str, str] = {
     "FreeBindCraftService": "batch",
     "GLM2Service": "long",
     "IPSAEService": "fast",
+    "InProcessService": "fast",
     "IgLMService": "long",
     # Raised from medium: ligandmpnn-score chunks 64 items, the same as proteinmpnn-score, which
     # gets an hour for the same work.
@@ -159,10 +162,13 @@ SERVICE_TIERS: dict[str, str] = {
     "MincedService": "medium",
     "MinervaService": "long",
     "MirandaService": "medium",
+    # Vina's wall scales with exhaustiveness and the ligands in a chunk, like PyRosetta's with
+    # its protocols; both sit on the same tier.
+    "VinaService": "long",
     "Mol1Service": "long",
     "OpenDDEService": "long",
+    "OpenDDEV2Service": "long",
     "OrfipyService": "fast",
-    "PDockQ2Service": "fast",
     "PangolinService": "long",
     "ParadeService": "long",
     "Primer3Service": "fast",
@@ -186,7 +192,6 @@ SERVICE_TIERS: dict[str, str] = {
     "SpliceAIService": "long",
     "SpliceAI2Service": "long",
     "SpliceTransformerService": "medium",
-    "StructureMetricsService": "fast",
     "TMalignService": "fast",
     "USalignService": "fast",
     "ViennaRNAService": "medium",
@@ -275,6 +280,7 @@ GPU_SERVICES: frozenset[str] = frozenset(
         "MinervaService",
         "Mol1Service",
         "OpenDDEService",
+        "OpenDDEV2Service",
         "PangolinService",
         "ParadeService",
         "ProGen2Service",
@@ -339,6 +345,7 @@ SERVICE_TO_MODULE: dict[str, str] = {
     "FreeBindCraftService": "proto_tools.modal.binder_design.freebindcraft_deployment.freebindcraft_service",
     "GLM2Service": "proto_tools.modal.masked_models.glm2_deployment.glm2_service",
     "IPSAEService": "proto_tools.modal.structure_scoring.ipsae_deployment.ipsae_service",
+    "InProcessService": "proto_tools.modal.in_process.in_process_deployment.in_process_service",
     "IgLMService": "proto_tools.modal.causal_models.iglm_deployment.iglm_service",
     "LigandMPNNService": "proto_tools.modal.inverse_folding.ligandmpnn_deployment.ligandmpnn_service",
     "MafftAlignService": "proto_tools.modal.sequence_alignment.mafft_deployment.mafft_service",
@@ -347,10 +354,11 @@ SERVICE_TO_MODULE: dict[str, str] = {
     "MinervaService": "proto_tools.modal.masked_models.minerva_deployment.minerva_service",
     "Mol1Service": "proto_tools.modal.structure_prediction.mol1_deployment.mol1_service",
     "OpenDDEService": "proto_tools.modal.structure_prediction.opendde_deployment.opendde_service",
+    "OpenDDEV2Service": "proto_tools.modal.structure_prediction.opendde_v2_deployment.opendde_v2_service",
     "MincedService": "proto_tools.modal.gene_annotation.minced_deployment.minced_service",
     "MirandaService": "proto_tools.modal.gene_annotation.miranda_deployment.miranda_service",
     "OrfipyService": "proto_tools.modal.orf_prediction.orf_deployment.orf_service",
-    "PDockQ2Service": "proto_tools.modal.structure_scoring.pdockq2_deployment.pdockq2_service",
+    "VinaService": "proto_tools.modal.molecular_docking.vina_deployment.vina_service",
     "PangolinService": "proto_tools.modal.rna_splicing.pangolin_deployment.pangolin_service",
     "ParadeService": "proto_tools.modal.sequence_scoring.parade_deployment.parade_service",
     "Primer3Service": "proto_tools.modal.sequence_scoring.primer3_deployment.primer3_service",
@@ -374,9 +382,6 @@ SERVICE_TO_MODULE: dict[str, str] = {
     "SpliceAIService": "proto_tools.modal.rna_splicing.spliceai_deployment.spliceai_service",
     "SpliceAI2Service": "proto_tools.modal.rna_splicing.spliceai2_deployment.spliceai2_service",
     "SpliceTransformerService": "proto_tools.modal.rna_splicing.splice_transformer_deployment.splice_transformer_service",
-    "StructureMetricsService": (
-        "proto_tools.modal.structure_scoring.structure_metrics_deployment.structure_metrics_service"
-    ),
     "TMalignService": "proto_tools.modal.structure_alignment.tmalign_deployment.tmalign_service",
     "USalignService": "proto_tools.modal.structure_alignment.usalign_deployment.usalign_service",
     "ViennaRNAService": "proto_tools.modal.structure_prediction.viennarna_deployment.viennarna_service",
@@ -460,4 +465,9 @@ def _undeployable_reason(slug: str) -> str | None:
     refused = [s for s in matches if s.local_only]
     if len(refused) == len(matches):
         return f"{slug!r} has no deployment and cannot have one: {refused[0].local_only}"
+    from proto_tools.modal.tool_map import TOOL_MAP
+
+    serving = sorted({app_slug(TOOL_MAP[s.key].app) for s in matches if s.key in TOOL_MAP})
+    if serving:
+        return f"{slug!r} is a tool, not a deployable app. Deploy the app that serves it: {', '.join(serving)}."
     return f"{slug!r} is a tool, not a deployable app. Deploy the app that serves it — see `proto-tools deploy --list`."

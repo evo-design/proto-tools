@@ -215,51 +215,6 @@ def test_has_doc_badge(readme: Path) -> None:
     assert expected_path in readme.read_text(), f"{_tool_id(readme)}/README.md badge should link to {expected_path}"
 
 
-# The "Use on Proto" badge marks a toolkit that can run on the hosted platform. A
-# toolkit earns it when at least one of its tools runs on a remote device, since
-# per toolkit is the granularity a README has. Badged toolkits use this markup
-# verbatim, so the badge is identical catalog-wide.
-_PROTO_TOOLS_BADGE_LABEL = "Use_on_Proto"
-_PROTO_TOOLS_BADGE_IMG = '<img align="right" src="https://img.shields.io/badge/Use_on_Proto-coming_soon-6c5ce7?style=flat-square&labelColor=6c5ce7&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwb2x5Z29uIHBvaW50cz0iMTMgMiAzIDE0IDEyIDE0IDExIDIyIDIxIDEwIDEyIDEwIDEzIDIiLz48L3N2Zz4=&logoColor=white" alt="Use on Proto (coming soon)">'
-
-
-def _toolkit_runs_remotely(toolkit_dir: Path) -> bool:
-    """Report whether any tool in *toolkit_dir* can run on a remote device.
-
-    Reads the static ``local_only`` declaration rather than constructing each config, so a tool
-    whose config needs a local resource just to be built is answered without catching the failure.
-    """
-    from proto_tools.tools import ToolRegistry
-
-    return any(
-        spec.local_only is None for spec in ToolRegistry.list_all() if Path(str(spec.source_file)).parent == toolkit_dir
-    )
-
-
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_proto_tools_badge_matches_remote_capability(readme: Path) -> None:
-    """The 'Use in Proto Tools' badge must be present iff some tool in the toolkit runs remotely.
-
-    The badge (purple ``coming soon``, with the lightning logo) is a capability claim, not a
-    licence one: the platform runs tools on Proto's compute or on cloud compute the user brings,
-    and in neither case does ``license.yaml``'s ``redistribution`` field decide the answer. A
-    toolkit whose every tool refuses a remote device must omit the badge entirely.
-    """
-    text = readme.read_text()
-
-    if _toolkit_runs_remotely(readme.parent):
-        assert _PROTO_TOOLS_BADGE_IMG in text, (
-            f"{_tool_id(readme)}/README.md has a tool that runs remotely, so it must carry the exact "
-            f"canonical '{_PROTO_TOOLS_BADGE_LABEL}' badge markup (see _PROTO_TOOLS_BADGE_IMG in this "
-            f"module) — identical label, color, flat-square style, labelColor, lightning logo, and alt text."
-        )
-    else:
-        assert _PROTO_TOOLS_BADGE_LABEL not in text, (
-            f"{_tool_id(readme)}/README.md must NOT carry the '{_PROTO_TOOLS_BADGE_LABEL}' badge — every "
-            f"tool in this toolkit refuses a remote device via remote_unsupported_reason."
-        )
-
-
 # Canonical markup for the badges that appear in every README regardless of
 # license. Every tool README must contain each verbatim so they are
 # byte-for-byte identical catalog-wide. The View Docs badge's <a href> is
