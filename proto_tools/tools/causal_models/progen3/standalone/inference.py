@@ -282,9 +282,10 @@ class ProGen3Model:
     ) -> dict[str, Any]:
         """Score protein sequences using bidirectional likelihood.
 
-        Returns aggregate metrics and per-position log-likelihoods for each
-        sequence. Per-position scores include forward, reverse, and
-        bidirectional (averaged) values.
+        The aggregate follows upstream ``ProGen3Scorer``: each pass averages the log-likelihood of
+        every target after ``<bos>`` (the direction token, the ``L`` residues, the closing direction
+        token and ``<eos>``, so ``L + 3`` targets), and the two passes are averaged. Per-position
+        scores give each residue its own forward, reverse, and bidirectional (averaged) value.
 
         Args:
             sequences (list[str]): Protein sequences to score (N-to-C direction).
@@ -324,15 +325,11 @@ class ProGen3Model:
 
         result = scorer.score_batch_with_positions(sequences, return_logits=return_logits)
 
-        # Stay consistent with the per-position output by deriving the triple from those values.
-        metrics = []
-        for per_pos in result["per_position_metrics"]:
-            valid = [x for x in per_pos["log_likelihood"] if x is not None]
-            # No scorable positions (e.g. a 1-residue sequence) → neutral sentinel, not div-by-zero.
-            if valid:
-                metrics.append(log_likelihood_metrics(sum(valid) / len(valid), len(valid)))
-            else:
-                metrics.append(log_likelihood_metrics(0.0, 0))
+        # Each pass scores L + 3 targets, so that is the count the sum is taken over.
+        metrics = [
+            log_likelihood_metrics(avg, len(seq) + 3)
+            for avg, seq in zip(result["avg_log_likelihood"], sequences, strict=True)
+        ]
 
         return {
             "metrics": metrics,
@@ -346,7 +343,7 @@ class _PerPositionScorer:
     """Wraps ProGen3Scorer to extract per-position log-likelihoods.
 
     Duplicates the forward pass logic from ProGen3Scorer._log_likelihoods
-    to return both reduced and per-position NLL values.
+    to return per-position log-likelihoods.
     """
 
     def __init__(self, model: Any, max_batch_tokens: int = 65536) -> None:
@@ -361,12 +358,11 @@ class _PerPositionScorer:
         self._dist = dist
         self.model.eval()
 
-    def _log_likelihoods_with_positions(self, model_forward_kwargs: dict[str, Any]) -> tuple[Any, Any, Any, Any]:
-        """Compute both aggregate and per-position log-likelihoods.
+    def _log_likelihoods_with_positions(self, model_forward_kwargs: dict[str, Any]) -> tuple[Any, Any, Any]:
+        """Compute per-position log-likelihoods.
 
         Returns:
-            tuple: ``(reduced_ll, per_token_ll, target_mask, raw_logits)`` where:
-                - reduced_ll: shape [batch], aggregate LL per sequence
+            tuple: ``(per_token_ll, target_mask, raw_logits)`` where:
                 - per_token_ll: shape [batch, seq_len-1], per-token LL
                 - target_mask: shape [batch, seq_len-1], bool mask for valid tokens
                 - raw_logits: shape [batch, seq_len, vocab_size], pre-shift forward logits
@@ -394,9 +390,8 @@ class _PerPositionScorer:
         ).view(targets.shape)
 
         per_token_ll = -(nll * target_mask.to(nll)).detach()
-        reduced_nll = (nll * target_mask.to(nll)).sum(dim=1)
 
-        return -reduced_nll.detach(), per_token_ll, target_mask.detach(), output.logits.detach()
+        return per_token_ll, target_mask.detach(), output.logits.detach()
 
     def score_batch_with_positions(self, sequences: list[str], return_logits: bool = False) -> dict[str, Any]:
         """Score sequences and return aggregate + per-position metrics."""
@@ -414,7 +409,7 @@ class _PerPositionScorer:
             device=device,
             reverse=False,
         )
-        reduced_fwd, per_pos_fwd, mask_fwd, logits_fwd = self._log_likelihoods_with_positions(kwargs_fwd)
+        per_pos_fwd, mask_fwd, logits_fwd = self._log_likelihoods_with_positions(kwargs_fwd)
 
         kwargs_rev = self.batch_preparer.get_batch_kwargs(
             sequences,
@@ -422,58 +417,36 @@ class _PerPositionScorer:
             reverse=True,
         )
         # Reverse-pass logits aren't returned (matches evo/progen2 forward-only convention).
-        reduced_rev, per_pos_rev, mask_rev, _ = self._log_likelihoods_with_positions(kwargs_rev)
+        per_pos_rev, mask_rev, _ = self._log_likelihoods_with_positions(kwargs_rev)
 
-        scores: dict[str, Any] = {"log_likelihood": [], "perplexity": []}
-        all_per_position: list[dict[str, list[float | None]]] = []
+        scores: dict[str, Any] = {"avg_log_likelihood": []}
+        all_per_position: list[dict[str, list[float]]] = []
 
-        for i in range(len(sequences)):
-            # Aggregate scores (same as upstream)
-            ll = (reduced_fwd[i] + reduced_rev[i]) / 2
-            scores["log_likelihood"].append(ll)
-            scores["perplexity"].append(self._torch.exp(-ll))
+        for i, sequence in enumerate(sequences):
+            # Token layout: <bos> d1 residues d2 <eos>; after the shift the targets are d1, the L
+            # residues, d2 and <eos>, right-padded, so the first L + 3 are this sequence's own.
+            length = len(sequence)
+            n_targets = length + 3
+            for mask in (mask_fwd[i], mask_rev[i]):
+                if int(mask.sum()) != n_targets or not bool(mask[:n_targets].all()):
+                    raise ValueError(
+                        f"progen3: sequence {i} does not tokenize to <bos> direction residues direction <eos>; "
+                        "score plain amino-acid sequences"
+                    )
+            forward = per_pos_fwd[i][:n_targets]
+            reverse = per_pos_rev[i][:n_targets]
 
-            seq_len = len(sequences[i])
+            # Upstream ProGen3Scorer: mean over every target of each pass, then the mean of the passes.
+            scores["avg_log_likelihood"].append(((forward.mean() + reverse.mean()) / 2).item())
 
-            # Extract per-position forward LL (strip special tokens). Token layout:
-            # [<bos>, marker, AA_0..AA_{L-1}, end, <eos>]; after shift-by-1, valid indices are 1..L
-            # (predicting AA_0 from <bos>+marker through end_marker). Position 0 has no forward score.
-            fwd_mask = mask_fwd[i].bool()
-            fwd_vals = per_pos_fwd[i][fwd_mask].cpu().tolist()
-            # fwd_vals has L values: LL for predicting tokens at positions 1..L
-            # (AA_0 through end_marker). We only want the L-1 AA predictions.
-            # The last value is the end_marker prediction — drop it.
-            fwd_aa = fwd_vals[: seq_len - 1] if len(fwd_vals) >= seq_len else fwd_vals
-
-            # Extract per-position reverse LL (strip special tokens, reverse order).
-            rev_mask = mask_rev[i].bool()
-            rev_vals = per_pos_rev[i][rev_mask].cpu().tolist()
-            rev_aa = rev_vals[: seq_len - 1] if len(rev_vals) >= seq_len else rev_vals
-            rev_aa = list(reversed(rev_aa))
-
-            # Build length-L arrays with None at endpoints
-            fwd_full: list[float | None] = [None] + fwd_aa + ([None] * (seq_len - 1 - len(fwd_aa)))
-            rev_full: list[float | None] = rev_aa + ([None] * (seq_len - 1 - len(rev_aa))) + [None]
-            fwd_full = fwd_full[:seq_len]
-            rev_full = rev_full[:seq_len]
-
-            # Average forward and reverse scores where both are available.
-            bidir: list[float | None] = []
-            for f, r in zip(fwd_full, rev_full, strict=True):
-                if f is not None and r is not None:
-                    bidir.append((f + r) / 2)
-                elif f is not None:
-                    bidir.append(f)
-                elif r is not None:
-                    bidir.append(r)
-                else:
-                    bidir.append(None)
-
+            # Residue k is target k + 1 of the N→C pass and target L - k of the C→N pass.
+            fwd_res = forward[1 : length + 1]
+            rev_res = reverse[1 : length + 1].flip(0)
             all_per_position.append(
                 {
-                    "forward_log_likelihood": fwd_full,
-                    "reverse_log_likelihood": rev_full,
-                    "log_likelihood": bidir,
+                    "forward_log_likelihood": fwd_res.cpu().tolist(),
+                    "reverse_log_likelihood": rev_res.cpu().tolist(),
+                    "log_likelihood": ((fwd_res + rev_res) / 2).cpu().tolist(),
                 }
             )
 

@@ -1,5 +1,7 @@
 """Tests for ProGen3 tool."""
 
+from pathlib import Path
+
 import pytest
 
 from proto_tools.tools.causal_models.progen3 import (
@@ -201,16 +203,6 @@ def test_progen3_score_per_position_structure():
         values = score[key]
         assert len(values) == len(seq), f"{key} length {len(values)} != seq length {len(seq)}"
 
-    # Forward has no left context at position 0
-    assert score["forward_log_likelihood_pp"][0] is None
-    # Reverse has no right context at last position
-    assert score["reverse_log_likelihood_pp"][-1] is None
-
-    # Interior positions should have values for all three
-    for key in ("forward_log_likelihood_pp", "reverse_log_likelihood_pp", "log_likelihood_pp"):
-        for j in range(1, len(seq) - 1):
-            assert score[key][j] is not None, f"{key}[{j}] is None for interior position"
-
 
 @pytest.mark.uses_gpu
 def test_progen3_score_per_position_consistency():
@@ -228,21 +220,17 @@ def test_progen3_score_per_position_consistency():
     result = run_progen3_score(inputs, config)
 
     score = result.scores[0]
-    fwd = [v for v in score["forward_log_likelihood_pp"] if v is not None]
-    rev = [v for v in score["reverse_log_likelihood_pp"] if v is not None]
-    bidir = [v for v in score["log_likelihood_pp"] if v is not None]
+    fwd = score["forward_log_likelihood_pp"]
+    rev = score["reverse_log_likelihood_pp"]
+    bidir = score["log_likelihood_pp"]
 
     # All log-likelihoods should be negative
     assert all(v < 0 for v in fwd), "Forward LLs should be negative"
     assert all(v < 0 for v in rev), "Reverse LLs should be negative"
     assert all(v < 0 for v in bidir), "Bidirectional LLs should be negative"
 
-    # Forward and reverse should each have L-1 values
-    assert len(fwd) == len(seq) - 1
-    assert len(rev) == len(seq) - 1
-
-    # Bidirectional mean of interior positions should equal avg of fwd and rev at those positions
-    for j in range(1, len(seq) - 1):
+    # Bidirectional values are the mean of the two directions at every residue
+    for j in range(len(seq)):
         f = score["forward_log_likelihood_pp"][j]
         r = score["reverse_log_likelihood_pp"][j]
         b = score["log_likelihood_pp"][j]
@@ -250,8 +238,63 @@ def test_progen3_score_per_position_consistency():
 
     # Deterministic: scoring same sequence twice gives same per-position values
     result2 = run_progen3_score(inputs, config)
-    fwd2 = [v for v in result2.scores[0]["forward_log_likelihood_pp"] if v is not None]
+    fwd2 = result2.scores[0]["forward_log_likelihood_pp"]
     assert all(abs(a - b) < 1e-4 for a, b in zip(fwd, fwd2, strict=True)), "Per-position scores not deterministic"
+
+
+@pytest.mark.uses_gpu
+def test_progen3_score_mixed_length_batch_matches_one_at_a_time():
+    """A short and a long sequence scored in one padded batch get the values each gets alone.
+
+    Batch-mates move ProGen3's values by up to ~0.01 nats even at equal length with no padding,
+    so the tolerance is 0.05. Averaging the short row over the long row's padding, or reading a
+    neighbouring slot, would move it by far more.
+    """
+    sequences = ["MKV", "MKTLVIVTGASGAGK"]
+    config = ProGen3ScoringConfig(model_checkpoint=_SMALL_MODEL)
+    batched = run_progen3_score(ProGen3ScoringInput(sequences=sequences), config).scores
+    for sequence, score in zip(sequences, batched, strict=True):
+        alone = run_progen3_score(ProGen3ScoringInput(sequences=[sequence]), config).scores[0]
+        assert abs(score["avg_log_likelihood"] - alone["avg_log_likelihood"]) < 0.05, sequence
+        for key in ("forward_log_likelihood_pp", "reverse_log_likelihood_pp", "log_likelihood_pp"):
+            assert len(score[key]) == len(sequence), f"{sequence} {key}"
+            worst = max(abs(a - b) for a, b in zip(score[key], alone[key], strict=True))
+            assert worst < 0.05, f"{sequence} {key}: batched differs from alone by {worst}"
+
+
+@pytest.mark.uses_gpu
+def test_progen3_score_position_one_is_a_residue_not_the_direction_token():
+    """Slot 1 holds residue 2's log-likelihood, so it differs between unrelated sequences.
+
+    The direction token is predicted from ``<bos>`` alone, so a slot holding it would be the same
+    constant for every sequence.
+    """
+    result = run_progen3_score(
+        ProGen3ScoringInput(sequences=["MKTLVIVTGASGAGK", "GSWLRPQEDNHKCAY", "AEQRLDGWTPHVSCN"]),
+        ProGen3ScoringConfig(model_checkpoint=_SMALL_MODEL),
+    )
+    second = [score["forward_log_likelihood_pp"][1] for score in result.scores]
+    assert max(second) - min(second) > 0.05, second
+
+
+@pytest.mark.uses_gpu
+def test_progen3_score_matches_upstream_scorer():
+    """The aggregate equals upstream ProGen3Scorer, and each residue's two directions are its own.
+
+    ``_progen3_upstream_score_env_check.py`` runs in the progen3 env, where upstream lives, and
+    recomputes the per-residue values from both passes' logits.
+    """
+    from proto_tools.utils import run_in_env
+
+    check = Path(__file__).resolve().parent / "_progen3_upstream_score_env_check.py"
+    output = run_in_env(
+        "progen3",
+        script=str(check),
+        args=[_SMALL_MODEL, "MKTLVIVTGASGAGK", "GSWLRPQEDNHKCAY"],
+        device="cuda",
+        timeout=1800,
+    )
+    assert "PROGEN3_UPSTREAM_SCORE_OK" in output, output
 
 
 # ── Benchmarks ──────────────────────────────────────────────────────────────
