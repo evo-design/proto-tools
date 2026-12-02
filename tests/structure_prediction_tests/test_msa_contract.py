@@ -164,6 +164,12 @@ _STUBS: dict[str, _Stub] = {
             {"avg_plddt": 91.2, "ptm": 0.85, "iptm": 0.0, "gpde": 1.2, "ranking_score": 0.77, "has_clash": False},
         )
     ),
+    "opendde-v2-prediction": _Stub(
+        _cif_reply(
+            "structure_cif_output",
+            {"avg_plddt": 91.2, "ptm": 0.85, "iptm": 0.0, "gpde": 1.2, "ranking_score": 0.77, "has_clash": False},
+        )
+    ),
     "protenix-prediction": _Stub(
         lambda _payload, sequences: {
             "results": [

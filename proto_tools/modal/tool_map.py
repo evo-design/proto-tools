@@ -110,6 +110,7 @@ TOOL_MAP: dict[str, ToolEntry] = {
     "miranda-scan": ToolEntry("proto-tools-miranda", "MirandaService", "scan", False),
     "mol1-prediction": ToolEntry("proto-tools-mol1", "Mol1Service", "predict", True),
     "opendde-prediction": ToolEntry("proto-tools-opendde", "OpenDDEService", "predict", True),
+    "opendde-v2-prediction": ToolEntry("proto-tools-opendde-v2", "OpenDDEV2Service", "predict", True),
     "orfipy-prediction": ToolEntry("proto-tools-orfipy", "OrfipyService", "predict", False),
     "pangolin-predict": ToolEntry("proto-tools-pangolin", "PangolinService", "predict", True),
     "pangolin-score-variants": ToolEntry("proto-tools-pangolin", "PangolinService", "score_variants", True),

@@ -132,6 +132,13 @@ from proto_tools.tools.structure_prediction.opendde import (
     OpenDDEOutput,
     run_opendde,
 )
+from proto_tools.tools.structure_prediction.opendde_v2 import (
+    OpenDDEV2Config,
+    OpenDDEV2Input,
+    OpenDDEV2Metrics,
+    OpenDDEV2Output,
+    run_opendde_v2_prediction,
+)
 from proto_tools.tools.structure_prediction.protenix import ProtenixConfig, ProtenixInput, ProtenixOutput, run_protenix
 from proto_tools.tools.structure_prediction.rf3 import (
     RF3Config,
@@ -290,6 +297,12 @@ __all__ = [
     "OpenDDEConfig",
     "OpenDDEOutput",
     "OpenDDEMetrics",
+    # OpenDDE-v2
+    "run_opendde_v2_prediction",
+    "OpenDDEV2Input",
+    "OpenDDEV2Config",
+    "OpenDDEV2Output",
+    "OpenDDEV2Metrics",
     # Protenix
     "run_protenix",
     "ProtenixInput",
