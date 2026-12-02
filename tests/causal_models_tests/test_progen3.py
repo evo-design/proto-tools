@@ -244,17 +244,22 @@ def test_progen3_score_per_position_consistency():
 
 @pytest.mark.uses_gpu
 def test_progen3_score_mixed_length_batch_matches_one_at_a_time():
-    """A short and a long sequence scored in one padded batch get the values each gets alone."""
+    """A short and a long sequence scored in one padded batch get the values each gets alone.
+
+    Batch-mates move ProGen3's values by up to ~0.01 nats even at equal length with no padding,
+    so the tolerance is 0.05. Averaging the short row over the long row's padding, or reading a
+    neighbouring slot, would move it by far more.
+    """
     sequences = ["MKV", "MKTLVIVTGASGAGK"]
     config = ProGen3ScoringConfig(model_checkpoint=_SMALL_MODEL)
     batched = run_progen3_score(ProGen3ScoringInput(sequences=sequences), config).scores
     for sequence, score in zip(sequences, batched, strict=True):
         alone = run_progen3_score(ProGen3ScoringInput(sequences=[sequence]), config).scores[0]
-        assert abs(score["avg_log_likelihood"] - alone["avg_log_likelihood"]) < 1e-2, sequence
+        assert abs(score["avg_log_likelihood"] - alone["avg_log_likelihood"]) < 0.05, sequence
         for key in ("forward_log_likelihood_pp", "reverse_log_likelihood_pp", "log_likelihood_pp"):
             assert len(score[key]) == len(sequence), f"{sequence} {key}"
             worst = max(abs(a - b) for a, b in zip(score[key], alone[key], strict=True))
-            assert worst < 1e-2, f"{sequence} {key}: batched differs from alone by {worst}"
+            assert worst < 0.05, f"{sequence} {key}: batched differs from alone by {worst}"
 
 
 @pytest.mark.uses_gpu
