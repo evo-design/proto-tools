@@ -17,6 +17,7 @@ from proto_tools.entities.ligands.ligands import read_ligand_file_smiles
 from proto_tools.entities.structures import Structure
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import BaseConfig, BaseToolInput, BaseToolOutput, ConfigField, InputField, ToolInstance
+from proto_tools.utils.base_config import fold_seed
 from proto_tools.utils.file_inputs import LIGAND_FILES
 from proto_tools.utils.tool_io import Metrics, MetricSpec
 
@@ -585,7 +586,7 @@ def run_vina_docking(
     search_box = inputs.resolved_search_box()
     grid_point_count = _validated_grid_point_count(search_box, config.grid_spacing)
     # Draw a seed of at least 1 when none is set; fold a set seed into Vina's [1, 2**31), keeping in-range seeds
-    seed = max(1, config.get_random_int()) if config.seed is None else (config.seed - 1) % _SIGNED_INT32_MAX + 1
+    seed = max(1, config.get_random_int()) if config.seed is None else fold_seed(config.seed, low=1)
     # Send the receptor as PDB with the ligand SMILES and settings to the Vina environment
     receptor_pdb, _ = inputs.receptor.to_pdb_with_chain_mapping()
     output_data = ToolInstance.dispatch(

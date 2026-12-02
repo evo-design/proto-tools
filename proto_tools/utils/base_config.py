@@ -38,6 +38,28 @@ RANDOM_SEED_UPPER_BOUND = 2**31
 HOSTED_ENV_VAR = "PROTO_IS_HOSTED_ENV"
 
 
+def fold_seed(seed: int, low: int = 0, high: int = RANDOM_SEED_UPPER_BOUND) -> int:
+    """Map a ``BaseConfig.seed`` into a backend's narrower seed range ``[low, high)``.
+
+    ``BaseConfig.seed`` spans ``[0, 2**32)``, but some backends take only a signed 32-bit
+    seed. Seeds already in range are returned unchanged and others wrap around
+    deterministically, so call this where a tool resolves its seed and report the result.
+
+    Args:
+        seed (int): Configured seed.
+        low (int): Smallest seed the backend accepts.
+        high (int): One past the largest seed the backend accepts.
+
+    Returns:
+        int: A seed in ``[low, high)``.
+
+    Examples:
+        >>> fold_seed(2**31 + 5)  # 5
+        >>> fold_seed(0, low=1)  # 2**31 - 1
+    """
+    return low + (seed - low) % (high - low)
+
+
 def is_hosted_env() -> bool:
     """Whether this process hosts tools for someone else rather than running on their machine."""
     return os.environ.get(HOSTED_ENV_VAR, "") not in ("", "0")
