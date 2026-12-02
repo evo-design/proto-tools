@@ -72,3 +72,18 @@ def test_config_type_mismatch_raises():
 
     with pytest.raises(ValueError, match="doesn't match"):
         _dispatch(tool_config=_WrongConfig())
+
+
+def test_every_complex_predictor_is_routed():
+    """A structure-prediction tool taking ``complexes`` and ``msas`` must be reachable through ``predict_structures``."""
+    from proto_tools.tools.tool_registry import ToolRegistry
+
+    routed = {entry["config"] for entry in SP_TOOL_MAP.values()}
+    unrouted = [
+        spec.key
+        for spec in ToolRegistry.list_all()
+        if spec.category == "structure_prediction"
+        and set(spec.input_model.model_fields) == {"complexes", "msas"}
+        and spec.config_model not in routed
+    ]
+    assert unrouted == []
