@@ -69,7 +69,6 @@ def is_exclusive_process_mode() -> bool:
 _GPU_ACQUISITION_ERROR_SIGNATURES = (
     "no visible gpu devices",
     "failed call to cuinit",
-    "cuda_error_device_unavailable",
     "cuda-capable device(s) is/are busy or unavailable",
     "no supported devices found for platform cuda",
 )
