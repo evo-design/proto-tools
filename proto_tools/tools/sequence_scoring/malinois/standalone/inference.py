@@ -27,10 +27,12 @@ logger = get_logger(__name__)
 
 CELL_TYPE_INDEX = {"K562": 0, "HepG2": 1, "SKNSH": 2}
 DNA_VOCAB = list(DNA_NUCLEOTIDES)
-# The published Malinois artifact (Gosai et al., 2024), pinned by MD5: one tarball holding the
-# model checkpoint and its metadata.
-ARTIFACT_URL = (
-    "https://zenodo.org/records/10698014/files/MODELS-malinois_artifacts__20211113_021200__287348.tar.gz?download=1"
+# The published Malinois artifact (Gosai et al., 2024): one tarball holding the model checkpoint
+# and its metadata. Both hosts are upstream's own, recorded in links.yaml, and serve bytes matching
+# the one ARTIFACT_MD5; the bucket is tried first because Zenodo answers some networks with 403.
+ARTIFACT_URLS = (
+    "https://storage.googleapis.com/tewhey-public-data/CODA_resources/malinois_artifacts__20211113_021200__287348.tar.gz",
+    "https://zenodo.org/records/10698014/files/MODELS-malinois_artifacts__20211113_021200__287348.tar.gz?download=1",
 )
 ARTIFACT_FILENAME = "MODELS-malinois_artifacts__20211113_021200__287348.tar.gz"
 ARTIFACT_MD5 = "375142a714e7df73c463b46113a65210"
@@ -40,7 +42,17 @@ def _download_artifact(cache_dir: Path) -> Path:
     target = cache_dir / ARTIFACT_FILENAME
     if not target.is_file():
         logger.update_status("Downloading Malinois weights")
-    return Path(download_weights(ARTIFACT_URL, target, md5=ARTIFACT_MD5))
+    last_error: Exception | None = None
+    for url in ARTIFACT_URLS:
+        try:
+            return Path(download_weights(url, target, md5=ARTIFACT_MD5))
+        # OSError covers no bytes (URLError, TimeoutError), RuntimeError the wrong bytes; either
+        # way this host cannot serve the artifact and the next one still can.
+        except (OSError, RuntimeError) as err:  # noqa: PERF203 -- fallback loop over two hosts
+            logger.warning("Malinois weights unavailable from %s (%s); trying the next source", url, err)
+            last_error = err
+    msg = f"could not download the Malinois artifact from any of {len(ARTIFACT_URLS)} sources"
+    raise RuntimeError(msg) from last_error
 
 
 def _extract_artifact(artifact_path: Path, cache_dir: Path) -> Path:
