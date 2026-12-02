@@ -2,6 +2,8 @@
 
 # OpenDDE-v2
 
+![OpenDDE-v2](https://proto-bio.github.io/proto-assets/images/tool/opendde_v2/hero.png)
+
 > [!NOTE]
 > **License:** OpenDDE-v2 uses Apache-2.0 for code and Custom (OpenDDE-v2 Community License) for model weights and has restrictions around commercial use and may require explicit attribution when utilized. Please refer to the [code license](https://github.com/aurekaresearch/OpenDDE/blob/main/LICENSE) and [model weights license](https://github.com/aurekaresearch/OpenDDE/blob/main/LICENSE-OpenDDE-v2.md) for full terms.
 >
