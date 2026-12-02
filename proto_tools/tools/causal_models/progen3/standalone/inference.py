@@ -343,7 +343,7 @@ class _PerPositionScorer:
     """Wraps ProGen3Scorer to extract per-position log-likelihoods.
 
     Duplicates the forward pass logic from ProGen3Scorer._log_likelihoods
-    to return both reduced and per-position NLL values.
+    to return per-position log-likelihoods.
     """
 
     def __init__(self, model: Any, max_batch_tokens: int = 65536) -> None:
@@ -358,12 +358,11 @@ class _PerPositionScorer:
         self._dist = dist
         self.model.eval()
 
-    def _log_likelihoods_with_positions(self, model_forward_kwargs: dict[str, Any]) -> tuple[Any, Any, Any, Any]:
-        """Compute both aggregate and per-position log-likelihoods.
+    def _log_likelihoods_with_positions(self, model_forward_kwargs: dict[str, Any]) -> tuple[Any, Any, Any]:
+        """Compute per-position log-likelihoods.
 
         Returns:
-            tuple: ``(reduced_ll, per_token_ll, target_mask, raw_logits)`` where:
-                - reduced_ll: shape [batch], aggregate LL per sequence
+            tuple: ``(per_token_ll, target_mask, raw_logits)`` where:
                 - per_token_ll: shape [batch, seq_len-1], per-token LL
                 - target_mask: shape [batch, seq_len-1], bool mask for valid tokens
                 - raw_logits: shape [batch, seq_len, vocab_size], pre-shift forward logits
@@ -391,9 +390,8 @@ class _PerPositionScorer:
         ).view(targets.shape)
 
         per_token_ll = -(nll * target_mask.to(nll)).detach()
-        reduced_nll = (nll * target_mask.to(nll)).sum(dim=1)
 
-        return -reduced_nll.detach(), per_token_ll, target_mask.detach(), output.logits.detach()
+        return per_token_ll, target_mask.detach(), output.logits.detach()
 
     def score_batch_with_positions(self, sequences: list[str], return_logits: bool = False) -> dict[str, Any]:
         """Score sequences and return aggregate + per-position metrics."""
@@ -411,7 +409,7 @@ class _PerPositionScorer:
             device=device,
             reverse=False,
         )
-        _, per_pos_fwd, mask_fwd, logits_fwd = self._log_likelihoods_with_positions(kwargs_fwd)
+        per_pos_fwd, mask_fwd, logits_fwd = self._log_likelihoods_with_positions(kwargs_fwd)
 
         kwargs_rev = self.batch_preparer.get_batch_kwargs(
             sequences,
@@ -419,7 +417,7 @@ class _PerPositionScorer:
             reverse=True,
         )
         # Reverse-pass logits aren't returned (matches evo/progen2 forward-only convention).
-        _, per_pos_rev, mask_rev, _ = self._log_likelihoods_with_positions(kwargs_rev)
+        per_pos_rev, mask_rev, _ = self._log_likelihoods_with_positions(kwargs_rev)
 
         scores: dict[str, Any] = {"avg_log_likelihood": []}
         all_per_position: list[dict[str, list[float]]] = []
