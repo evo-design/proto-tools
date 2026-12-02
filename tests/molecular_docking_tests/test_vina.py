@@ -386,6 +386,49 @@ def test_vina_wrapper_concretizes_an_omitted_zero_seed(monkeypatch: pytest.Monke
     assert output.seed == 1
 
 
+@pytest.mark.parametrize(
+    ("config_seed", "vina_seed"),
+    [
+        (1, 1),  # in range: unchanged
+        (17, 17),
+        (2**31 - 1, 2**31 - 1),
+        (0, 2**31 - 1),  # below Vina's range: folded in
+        (2**31, 1),  # above Vina's range: folded in
+        (2**32 - 1, 1),
+    ],
+)
+def test_vina_wrapper_folds_a_base_config_seed_into_vinas_range(
+    monkeypatch: pytest.MonkeyPatch, config_seed: int, vina_seed: int
+) -> None:
+    """Any seed BaseConfig accepts reaches Vina in [1, 2**31), and in-range seeds pass through unchanged."""
+    dispatched_seed: int | None = None
+
+    def fake_dispatch(
+        cls: type[ToolInstance],
+        toolkit: str,
+        input_dict: dict[str, Any],
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        nonlocal dispatched_seed
+        dispatched_seed = input_dict["config"]["seed"]
+        return _fake_output(seed=dispatched_seed)
+
+    monkeypatch.setattr(ToolInstance, "dispatch", classmethod(fake_dispatch))
+
+    output = run_vina_docking(_example_input(), VinaDockingConfig.minimal(seed=config_seed))
+
+    assert dispatched_seed == vina_seed
+    assert output.seed == vina_seed
+
+
+def test_vina_config_keeps_the_base_seed_bounds() -> None:
+    """The seed field accepts BaseConfig's full range and still rejects values outside it."""
+    assert VinaDockingConfig(seed=2**32 - 1).seed == 2**32 - 1
+    for seed in (-1, 2**32):
+        with pytest.raises(ValidationError):
+            VinaDockingConfig(seed=seed)
+
+
 def test_vina_output_exports_all_supported_formats(tmp_path: Path) -> None:
     """SDF, PDBQT, CSV, and JSON exports preserve poses and provenance."""
     output = VinaDockingOutput(

@@ -443,6 +443,10 @@ class VinaDockingOutput(BaseToolOutput):
 class VinaDockingConfig(BaseConfig):
     """Configuration for AutoDock Vina docking.
 
+    ``seed`` keeps the base ``[0, 2**32)`` range. Vina needs ``[1, 2**31)``, so the tool folds a
+    seed outside it into that range deterministically; in-range seeds pass through unchanged and
+    the output reports the seed actually used.
+
     Attributes:
         scoring_function (Literal["vina", "vinardo"]): Vina-family scoring function.
         exhaustiveness (int): Number of independent Monte Carlo search runs.
@@ -453,7 +457,6 @@ class VinaDockingConfig(BaseConfig):
         cpu (int): Worker threads. Zero lets Vina use all available CPUs.
         grid_spacing (float): Affinity-map grid spacing in angstroms.
         allow_bad_residues (bool): Delete receptor residues Meeko cannot parameterize.
-        seed (int | None): Positive signed 32-bit seed. Generated and returned when omitted.
     """
 
     scoring_function: Literal["vina", "vinardo"] = ConfigField(
@@ -515,13 +518,6 @@ class VinaDockingConfig(BaseConfig):
         default=False,
         title="Allow Bad Residues",
         description="Delete receptor residues that Meeko cannot match to chemical templates.",
-    )
-    seed: int | None = ConfigField(
-        default=None,
-        ge=1,
-        lt=2**31,
-        title="Random Seed",
-        description="Positive signed 32-bit seed; generated and returned when omitted.",
     )
 
     @classmethod
@@ -588,8 +584,8 @@ def run_vina_docking(
     # Resolve the search box and fail early if its grid would be too large to allocate
     search_box = inputs.resolved_search_box()
     grid_point_count = _validated_grid_point_count(search_box, config.grid_spacing)
-    # Draw a seed of at least 1 when none is set
-    seed = config.seed if config.seed is not None else max(1, config.get_random_int())
+    # Draw a seed of at least 1 when none is set; fold a set seed into Vina's [1, 2**31), keeping in-range seeds
+    seed = max(1, config.get_random_int()) if config.seed is None else (config.seed - 1) % _SIGNED_INT32_MAX + 1
     # Send the receptor as PDB with the ligand SMILES and settings to the Vina environment
     receptor_pdb, _ = inputs.receptor.to_pdb_with_chain_mapping()
     output_data = ToolInstance.dispatch(
