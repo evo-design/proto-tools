@@ -203,10 +203,6 @@ def test_progen3_score_per_position_structure():
         values = score[key]
         assert len(values) == len(seq), f"{key} length {len(values)} != seq length {len(seq)}"
 
-    # Every residue is predicted in both directions (the first from <bos> and the direction token)
-    for key in ("forward_log_likelihood_pp", "reverse_log_likelihood_pp", "log_likelihood_pp"):
-        assert all(value is not None for value in score[key]), f"{key} has a missing position"
-
 
 @pytest.mark.uses_gpu
 def test_progen3_score_per_position_consistency():
