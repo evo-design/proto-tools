@@ -110,7 +110,10 @@ def run_progen3_score(
     """Score protein sequences using ProGen3 bidirectional language model.
 
     For each sequence, runs forward (N→C) and reverse (C→N) autoregressive
-    passes and averages their log-likelihoods.
+    passes and averages their log-likelihoods. The aggregate matches upstream
+    ``ProGen3Scorer``: each pass averages all ``L + 3`` targets after ``<bos>``
+    (direction token, residues, closing direction token, ``<eos>``), then the
+    two passes are averaged. Per-position values cover the ``L`` residues only.
 
     Args:
         inputs (ProGen3ScoringInput): Validated input containing protein sequences to score.
@@ -120,9 +123,12 @@ def run_progen3_score(
     Returns:
         ProGen3ScoringOutput: A ``CausalModelScoringMetrics`` per sequence with:
 
-            - ``log_likelihood``, ``avg_log_likelihood``, ``perplexity``
+            - ``log_likelihood``, ``avg_log_likelihood``, ``perplexity``: over the ``L + 3``
+              targets of each pass, as upstream ``ProGen3Scorer`` reports them.
             - ``forward_log_likelihood_pp``, ``reverse_log_likelihood_pp``,
-              ``log_likelihood_pp``: per-position lists (forward / reverse / bidirectional).
+              ``log_likelihood_pp``: length-``L`` lists; entry ``k`` is residue ``k``'s
+              log-likelihood given the residues before it (N→C), after it (C→N), and
+              their mean.
             - ``logits``: forward-pass logits ``(tokenized_len, vocab_size=34)``
               when ``config.return_logits=True``, else ``None``.
             - ``vocab``: 34-token vocab (specials + AA letters); always populated.
