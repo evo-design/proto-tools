@@ -1,0 +1,8 @@
+# OpenDDE 2.0 runs the opendde_v2 architecture. torch (==2.12.1) is installed separately via
+# proto_install_pytorch in setup.sh so it comes from the compute-matched CUDA index.
+opendde==2.0.0
+# cuEquivariance triangle kernels for CUDA 12 drivers, in the range opendde-kernel 1.0 pins.
+# OpenDDE's `[gpu]` extra is not used: it pulls opendde-kernel, which needs CUDA 13 (cuequivariance-ops-cu13).
+cuequivariance==0.13.0; platform_system == 'Linux' and platform_machine == 'x86_64'
+cuequivariance-torch==0.13.0; platform_system == 'Linux' and platform_machine == 'x86_64'
+cuequivariance-ops-torch-cu12==0.13.0; platform_system == 'Linux' and platform_machine == 'x86_64'

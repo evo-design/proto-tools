@@ -48,6 +48,12 @@ def test_an_unknown_slug_is_rejected_by_name():
     assert "no-such-tool" in str(caught.value)
 
 
+def test_a_tool_slug_names_the_app_that_serves_it():
+    """pdockq2 is served by the shared in-process app, so asking to deploy the tool names that app."""
+    with pytest.raises(KeyError, match="Deploy the app that serves it: in-process"):
+        app_name_for_slug("pdockq2")
+
+
 def test_a_module_name_is_importable():
     """The rendered entrypoint is written to this filename, so it must be a valid identifier."""
     for app_name in APP_BUCKETS:

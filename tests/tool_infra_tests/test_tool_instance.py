@@ -1407,6 +1407,95 @@ def test_failure_writes_status_and_raises(tmp_path: Path):
     assert f"uv={UV_VERSION}" in commands[0], "every setup.sh relies on the env being created with pinned uv"
 
 
+def _rebuild_case(tmp_path: Path, setup_returncode: int, raises: BaseException | None = None) -> ToolInstance:
+    """Rebuild a working env whose setup files changed, with setup.sh exiting ``setup_returncode`` or raising."""
+    inst = ToolInstance.__new__(ToolInstance)
+    inst.toolkit = "fake_tool"
+    inst.device = "cpu"
+    inst.env_path = tmp_path / "fake_env"
+    inst.setup_script = tmp_path / "setup.sh"
+    inst.setup_script.write_text("#!/bin/bash\n")
+    (tmp_path / "python_version.txt").write_text("default: 3.12\n")
+    inst._tool_env_vars = {"passthrough": [], "set": [], "no_passthrough": []}
+    inst.env_path.mkdir()
+    (inst.env_path / "STATUS.txt").write_text("SUCCESS\nSetup hash: old\nLast failed setup hash: earlier\n")
+    (inst.env_path / "marker").write_text("working env")
+
+    def run_setup(*args, log_path: Path, **kwargs):
+        log_path.write_text("setup output\nthe real error\n")
+        if raises is not None:
+            raise raises
+        return setup_returncode, "setup output\nthe real error\n"
+
+    with (
+        patch.object(inst, "_is_env_ok", return_value=False),
+        patch.object(inst, "_ensure_micromamba", return_value=Path("/fake/micromamba")),
+        patch.object(inst, "_ensure_foundation_env", return_value=Path("/fake/foundation_env")),
+        patch(
+            "proto_tools.utils.tool_instance.subprocess.run",
+            side_effect=lambda *a, **k: inst.env_path.mkdir(parents=True, exist_ok=True),
+        ),
+        patch("proto_tools.utils.tool_instance._run_setup_script", side_effect=run_setup),
+    ):
+        if raises is not None:
+            with pytest.raises(type(raises)):
+                inst._create_env()
+        elif setup_returncode:
+            with pytest.raises(RuntimeError, match=r"setup\.sh failed"):
+                inst._create_env()
+        else:
+            inst._create_env()
+    return inst
+
+
+def test_failed_rebuild_restores_previous_env(tmp_path: Path):
+    """A rebuild that fails puts the previously working env back, recording why the rebuild failed."""
+    inst = _rebuild_case(tmp_path, setup_returncode=1)
+    assert (inst.env_path / "marker").read_text() == "working env"
+    status = (inst.env_path / "STATUS.txt").read_text()
+    assert status.startswith("SUCCESS\nSetup hash: old\n")
+    assert "earlier" not in status, "the newest failure replaces the record of an earlier one"
+    assert f"Last failed setup hash: {inst._setup_hash()}\n" in status
+    assert "Last failed error: the real error\n" in status
+    assert f"Last failed log: {inst.env_path / 'failed_setup.log'}\n" in status
+    assert (inst.env_path / "failed_setup.log").read_text() == "setup output\nthe real error\n"
+    assert not (tmp_path / "fake_env.previous").exists()
+
+
+@pytest.mark.parametrize("raises", [KeyboardInterrupt(), OSError(errno.ETXTBSY, "Text file busy")])
+def test_interrupted_or_transient_rebuild_restores_without_recording(tmp_path: Path, raises: BaseException):
+    """An interrupt or a busy-file error restores the env but is not recorded as a failure of these setup files."""
+    inst = _rebuild_case(tmp_path, setup_returncode=1, raises=raises)
+    assert (inst.env_path / "marker").read_text() == "working env"
+    assert (inst.env_path / "STATUS.txt").read_text() == "SUCCESS\nSetup hash: old\nLast failed setup hash: earlier\n"
+    assert not (inst.env_path / "failed_setup.log").exists()
+
+
+def _rename_unless_restoring(src: Path, dst: Path) -> Path:
+    """Rename as usual, except refuse to move ``*.previous`` back, as a leftover file in the target would."""
+    if src.name.endswith(".previous"):
+        raise OSError(errno.ENOTEMPTY, "Directory not empty")
+    os.rename(src, dst)
+    return Path(dst)
+
+
+def test_failed_restore_raises_the_build_error(tmp_path: Path):
+    """When the working env cannot be moved back, the build's error is raised and the env is kept aside."""
+    with patch.object(Path, "rename", autospec=True, side_effect=_rename_unless_restoring):
+        _rebuild_case(tmp_path, setup_returncode=1)
+    assert (tmp_path / "fake_env.previous" / "marker").read_text() == "working env"
+
+
+def test_successful_rebuild_discards_previous_env(tmp_path: Path):
+    """After a rebuild succeeds, the moved-aside env is deleted and the new env is in place."""
+    inst = _rebuild_case(tmp_path, setup_returncode=0)
+    assert not (inst.env_path / "marker").exists()
+    status = (inst.env_path / "STATUS.txt").read_text()
+    assert "Setup hash: old" not in status
+    assert "Last failed" not in status
+    assert not (tmp_path / "fake_env.previous").exists()
+
+
 def test_called_process_detail_decodes_stderr_then_stdout():
     """Captured bytes are decoded; stderr wins, stdout is the fallback."""
     e_stderr = subprocess.CalledProcessError(1, "x", stderr=b"boom on stderr\n")
@@ -1512,7 +1601,7 @@ def test_stale_failure_warns_and_retries(tmp_path: Path, caplog):
         f"Command: {inst.setup_script}\n"
         f"Setup hash: {setup_hash}\n"
         f"Timestamp: 2025-01-01\n\n"
-        f"STDERR:\npip install exploded\n"
+        f"OUTPUT:\nInstalling dependencies...\npip install exploded\n"
     )
 
     with (
@@ -1524,7 +1613,7 @@ def test_stale_failure_warns_and_retries(tmp_path: Path, caplog):
 
     mock_create.assert_called_once()
     assert "previously failed to build" in caplog.text
-    assert setup_hash in caplog.text
+    assert f"(hash={setup_hash}): pip install exploded." in caplog.text
 
 
 def test_changed_setup_hash_logs_info_and_retries(tmp_path: Path, caplog):
@@ -1543,7 +1632,7 @@ def test_changed_setup_hash_logs_info_and_retries(tmp_path: Path, caplog):
         "Command: setup.sh\n"
         "Setup hash: 0000000000000000\n"
         "Timestamp: 2025-01-01\n\n"
-        "STDERR:\n\n"
+        "OUTPUT:\n\n"
     )
 
     with (
@@ -1585,8 +1674,15 @@ def test_purged_weights_rebuild_the_env(tmp_path: Path, monkeypatch, caplog):
     assert "Setting up esm2 again to download its weights: 1 weight file(s) are missing" in caplog.text
 
 
-def test_success_status_with_stale_hash_rebuilds(tmp_path: Path, caplog):
-    """A SUCCESS STATUS.txt with a stale hash triggers a rebuild."""
+@pytest.mark.parametrize(
+    ("failed_record", "expected"),
+    [
+        (False, "Setup files changed"),
+        (True, "previously failed to rebuild with the same setup files"),
+    ],
+)
+def test_success_status_with_stale_hash_rebuilds(tmp_path: Path, caplog, failed_record, expected):
+    """A SUCCESS STATUS.txt with a stale hash rebuilds, warning when these setup files already failed to."""
     inst = _make_fake_instance()
     inst._env_ready = False
     inst.env_path = tmp_path / "fake_env"
@@ -1594,14 +1690,16 @@ def test_success_status_with_stale_hash_rebuilds(tmp_path: Path, caplog):
     inst.setup_script = tmp_path / "setup.sh"
     inst.setup_script.write_text("#!/bin/bash\necho updated\n")
 
-    status_file = inst.env_path / "STATUS.txt"
-    status_file.write_text("SUCCESS\nSetup hash: 0000000000000000\n")
+    status = "SUCCESS\nSetup hash: 0000000000000000\n"
+    if failed_record:
+        status += f"Last failed setup hash: {inst._setup_hash()}\nLast failed error: boom\nLast failed log: /x.log\n"
+    (inst.env_path / "STATUS.txt").write_text(status)
 
     with patch.object(ToolInstance, "_create_env") as mock_create, caplog.at_level(logging.INFO):
         inst._ensure_env()
 
     mock_create.assert_called_once()
-    assert "Setup files changed" in caplog.text
+    assert expected in caplog.text
 
 
 # ── Setup hash tests ──────────────────────────────────────────────────────
@@ -1742,7 +1840,7 @@ def test_rebuilding_a_cpu_build_for_the_gpu_says_why_once(tmp_path: Path, monkey
     assert [r.getMessage() for r in caplog.records].count(
         f"Rebuilding {inst.toolkit} for the GPU: it was built where no GPU was visible, so it has CPU-only packages"
     ) == 1
-    assert not inst.env_path.exists()
+    assert (inst.env_path / "STATUS.txt").read_text().startswith("SUCCESS")  # the failed rebuild restored the CPU env
 
 
 # ── _run_oneshot() output tests ──────────────────────────────────────────
