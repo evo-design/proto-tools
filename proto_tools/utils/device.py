@@ -64,8 +64,10 @@ def is_exclusive_process_mode() -> bool:
     return any(m == "Exclusive_Process" for m in get_gpu_compute_modes())
 
 
-# CUDA context acquisition failed; JAX may cache the failure in this worker.
-# Retire it before a later dispatch, without suppressing the original error or retrying indefinitely.
+# A CUDA context could not be acquired: cuInit failed, no device is visible, the device is busy or
+# unavailable, or JAX found no CUDA device. The backend caches this, so the worker is retired
+# (leaves_worker_unusable). Under Exclusive_Process it is usually a device-handoff race and is retried
+# (tool_registry._is_transient_gpu_acquisition_error).
 _GPU_ACQUISITION_ERROR_SIGNATURES = (
     "no visible gpu devices",
     "failed call to cuinit",
@@ -133,9 +135,10 @@ def _matches_signature(error: object, signatures: tuple[str, ...]) -> bool:
 
 
 def is_gpu_acquisition_error(error: object) -> bool:
-    """Return True if *error* is a GPU context-acquisition failure (cuInit / "No visible GPU devices").
+    """Return True if *error* is a GPU context-acquisition failure.
 
-    Accepts an exception or a message string.
+    Matches cuInit failures, "No visible GPU devices", a busy or unavailable device, and JAX's
+    "no supported devices found for platform CUDA". Accepts an exception or a message string.
     """
     return _matches_signature(error, _GPU_ACQUISITION_ERROR_SIGNATURES)
 
