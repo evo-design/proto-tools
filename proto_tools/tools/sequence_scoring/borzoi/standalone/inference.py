@@ -256,8 +256,8 @@ class BorzoiModel:
             designed = torch.tensor([p - 1 for p in positions], dtype=torch.long, device=self.device)
             onehot = onehot.index_copy(2, designed, relaxed.t().unsqueeze(0))
 
-            # Keep autograd enabled here so the model can differentiate the relaxed sequence.
-            with torch.autocast(device_type=torch.device(self.device).type):
+            # bfloat16, not autocast's float16 default: a wide bin mean's backward underflows float16 to zero.
+            with torch.autocast(device_type=torch.device(self.device).type, dtype=torch.bfloat16):
                 output = self.model(onehot, is_human=(self.species == "human"))
 
             # One backward per track, sharing one forward graph retained until the last.
