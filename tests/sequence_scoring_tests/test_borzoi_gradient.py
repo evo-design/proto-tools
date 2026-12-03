@@ -181,7 +181,7 @@ def test_borzoi_gradient_single_candidate():
 @pytest.mark.uses_gpu
 @pytest.mark.slow
 def test_borzoi_gradient_full_output_window_keeps_its_gradient():
-    """The default term averages all 6,144 bins, which shrinks each bin's share below fp16's range."""
+    """Averaging all 6,144 bins left the backward pass too small for fp16."""
     result = run_borzoi_gradient(BorzoiGradientInput(inputs=_candidate(2)), BorzoiGradientConfig())
 
     (activity,) = result.results[0].terms
