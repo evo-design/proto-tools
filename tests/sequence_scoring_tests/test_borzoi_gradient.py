@@ -180,6 +180,18 @@ def test_borzoi_gradient_single_candidate():
 
 @pytest.mark.uses_gpu
 @pytest.mark.slow
+def test_borzoi_gradient_full_output_window_keeps_its_gradient():
+    """Averaging all 6,144 bins left the backward pass too small for fp16."""
+    result = run_borzoi_gradient(BorzoiGradientInput(inputs=_candidate(2)), BorzoiGradientConfig())
+
+    (activity,) = result.results[0].terms
+    assert (activity.term.bin_start, activity.term.bin_end) == (1, BORZOI_OUTPUT)
+    assert activity.gradient is not None
+    assert any(value != 0.0 for row in activity.gradient for value in row), "the gradient underflowed to zero"
+
+
+@pytest.mark.uses_gpu
+@pytest.mark.slow
 def test_borzoi_gradient_forward_mode_matches_backward_activity():
     """compute_gradient=False returns the same activity without a gradient."""
     inputs = BorzoiGradientInput(inputs=_candidate(4))
