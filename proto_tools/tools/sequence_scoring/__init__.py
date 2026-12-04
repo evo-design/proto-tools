@@ -109,6 +109,18 @@ from proto_tools.tools.sequence_scoring.deeppbs_specificity import (
     DeepPBSSpecificityResult,
     run_deeppbs_specificity,
 )
+from proto_tools.tools.sequence_scoring.deepstarr import (
+    DeepSTARREmbryoScoreConfig,
+    DeepSTARREmbryoScoreInput,
+    DeepSTARREmbryoScoreOutput,
+    DeepSTARREmbryoScoreResult,
+    DeepSTARRScoreConfig,
+    DeepSTARRScoreInput,
+    DeepSTARRScoreOutput,
+    DeepSTARRScoreResult,
+    run_deepstarr_embryo_score,
+    run_deepstarr_score,
+)
 from proto_tools.tools.sequence_scoring.enformer import (
     ENFORMER_CONTEXT,
     ENFORMER_OUTPUT,
@@ -590,4 +602,15 @@ __all__ = [
     "DeepPBSSpecificityResult",
     "DeepPBSSpecificityOutput",
     "run_deeppbs_specificity",
+    # DeepSTARR
+    "DeepSTARREmbryoScoreConfig",
+    "DeepSTARREmbryoScoreInput",
+    "DeepSTARREmbryoScoreOutput",
+    "DeepSTARREmbryoScoreResult",
+    "DeepSTARRScoreConfig",
+    "DeepSTARRScoreInput",
+    "DeepSTARRScoreOutput",
+    "DeepSTARRScoreResult",
+    "run_deepstarr_embryo_score",
+    "run_deepstarr_score",
 ]
