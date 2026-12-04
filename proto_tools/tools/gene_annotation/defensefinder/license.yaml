@@ -1,0 +1,11 @@
+code:
+  spdx: GPL-3.0
+  url: https://github.com/mdmparis/defense-finder/blob/master/LICENSE
+weights:
+  spdx: CC-BY-NC-SA-4.0
+  url: https://github.com/macsy-models/CasFinder/blob/3.1.0/LICENSE
+commercial_use: restricted
+redistribution: false
+attribution_required: true
+notes: DefenseFinder and MacSyFinder are GPL-3.0. The CasFinder 3.1.0 models are CC BY-NC-SA 4.0 (LICENSE file). The defense-finder-models 3.1.0 repository ships a GPL-3.0 LICENSE, but its metadata.yml also declares CC BY-NC-SA 4.0, so the models are treated as non-commercial. Both are public downloads fetched by setup.sh.
+last_updated: '2026-12-04'
