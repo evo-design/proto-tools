@@ -1,0 +1,5 @@
+pytorch-lightning==2.5.6
+enformer-pytorch==0.8.6
+transformers==4.36.0
+numpy==2.4.6
+pandas==3.1.2

@@ -323,6 +323,16 @@ from proto_tools.tools.sequence_scoring.puffin import (
     run_puffin_interpretation,
     run_puffin_prediction,
 )
+from proto_tools.tools.sequence_scoring.reglm import (
+    REGLM_BUNDLED_CHECKPOINTS,
+    REGLM_SEQUENCE_LENGTH,
+    RegLMExpressionMetrics,
+    RegLMScoreConfig,
+    RegLMScoreInput,
+    RegLMScoreOutput,
+    RegLMScoreResult,
+    run_reglm_score,
+)
 from proto_tools.tools.sequence_scoring.rs3 import (
     RS3_MODEL,
     RS3_VERSION,
@@ -564,6 +574,15 @@ __all__ = [
     "MalinoisScoreResult",
     "run_malinois_gradient",
     "run_malinois_score",
+    # regLM
+    "REGLM_BUNDLED_CHECKPOINTS",
+    "REGLM_SEQUENCE_LENGTH",
+    "RegLMExpressionMetrics",
+    "RegLMScoreConfig",
+    "RegLMScoreInput",
+    "RegLMScoreOutput",
+    "RegLMScoreResult",
+    "run_reglm_score",
     # Rule Set 3
     "RS3_MODEL",
     "RS3_VERSION",
