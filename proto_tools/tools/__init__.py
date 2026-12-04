@@ -682,6 +682,12 @@ from proto_tools.tools.protein_property import (
     DeepLoc2Output,
     DeepLoc2Prediction,
     run_deeploc2_predict,
+    CLEANPredictConfig,
+    CLEANPredictInput,
+    CLEANPrediction,
+    CLEANPredictOutput,
+    ECCandidate,
+    run_clean_predict,
 )
 
 # RNA splicing tools
@@ -1689,6 +1695,13 @@ __all__ = [
     "PromoterCalculatorOutput",
     "PromoterCalculatorSequenceResult",
     "PromoterPrediction",
+    # Protein property - CLEAN
+    "CLEANPredictConfig",
+    "CLEANPredictInput",
+    "CLEANPredictOutput",
+    "CLEANPrediction",
+    "ECCandidate",
+    "run_clean_predict",
     # ORF prediction - Orfipy
     "ORFIPY_TRANSLATION_TABLE_MAP",
     "OrfipyConfig",

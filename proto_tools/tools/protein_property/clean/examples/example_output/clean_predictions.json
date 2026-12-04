@@ -1,0 +1,152 @@
+{
+  "tool_id": "clean-predict",
+  "tool_version": "1.0.0",
+  "execution_time": 12.850558280944824,
+  "timestamp": "2026-12-04T13:24:37.066606",
+  "success": true,
+  "warnings": [],
+  "errors": [],
+  "metadata": {
+    "num_sequences": 2,
+    "model_checkpoint": "split100",
+    "ec_calling": "max_separation",
+    "p_value": null,
+    "nk_random": null
+  },
+  "predictions": [
+    {
+      "primary_metric": "top_ec_confidence",
+      "metric_type": "CLEANPrediction",
+      "sequence": "MSILEWFWNILCGMAQYLTFSKNLTNDNLVNIYVKSNVGGTISVNLDPKSDIKNVKELVAPKLGLEPDDVKIIFAGKELLDSTVIEVLDFFSDILHAVKVNKKIKNVIPDKPLCETLEELHQLNDQKNVESIEESNLKNEGKNKAHFFIYCANPCKKINTGKLRVCCSECKHGAFTVDTDPQSWADVLDKNKITGVCNNVGCEGLYAKFYFKCASHPSQGENDTAVPLNLIKRNHKKIPCLACTDICDPVLVFSCDNRHVTCLECFKNYCGSRLKDRQFLSHPDFGYTLPCPAGCSNSFIEEVHHFRLLTDAQYEQYHRFATEEFILQAGGVLCPQPGCGQGILIDQNCNRVQCSCGYVFCGKCLEGFHLGECLNPTDVPFLSQNCDYPLDPEKLEKARWDEASSTVIKVLTKPCPKCRTSTERAGGCMHMICTRANCGFHWCWVCQGPWERDCMASHWFG",
+      "predicted_ecs": [
+        {
+          "ec_number": "2.3.2.31",
+          "distance": 3.1431655883789062,
+          "confidence": 0.9970825620587247
+        }
+      ],
+      "nearest_ecs": [
+        {
+          "ec_number": "2.3.2.31",
+          "distance": 3.1431655883789062,
+          "confidence": 0.9970825620587247
+        },
+        {
+          "ec_number": "2.3.2.27",
+          "distance": 9.012279510498047,
+          "confidence": 0.000041991270939734405
+        },
+        {
+          "ec_number": "2.1.1.356",
+          "distance": 10.624654769897461,
+          "confidence": 4.513232414886192e-8
+        },
+        {
+          "ec_number": "3.1.31.1",
+          "distance": 11.148140907287598,
+          "confidence": 4.153683814809085e-9
+        },
+        {
+          "ec_number": "2.3.1.225",
+          "distance": 11.220147132873535,
+          "confidence": 2.9725238799245697e-9
+        },
+        {
+          "ec_number": "3.4.24.85",
+          "distance": 11.27872085571289,
+          "confidence": 2.2616123052760184e-9
+        },
+        {
+          "ec_number": "2.3.2.36",
+          "distance": 11.373380661010742,
+          "confidence": 1.4508185933335681e-9
+        },
+        {
+          "ec_number": "6.5.1.1",
+          "distance": 11.377301216125488,
+          "confidence": 1.4243007762728736e-9
+        },
+        {
+          "ec_number": "3.1.3.78",
+          "distance": 11.377944946289062,
+          "confidence": 1.4199941356541664e-9
+        },
+        {
+          "ec_number": "2.3.1.250",
+          "distance": 11.434213638305664,
+          "confidence": 1.089118794303744e-9
+        }
+      ],
+      "top_ec_distance": 3.1431655883789062,
+      "top_ec_confidence": 0.9970825620587247,
+      "num_predicted_ecs": 1
+    },
+    {
+      "primary_metric": "top_ec_confidence",
+      "metric_type": "CLEANPrediction",
+      "sequence": "MAVAQCPASCGELIQGWILGSEKLVSCPVEWYSTVEVTSGSPLTDERPLSRAMVDRLLQHWQYPAHLSQDIRIDVQSTIPIAKGMASSTADIAATAIAAAHYLGHQLDEPTLAQLCVSLEPTDSTVFRKLTLFDHNNASTQIGCEAQPQLDLLVLESPETLRTADYHRIPRHSGLQAGAAALQRAWEKVQEACISQNPYRLGEAATLSAIASQLLLPKPDFDSLLALVEECDLYGVNVAHSGSVVGLMLDRNRHDVDYIKWMLTQKKLTIHWPEQHLLRMVTGGVELQ",
+      "predicted_ecs": [
+        {
+          "ec_number": "2.7.1.177",
+          "distance": 2.248652696609497,
+          "confidence": 0.998607528926278
+        }
+      ],
+      "nearest_ecs": [
+        {
+          "ec_number": "2.7.1.177",
+          "distance": 2.248652696609497,
+          "confidence": 0.998607528926278
+        },
+        {
+          "ec_number": "2.7.1.39",
+          "distance": 8.816929817199707,
+          "confidence": 0.0000910441983294506
+        },
+        {
+          "ec_number": "2.7.4.2",
+          "distance": 10.219953536987305,
+          "confidence": 2.699441455116898e-7
+        },
+        {
+          "ec_number": "1.1.1.6",
+          "distance": 10.275803565979004,
+          "confidence": 2.1150541477961014e-7
+        },
+        {
+          "ec_number": "4.1.1.33",
+          "distance": 10.345417976379395,
+          "confidence": 1.558469197562495e-7
+        },
+        {
+          "ec_number": "2.7.1.43",
+          "distance": 10.401683807373047,
+          "confidence": 1.2163330951502292e-7
+        },
+        {
+          "ec_number": "2.7.1.148",
+          "distance": 10.458433151245117,
+          "confidence": 9.463928154272659e-8
+        },
+        {
+          "ec_number": "2.7.1.36",
+          "distance": 10.708086967468262,
+          "confidence": 3.102685625568855e-8
+        },
+        {
+          "ec_number": "4.1.1.99",
+          "distance": 10.761789321899414,
+          "confidence": 2.435049837328854e-8
+        },
+        {
+          "ec_number": "2.7.1.169",
+          "distance": 10.798629760742188,
+          "confidence": 2.0611227927973726e-8
+        }
+      ],
+      "top_ec_distance": 2.248652696609497,
+      "top_ec_confidence": 0.998607528926278,
+      "num_predicted_ecs": 1
+    }
+  ]
+}
