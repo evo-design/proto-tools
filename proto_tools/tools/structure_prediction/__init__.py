@@ -127,6 +127,7 @@ from proto_tools.tools.structure_prediction.immunebuilder import (
     NanoBodyBuilder2Output,
     run_abodybuilder2_prediction,
     run_nanobodybuilder2_prediction,
+)
 from proto_tools.tools.structure_prediction.ipknot import (
     IPKNOT_VERSION,
     IPknotPredictionConfig,

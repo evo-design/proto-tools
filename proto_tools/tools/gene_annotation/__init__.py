@@ -110,14 +110,6 @@ from proto_tools.tools.gene_annotation.pyhmmer import (
     run_pyhmmer_phmmer,
 )
 
-# tRNAscan-SE tools
-from proto_tools.tools.gene_annotation.trnascan_se import (
-    TrnaPrediction,
-    TrnascanSEScanConfig,
-    TrnascanSEScanInput,
-    TrnascanSEScanOutput,
-    TrnascanSESequenceResult,
-    run_trnascan_se_scan,
 # TransTermHP tools
 from proto_tools.tools.gene_annotation.transtermhp import (
     TransTermHPConfig,
@@ -126,6 +118,16 @@ from proto_tools.tools.gene_annotation.transtermhp import (
     TransTermHPSequenceResult,
     TransTermHPTerminator,
     run_transtermhp,
+)
+
+# tRNAscan-SE tools
+from proto_tools.tools.gene_annotation.trnascan_se import (
+    TrnaPrediction,
+    TrnascanSEScanConfig,
+    TrnascanSEScanInput,
+    TrnascanSEScanOutput,
+    TrnascanSESequenceResult,
+    run_trnascan_se_scan,
 )
 
 __all__ = [
