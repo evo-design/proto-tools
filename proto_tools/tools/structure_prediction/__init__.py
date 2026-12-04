@@ -116,6 +116,14 @@ from proto_tools.tools.structure_prediction.esmfold2 import (
     run_esmfold2_inversion_binder_gradient,
     run_esmfold2_inversion_gradient,
 )
+from proto_tools.tools.structure_prediction.ipknot import (
+    IPKNOT_VERSION,
+    IPknotPredictionConfig,
+    IPknotPredictionInput,
+    IPknotPredictionOutput,
+    IPknotResult,
+    run_ipknot_prediction,
+)
 from proto_tools.tools.structure_prediction.mol1 import (
     Mol1Config,
     Mol1Input,
@@ -285,6 +293,13 @@ __all__ = [
     "ESMFold2Config",
     "ESMFold2Output",
     "ESMFold2Metrics",
+    # IPknot
+    "run_ipknot_prediction",
+    "IPKNOT_VERSION",
+    "IPknotPredictionInput",
+    "IPknotPredictionConfig",
+    "IPknotPredictionOutput",
+    "IPknotResult",
     # Mol-1
     "Mol1Config",
     "Mol1Input",
