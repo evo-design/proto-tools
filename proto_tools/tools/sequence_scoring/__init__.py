@@ -1,5 +1,13 @@
 """Sequence scoring and variant effect prediction tools."""
 
+# AkitaV2 tools
+from proto_tools.tools.sequence_scoring.akitav2 import (
+    AkitaV2PredictConfig,
+    AkitaV2PredictInput,
+    AkitaV2Prediction,
+    AkitaV2PredictOutput,
+    run_akitav2_predict,
+)
 from proto_tools.tools.sequence_scoring.alphagenome import (
     DEFAULT_ALPHAGENOME_MODEL_VERSION,
     AlphaGenomeInterval,
@@ -724,4 +732,10 @@ __all__ = [
     "ProBoundAffinityOutput",
     "ProBoundAffinityResult",
     "run_probound_affinity",
+    # AkitaV2
+    "AkitaV2PredictConfig",
+    "AkitaV2PredictInput",
+    "AkitaV2Prediction",
+    "AkitaV2PredictOutput",
+    "run_akitav2_predict",
 ]
