@@ -1,0 +1,10 @@
+sapiens==1.1.0
+transformers==4.51.3
+tokenizers==0.21.1
+sqlalchemy>=1.4,<2  # BioPhi's OASis queries use Engine.execute, removed in SQLAlchemy 2.0
+pandas>=2.1,<2.2
+numpy<2
+biopython==1.85
+flask>=2.3,<3  # imported (current_app) by biophi.humanization.methods.humanization
+click
+requests
