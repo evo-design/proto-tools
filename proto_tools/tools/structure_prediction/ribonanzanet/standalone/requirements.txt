@@ -1,0 +1,4 @@
+einops==0.8.1
+matplotlib==3.10.1
+numpy<3
+PyYAML==6.0.2
