@@ -1,0 +1,23 @@
+# Pins of upstream Nucleo v1.0.1 requirements.txt (environment.yml pip section) for the packages its
+# prediction path imports. GPU packages (torch, triton, cuEquivariance) are pinned per GPU family in setup.sh.
+# Left out: deepspeed, wandb, matplotlib (training / W&B logging), OpenMM (relaxation), arnie (RibonanzaNet-SS
+# contacts), pytest, pyarrow, cpdb-protein, python-dotenv.
+einops==0.8.1
+opt-einsum==3.4.0
+scipy==1.16.1
+ml_collections==1.1.0
+tqdm==4.67.1
+pandas==2.3.1
+PyYAML==6.0.2
+rdkit==2025.9.3
+biopython==1.85
+biotite==1.4.0
+gemmi==0.6.7
+pdbeccdutils==1.0.0
+scikit-learn==1.7.1
+pydantic>=2.0.0
+optree==0.17.0
+protobuf==6.31.1
+numpy==1.26.4
+h5py
+nvidia-ml-py
