@@ -89,7 +89,24 @@ from proto_tools.tools.gene_annotation.pyhmmer import (
     run_pyhmmer_phmmer,
 )
 
+# tRNAscan-SE tools
+from proto_tools.tools.gene_annotation.trnascan_se import (
+    TrnaPrediction,
+    TrnascanSEScanConfig,
+    TrnascanSEScanInput,
+    TrnascanSEScanOutput,
+    TrnascanSESequenceResult,
+    run_trnascan_se_scan,
+)
+
 __all__ = [
+    # tRNAscan-SE
+    "TrnaPrediction",
+    "TrnascanSEScanConfig",
+    "TrnascanSEScanInput",
+    "TrnascanSEScanOutput",
+    "TrnascanSESequenceResult",
+    "run_trnascan_se_scan",
     # CRISPR tools
     "CRISPRGuideCandidate",
     "CRISPRGuideEnumerationConfig",
