@@ -34,7 +34,10 @@ def real_tools() -> list[ToolSpec]:
 # Tools we deliberately do not host, though nothing stops them running remotely. This is a
 # statement about our own deployment, not about the tool: a caller with their own Modal workspace
 # can still deploy one, which is why these are not local_only.
-EXCEPTIONS: dict[str, str] = {}
+EXCEPTIONS: dict[str, str] = {
+    "ribonanzanet2-reactivity": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "ribonanzanet2-secondary-structure": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+}
 
 
 def test_local_only_tools_have_no_deployment() -> None:

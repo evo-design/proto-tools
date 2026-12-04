@@ -147,6 +147,20 @@ from proto_tools.tools.structure_prediction.rf3 import (
     RF3Output,
     run_rf3_prediction,
 )
+from proto_tools.tools.structure_prediction.ribonanzanet2 import (
+    RIBONANZANET2_REACTIVITY_CHECKPOINTS,
+    RIBONANZANET2_SS_CHECKPOINTS,
+    RibonanzaNet2ReactivityConfig,
+    RibonanzaNet2ReactivityInput,
+    RibonanzaNet2ReactivityOutput,
+    RibonanzaNet2ReactivityResult,
+    RibonanzaNet2SecondaryStructureConfig,
+    RibonanzaNet2SecondaryStructureInput,
+    RibonanzaNet2SecondaryStructureOutput,
+    RibonanzaNet2SecondaryStructureResult,
+    run_ribonanzanet2_reactivity,
+    run_ribonanzanet2_secondary_structure,
+)
 from proto_tools.tools.structure_prediction.shared_data_models import (
     Chain,
     ChainModification,
@@ -314,6 +328,19 @@ __all__ = [
     "RF3Config",
     "RF3Output",
     "RF3Metrics",
+    # RibonanzaNet2
+    "run_ribonanzanet2_reactivity",
+    "run_ribonanzanet2_secondary_structure",
+    "RibonanzaNet2ReactivityConfig",
+    "RibonanzaNet2ReactivityInput",
+    "RibonanzaNet2ReactivityOutput",
+    "RibonanzaNet2ReactivityResult",
+    "RibonanzaNet2SecondaryStructureConfig",
+    "RibonanzaNet2SecondaryStructureInput",
+    "RibonanzaNet2SecondaryStructureOutput",
+    "RibonanzaNet2SecondaryStructureResult",
+    "RIBONANZANET2_REACTIVITY_CHECKPOINTS",
+    "RIBONANZANET2_SS_CHECKPOINTS",
     # ViennaRNA
     "run_viennarna",
     "ViennaRNAInput",
