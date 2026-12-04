@@ -801,6 +801,8 @@ from proto_tools.tools.sequence_scoring import (
     RS3_VERSION,
     SPLICE_MIN_BP,
     TARGET_SIGNALS,
+    TIGER_GUIDE_LENGTH,
+    TIGER_TARGET_CONTEXT,
     TRACK_NAMES,
     WORKFLOW_MIN_BP,
     WORKFLOW_SYNC_LIMIT_BP,
@@ -999,6 +1001,11 @@ from proto_tools.tools.sequence_scoring import (
     SequenceTargetRange,
     SpliceSite,
     SpliceSiteKind,
+    TigerGuide,
+    TigerOnTargetConfig,
+    TigerOnTargetInput,
+    TigerOnTargetOutput,
+    TigerTranscriptGuides,
     Transcript,
     run_alphagenome_predict_intervals,
     run_alphagenome_predict_sequences,
@@ -1036,6 +1043,7 @@ from proto_tools.tools.sequence_scoring import (
     run_puffin_prediction,
     run_rs3_score,
     run_segmasker,
+    run_tiger_on_target,
 )
 
 # Structure alignment tools
@@ -2730,4 +2738,13 @@ __all__ = [
     "PDockQ2Output",
     "PDockQ2Metrics",
     "InterfacePDockQ2",
+    # TIGER
+    "TIGER_GUIDE_LENGTH",
+    "TIGER_TARGET_CONTEXT",
+    "TigerGuide",
+    "TigerOnTargetConfig",
+    "TigerOnTargetInput",
+    "TigerOnTargetOutput",
+    "TigerTranscriptGuides",
+    "run_tiger_on_target",
 ]

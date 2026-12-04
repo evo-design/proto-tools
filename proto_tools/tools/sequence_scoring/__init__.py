@@ -297,6 +297,16 @@ from proto_tools.tools.sequence_scoring.segmasker import (
     SegmaskerOutput,
     run_segmasker,
 )
+from proto_tools.tools.sequence_scoring.tiger import (
+    TIGER_GUIDE_LENGTH,
+    TIGER_TARGET_CONTEXT,
+    TigerGuide,
+    TigerOnTargetConfig,
+    TigerOnTargetInput,
+    TigerOnTargetOutput,
+    TigerTranscriptGuides,
+    run_tiger_on_target,
+)
 
 __all__ = [
     # Genomic Intelligence
@@ -590,4 +600,13 @@ __all__ = [
     "DeepPBSSpecificityResult",
     "DeepPBSSpecificityOutput",
     "run_deeppbs_specificity",
+    # TIGER
+    "TIGER_GUIDE_LENGTH",
+    "TIGER_TARGET_CONTEXT",
+    "TigerGuide",
+    "TigerOnTargetConfig",
+    "TigerOnTargetInput",
+    "TigerOnTargetOutput",
+    "TigerTranscriptGuides",
+    "run_tiger_on_target",
 ]

@@ -1,0 +1,5 @@
+# Upstream TIGER pins (daklab/tiger requirements.txt), CPU TensorFlow build.
+tensorflow-cpu==2.11.0
+pandas==1.5.2
+numpy==1.26.4
+biopython==1.80
