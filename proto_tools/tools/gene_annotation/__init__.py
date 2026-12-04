@@ -21,6 +21,20 @@ from proto_tools.tools.gene_annotation.crispr_tracr_rna import (
     run_crispr_tracr_rna,
 )
 
+# Infernal tools
+from proto_tools.tools.gene_annotation.infernal import (
+    InfernalCmscanConfig,
+    InfernalCmscanInput,
+    InfernalCmscanOutput,
+    InfernalCmsearchConfig,
+    InfernalCmsearchInput,
+    InfernalCmsearchOutput,
+    InfernalHit,
+    InfernalSequenceResult,
+    run_infernal_cmscan,
+    run_infernal_cmsearch,
+)
+
 # MEME tools
 from proto_tools.tools.gene_annotation.meme import (
     FimoMatch,
@@ -129,6 +143,17 @@ __all__ = [
     "CrisprTracrRNAPrediction",
     "CrisprTracrRNASequenceResult",
     "run_crispr_tracr_rna",
+    # Infernal
+    "InfernalCmscanConfig",
+    "InfernalCmscanInput",
+    "InfernalCmscanOutput",
+    "InfernalCmsearchConfig",
+    "InfernalCmsearchInput",
+    "InfernalCmsearchOutput",
+    "InfernalHit",
+    "InfernalSequenceResult",
+    "run_infernal_cmscan",
+    "run_infernal_cmsearch",
     # MEME
     "FimoMatch",
     "FimoSequenceMatches",
