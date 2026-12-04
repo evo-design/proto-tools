@@ -1,0 +1,3 @@
+# TensorFlow is installed by setup.sh (CPU or CUDA build); the rest is pinned here.
+h5py>=3.9,<4
+numpy<2.0

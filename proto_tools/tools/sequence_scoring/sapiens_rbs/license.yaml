@@ -1,0 +1,12 @@
+code:
+  spdx: BSD-3-Clause
+  url: https://github.com/BorgwardtLab/SAPIENs/blob/316a562e85379b03ba3bea8f5149391f59c581ed/code/LICENSE.md
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: |
+  code/LICENSE.md (BSD 3-Clause, Copyright (c) 2020 Laetitia Papaxanthos) covers the code/
+  folder, which includes the trained weights in code/trained_model/weights. The training,
+  validation and test data in data/ are CC BY-NC-ND 4.0; this toolkit does not download
+  or redistribute them.
+last_updated: '2026-12-04'
