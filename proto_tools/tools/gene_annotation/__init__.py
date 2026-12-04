@@ -21,6 +21,17 @@ from proto_tools.tools.gene_annotation.crispr_tracr_rna import (
     run_crispr_tracr_rna,
 )
 
+# DefenseFinder tools
+from proto_tools.tools.gene_annotation.defensefinder import (
+    DefenseFinderSequenceResult,
+    DefenseFinderSystemsConfig,
+    DefenseFinderSystemsInput,
+    DefenseFinderSystemsOutput,
+    DefenseGene,
+    DefenseSystem,
+    run_defensefinder_systems,
+)
+
 # MEME tools
 from proto_tools.tools.gene_annotation.meme import (
     FimoMatch,
@@ -129,6 +140,14 @@ __all__ = [
     "CrisprTracrRNAPrediction",
     "CrisprTracrRNASequenceResult",
     "run_crispr_tracr_rna",
+    # DefenseFinder
+    "DefenseFinderSequenceResult",
+    "DefenseFinderSystemsConfig",
+    "DefenseFinderSystemsInput",
+    "DefenseFinderSystemsOutput",
+    "DefenseGene",
+    "DefenseSystem",
+    "run_defensefinder_systems",
     # MEME
     "FimoMatch",
     "FimoSequenceMatches",

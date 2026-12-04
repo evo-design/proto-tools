@@ -1,0 +1,1 @@
+mdmparis-defense-finder==3.0.0
