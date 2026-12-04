@@ -670,6 +670,13 @@ from proto_tools.tools.protein_property import (
     S4PREDSecondaryStructureInput,
     S4PREDSecondaryStructureOutput,
     run_s4pred_secondary_structure,
+    DEEPFRI_REPORT_THRESHOLD,
+    DeepFRIAnnotation,
+    DeepFRISequenceConfig,
+    DeepFRISequenceInput,
+    DeepFRISequenceOutput,
+    DeepFRISequencePrediction,
+    run_deepfri_sequence,
 )
 
 # RNA splicing tools
@@ -1707,6 +1714,13 @@ __all__ = [
     "S4PREDSecondaryStructureInput",
     "S4PREDSecondaryStructureOutput",
     "run_s4pred_secondary_structure",
+    "DEEPFRI_REPORT_THRESHOLD",
+    "DeepFRIAnnotation",
+    "DeepFRISequenceConfig",
+    "DeepFRISequenceInput",
+    "DeepFRISequenceOutput",
+    "DeepFRISequencePrediction",
+    "run_deepfri_sequence",
     # Inverse folding - ESM-IF1 / ProteinDPO
     "ESMIF1SampleConfig",
     "ESMIF1SampleInput",

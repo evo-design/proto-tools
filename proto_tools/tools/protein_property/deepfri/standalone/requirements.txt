@@ -1,0 +1,5 @@
+# TensorFlow 2.11 matches the upstream-tested Keras HDF5 loader (Keras 3 in TF >= 2.16 cannot read these files).
+tensorflow-cpu==2.11.0
+numpy==1.23.5
+scikit-learn==1.3.2
+biopython==1.81
