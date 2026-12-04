@@ -18,6 +18,7 @@ import pytest
 import proto_tools.utils.standalone_helpers_source as _shs
 from proto_tools.tools import NetSolPPredictConfig, NetSolPPredictInput, run_netsolp_predict
 from proto_tools.tools.protein_property.netsolp.netsolp_predict import MAX_RESIDUES, example_input
+from tests.conftest import benchmark_twice, random_protein_sequences
 from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 
 # The standalone run.py imports the worker-injected ``standalone_helpers`` package, which only sits
@@ -220,3 +221,26 @@ def test_netsolp_predict_export_csv_and_json(tmp_path):
     assert rows[0] == "index,sequence_length,truncated,solubility,usability"
     assert len(rows) == 3
     assert (tmp_path / "netsolp.json").stat().st_size > 0
+
+
+# ── Benchmarks ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.benchmark("netsolp-predict")
+@pytest.mark.slow
+@pytest.mark.uses_env
+def test_netsolp_predict_benchmark(request: pytest.FixtureRequest):
+    """Benchmark distilled solubility and usability on a batch of 300-residue proteins (cold + warm)."""
+    _require_netsolp()
+    sequences = random_protein_sequences(32, 300, seed=0)
+    config = NetSolPPredictConfig(prediction_type="both")
+
+    result = benchmark_twice(
+        request,
+        "netsolp",
+        lambda: run_netsolp_predict(NetSolPPredictInput(sequences=sequences), config),
+    )
+
+    assert result.tool_id == "netsolp-predict"
+    assert len(result.results) == len(sequences)
+    assert all(0.0 <= prediction.usability <= 1.0 for prediction in result.results)

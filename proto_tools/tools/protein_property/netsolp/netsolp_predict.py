@@ -65,11 +65,11 @@ class NetSolPPredictConfig(BaseConfig):
     """Configuration for NetSolP prediction.
 
     Attributes:
-        model_type (str): Which NetSolP model to run. ``distilled`` is NetSolP-D, the single distilled
+        model_type (Literal["distilled", "esm1b", "esm12", "both"]): Which NetSolP model to run. ``distilled`` is NetSolP-D, the single distilled
             ESM-1b model (the default here for speed; upstream ``predict.py`` defaults to ``esm1b``).
             ``esm1b`` and ``esm12`` are the 5-fold ensembles of the full models, and ``both`` averages
             them per fold.
-        prediction_type (str): Predict ``solubility``, ``usability`` or ``both``.
+        prediction_type (Literal["solubility", "usability", "both"]): Predict ``solubility``, ``usability`` or ``both``.
         netsolp_dir (str | None): Path to a local NetSolP-1.0 install root, the directory holding
             ``models/``. Overrides ``$NETSOLP_HOME`` and the managed cache.
     """

@@ -1,4 +1,2 @@
-# NetSolP's networks ship as quantized ONNX graphs with the ESM encoder inside, so ONNX Runtime is the
-# only model runtime needed; the pickled ESM alphabet is read without torch or fair-esm.
-onnxruntime==1.20.1
-numpy==1.26.4
+onnxruntime==1.32.0
+numpy>=1.26,<3

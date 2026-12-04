@@ -89,7 +89,7 @@ def resolve_install(netsolp_dir: str | None = None) -> str:
         root = os.environ.get(var)
         if root:
             return _require_install(root, f"${var}")
-    cache_root = resolve_weights_dir("netsolp")
+    cache_root: str | None = resolve_weights_dir("netsolp")
     if cache_root and os.path.isfile(os.path.join(cache_root, _ALPHABET_RELPATH)):
         return cache_root
     raise FileNotFoundError(
