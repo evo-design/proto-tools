@@ -113,6 +113,7 @@ def test_prediction_wraps_pdb_and_error_metrics(mock_dispatch, tmp_path):
     assert structure.metrics["mean_error"] == 1.0
     assert structure.metrics["max_error"] == 1.5
     assert structure.source == "immunebuilder-nanobodybuilder2"
+    assert structure.get_chain_types() == {"H": "protein"}
     assert calls[0]["model"] == "nanobodybuilder2"
     assert calls[0]["numbering_scheme"] == "chothia"
     assert calls[0]["refine"] is False
@@ -158,6 +159,7 @@ def test_abodybuilder2_models_trastuzumab():
     structure = result.structures[0]
     chains = _ca_residues(structure.structure)
     assert set(chains) == {"H", "L"}
+    assert structure.get_chain_types() == {"H": "protein", "L": "protein"}
     assert sum(chains.values()) == len(structure.metrics["residue_errors"])
     assert 0.0 < structure.metrics["mean_error"] < 5.0
 
@@ -173,6 +175,7 @@ def test_nanobodybuilder2_unrefined_matches_refined_residues():
         _ca_residues(refined.structure) == _ca_residues(raw.structure) == {"H": len(refined.metrics["residue_errors"])}
     )
     assert refined.metrics["residue_errors"] == raw.metrics["residue_errors"]
+    assert refined.get_chain_types() == raw.get_chain_types() == {"H": "protein"}
 
 
 # ── Benchmarks ───────────────────────────────────────────────────────────────

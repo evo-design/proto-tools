@@ -10,9 +10,10 @@ from proto_tools.tools.structure_prediction.immunebuilder.shared_data_models imp
     ImmuneBuilderConfig,
     ImmuneBuilderMetrics,
     check_standard_residues,
+    input_chains,
     predict_immunebuilder_structures,
 )
-from proto_tools.tools.structure_prediction.shared_data_models import StructurePredictionOutput
+from proto_tools.tools.structure_prediction.shared_data_models import StructurePredictionOutput, align_with_input
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import BaseToolInput, InputField
 
@@ -124,5 +125,9 @@ def run_abodybuilder2_prediction(
         ABodyBuilder2Output: One structure per antibody, index-aligned with the inputs.
     """
     logger.debug("Using local venv for ABodyBuilder2")
-    structures = predict_immunebuilder_structures("abodybuilder2", inputs.antibodies, config, instance)
+    predicted = predict_immunebuilder_structures("abodybuilder2", inputs.antibodies, config, instance)
+    structures = [
+        align_with_input(structure, input_chains(antibody))
+        for antibody, structure in zip(inputs.antibodies, predicted, strict=True)
+    ]
     return ABodyBuilder2Output(structures=structures, metadata={"num_antibodies": len(inputs.antibodies)})

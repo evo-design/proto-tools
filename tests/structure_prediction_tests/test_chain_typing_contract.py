@@ -113,6 +113,13 @@ def _structure_predictor_specs():
 # Structure predictors whose inputs ``test_folding``'s generic complexes cannot satisfy, and the test that folds them.
 _FOLDED_ELSEWHERE = {
     "boltz2-affinity": "needs one ligand binder per complex; folded by test_boltz2.py::test_boltz2_affinity_end_to_end",
+    "abodybuilder2-prediction": (
+        "takes paired antibodies, not complexes; folded by test_immunebuilder.py::test_abodybuilder2_models_trastuzumab"
+    ),
+    "nanobodybuilder2-prediction": (
+        "takes nanobodies, not complexes; folded by "
+        "test_immunebuilder.py::test_nanobodybuilder2_unrefined_matches_refined_residues"
+    ),
 }
 
 

@@ -5,6 +5,7 @@ from typing import Any, ClassVar, Literal
 from pydantic import Field
 
 from proto_tools.entities.antibody import Antibody
+from proto_tools.entities.complex import Chain
 from proto_tools.entities.structures.structure import BFactorType, Structure
 from proto_tools.utils import BaseConfig, ConfigField, ToolInstance
 from proto_tools.utils.sequence import PROTEIN_AMINO_ACIDS
@@ -26,6 +27,15 @@ def check_standard_residues(antibodies: list[Antibody]) -> None:
                     f"antibodies[{index}].{label} has non-standard residue(s) {invalid}; "
                     "give variable-region sequences of the 20 standard uppercase amino acids"
                 )
+
+
+def input_chains(antibody: Antibody) -> list[Chain]:
+    """The input chains of one antibody, with the IDs the worker writes: ``H`` heavy, ``L`` light."""
+    return [
+        Chain(id=chain_id, sequence=sequence, entity_type="protein")
+        for chain_id, sequence in (("H", antibody.heavy_chain), ("L", antibody.light_chain))
+        if sequence is not None
+    ]
 
 
 class ImmuneBuilderMetrics(Metrics):
@@ -109,7 +119,11 @@ def predict_immunebuilder_structures(
     config: ImmuneBuilderConfig,
     instance: Any,
 ) -> list[Structure]:
-    """Dispatch one ImmuneBuilder model and wrap each predicted PDB as a Structure."""
+    """Dispatch one ImmuneBuilder model and wrap each predicted PDB as a Structure.
+
+    The structures are as the worker wrote them; callers type them from :func:`input_chains`
+    with ``align_with_input``.
+    """
     output_data = ToolInstance.dispatch(
         "immunebuilder",
         {
