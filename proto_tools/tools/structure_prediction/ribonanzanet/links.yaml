@@ -1,0 +1,6 @@
+github: https://github.com/Shujun-He/RibonanzaNet
+model: https://github.com/DasLab/rnet-inference
+preprint: https://doi.org/10.1101/2024.02.24.581671
+organizations:
+  - Stanford University
+  - Das Lab

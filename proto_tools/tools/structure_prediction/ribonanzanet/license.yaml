@@ -1,0 +1,11 @@
+code:
+  spdx: MIT
+  url: https://github.com/Shujun-He/RibonanzaNet/blob/main/LICENSE
+weights:
+  spdx: MIT
+  url: https://github.com/DasLab/rnet-inference/blob/main/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: 'The RibonanzaNet model code (Shujun He) is MIT. The 2A3/DMS checkpoint is downloaded from DasLab/rnet-inference, a public MIT-licensed repository (Leland Stanford Junior University), so no Kaggle login is needed. The Deg/Drop fine-tuned variants, distributed through Kaggle, are not bundled.'
+last_updated: '2026-12-04'

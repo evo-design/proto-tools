@@ -1286,6 +1286,7 @@ from proto_tools.tools.structure_dynamics import BioEmuConfig, BioEmuInput, BioE
 # Structure prediction tools
 from proto_tools.tools.structure_prediction import (
     BINDER_CHAIN_ID,
+    RIBONANZANET_BUNDLED_CHECKPOINTS,
     TARGET_CHAIN_ID,
     ABodyBuilder2Config,
     ABodyBuilder2Input,
@@ -1409,6 +1410,10 @@ from proto_tools.tools.structure_prediction import (
     RF3Input,
     RF3Metrics,
     RF3Output,
+    RibonanzaNetReactivityConfig,
+    RibonanzaNetReactivityInput,
+    RibonanzaNetReactivityOutput,
+    RibonanzaNetReactivityResult,
     StructurePredictionOutput,
     ViennaRNAConfig,
     ViennaRNAInput,
@@ -1438,6 +1443,7 @@ from proto_tools.tools.structure_prediction import (
     run_opendde_v2_prediction,
     run_protenix,
     run_rf3_prediction,
+    run_ribonanzanet_reactivity,
     run_viennarna,
     run_x3dna_fiber,
 )
@@ -2121,6 +2127,13 @@ __all__ = [
     "RF3Config",
     "RF3Output",
     "RF3Metrics",
+    # Structure prediction - RibonanzaNet
+    "run_ribonanzanet_reactivity",
+    "RibonanzaNetReactivityInput",
+    "RibonanzaNetReactivityConfig",
+    "RibonanzaNetReactivityOutput",
+    "RibonanzaNetReactivityResult",
+    "RIBONANZANET_BUNDLED_CHECKPOINTS",
     # Structure prediction - ViennaRNA
     "run_viennarna",
     "ViennaRNAInput",
