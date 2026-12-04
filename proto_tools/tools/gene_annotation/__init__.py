@@ -89,6 +89,16 @@ from proto_tools.tools.gene_annotation.pyhmmer import (
     run_pyhmmer_phmmer,
 )
 
+# TransTermHP tools
+from proto_tools.tools.gene_annotation.transtermhp import (
+    TransTermHPConfig,
+    TransTermHPInput,
+    TransTermHPOutput,
+    TransTermHPSequenceResult,
+    TransTermHPTerminator,
+    run_transtermhp,
+)
+
 __all__ = [
     # CRISPR tools
     "CRISPRGuideCandidate",
@@ -158,4 +168,11 @@ __all__ = [
     "PromoterCalculatorOutput",
     "PromoterCalculatorSequenceResult",
     "PromoterPrediction",
+    # TransTermHP
+    "run_transtermhp",
+    "TransTermHPConfig",
+    "TransTermHPInput",
+    "TransTermHPOutput",
+    "TransTermHPSequenceResult",
+    "TransTermHPTerminator",
 ]

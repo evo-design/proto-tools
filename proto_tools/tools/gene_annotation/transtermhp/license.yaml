@@ -1,0 +1,12 @@
+code:
+  spdx: GPL-2.0
+  url: https://transterm.cbcb.umd.edu/
+commercial_use: 'yes'
+redistribution: false
+attribution_required: false
+notes: |
+  TransTermHP 2.09 ships LICENSE.txt with the GNU GPL version 2 (USAGE.txt: "distributed
+  under the GNU Public License"). The binary and its expterm.dat background are installed
+  from bioconda (transtermhp=2.09). Copyleft obligations make it unsuitable for bundling
+  in a proprietary SaaS image without legal review.
+last_updated: '2026-12-04'

@@ -345,6 +345,11 @@ from proto_tools.tools.gene_annotation import (
     PyPhmmerConfig,
     PyPhmmerInput,
     PyPhmmerOutput,
+    TransTermHPConfig,
+    TransTermHPInput,
+    TransTermHPOutput,
+    TransTermHPSequenceResult,
+    TransTermHPTerminator,
     run_crispr_guides_enumerate,
     run_crispr_tracr_rna,
     run_meme_fimo_scan,
@@ -356,6 +361,7 @@ from proto_tools.tools.gene_annotation import (
     run_pyhmmer_jackhmmer,
     run_pyhmmer_nhmmer,
     run_pyhmmer_phmmer,
+    run_transtermhp,
 )
 
 # Inverse folding tools
@@ -2730,4 +2736,11 @@ __all__ = [
     "PDockQ2Output",
     "PDockQ2Metrics",
     "InterfacePDockQ2",
+    # TransTermHP
+    "run_transtermhp",
+    "TransTermHPConfig",
+    "TransTermHPInput",
+    "TransTermHPOutput",
+    "TransTermHPSequenceResult",
+    "TransTermHPTerminator",
 ]
