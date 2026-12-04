@@ -1,0 +1,9 @@
+# Upstream deeptmhmm2_predictor pins (pyproject.toml at the commit below); torch is installed by setup.sh.
+biopython==1.86
+fair-esm==2.0.0
+tqdm==4.67.2
+pandas==3.0.0
+lightning==2.6.1
+matplotlib==3.10.8
+omegaconf==2.3.0
+deeptmhmm2_predictor @ git+https://github.com/fteufel/DeepTMHMM2.git@526f6c60f93c0868c7315413da8e669d12373cc3

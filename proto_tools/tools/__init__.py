@@ -695,6 +695,13 @@ from proto_tools.tools.protein_property import (
     MetapredictDisorderResult,
     MetapredictRegion,
     run_metapredict_disorder,
+    DeepTMHMMPrediction,
+    DeepTMHMMSegment,
+    DeepTMHMMTopologyConfig,
+    DeepTMHMMTopologyInput,
+    DeepTMHMMTopologyMetrics,
+    DeepTMHMMTopologyOutput,
+    run_deeptmhmm_topology,
 )
 
 # RNA splicing tools
@@ -1760,6 +1767,14 @@ __all__ = [
     "MetapredictDisorderResult",
     "MetapredictRegion",
     "run_metapredict_disorder",
+    # DeepTMHMM 2
+    "DeepTMHMMPrediction",
+    "DeepTMHMMSegment",
+    "DeepTMHMMTopologyConfig",
+    "DeepTMHMMTopologyInput",
+    "DeepTMHMMTopologyMetrics",
+    "DeepTMHMMTopologyOutput",
+    "run_deeptmhmm_topology",
     # Inverse folding - ESM-IF1 / ProteinDPO
     "ESMIF1SampleConfig",
     "ESMIF1SampleInput",

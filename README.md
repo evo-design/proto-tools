@@ -156,6 +156,8 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 └── <a href="proto_tools/tools/protein_property/clean/">clean/</a>
 <a href="proto_tools/tools/protein_property/">protein_property/</a>             # Protein disorder, structure, stability and function
 └── <a href="proto_tools/tools/protein_property/metapredict/">metapredict/</a>
+<a href="proto_tools/tools/protein_property/">protein_property/</a>             # Protein disorder, structure, stability and function
+└── <a href="proto_tools/tools/protein_property/deeptmhmm/">deeptmhmm/</a>
 <a href="proto_tools/tools/rna_splicing/">rna_splicing/</a>                   # RNA splice site prediction
 ├── <a href="proto_tools/tools/rna_splicing/pangolin/">pangolin/</a>
 ├── <a href="proto_tools/tools/rna_splicing/splice_transformer/">splice_transformer/</a>
