@@ -1,0 +1,8 @@
+code:
+  spdx: GPL-3.0
+  url: https://github.com/UCSC-LoweLab/tRNAscan-SE/blob/master/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: false
+notes: GPL-3.0. Installed from bioconda with its Infernal (BSD-3-Clause) dependency and bundled tRNA covariance models; deployments that redistribute it must meet GPL-3.0 source obligations.
+last_updated: '2026-12-04'
