@@ -59,7 +59,7 @@ def resolve_package_root() -> str:
 
     cache_root = resolve_weights_dir("signalp6")
     if cache_root and _is_package_root(cache_root):
-        return os.path.abspath(cache_root)
+        return os.path.abspath(str(cache_root))
     if os.environ.get("PROTO_SIGNALP6_WEIGHTS_DIR"):
         raise FileNotFoundError(
             f"PROTO_SIGNALP6_WEIGHTS_DIR={cache_root} is not a SignalP 6.0 package root; expected "

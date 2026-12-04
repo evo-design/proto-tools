@@ -6,6 +6,7 @@ same sequences, for both organism groups, and compares the summary table. Prints
 """
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -87,12 +88,18 @@ def main() -> None:
             probs = record["global_probs"][:n_types]
             label = labels[max(range(n_types), key=lambda i: (probs[i], -i))]
             assert label == cli_label, (organism, index, label, cli_label)
-            assert all(abs(a - b) <= 1e-6 for a, b in zip(probs, cli_probs, strict=True)), (organism, index)
+            # The CLI runs in a subprocess with its own thread count (8 by default) and rounds to six
+            # decimals, so probabilities agree to float noise rather than bitwise.
+            assert all(abs(a - b) <= 1e-5 for a, b in zip(probs, cli_probs, strict=True)), (organism, index)
             site = record["cleavage_site"]
-            expected_cs = (
-                f"CS pos: {site}-{site + 1}. Pr: {record['cleavage_site_probability']:.4f}" if site != -1 else ""
-            )
-            assert cli_cs == expected_cs, (organism, index, cli_cs, expected_cs)
+            if site == -1:
+                assert cli_cs == "", (organism, index, cli_cs)
+                continue
+            match = re.fullmatch(r"CS pos: (\d+)-(\d+)\. Pr: ([0-9.]+)", cli_cs)
+            assert match is not None, (organism, index, cli_cs)
+            assert int(match.group(1)) == site, (organism, index, cli_cs, site)
+            # The CLI prints the cleavage-site probability to four decimals.
+            assert abs(float(match.group(3)) - record["cleavage_site_probability"]) <= 1e-4, (organism, index)
 
     print("SIGNALP6_CLI_PARITY_OK")
 

@@ -247,7 +247,7 @@ def prediction_from_record(record: dict[str, Any], organism: str) -> SignalP6Pre
     """
     types = _EUKARYA_TYPES if organism == "eukarya" else _ALL_TYPES
     probs = [float(p) for p in record["global_probs"][: len(types)]]
-    probabilities = dict(zip(types, probs, strict=True))
+    probabilities: dict[str, float] = dict(zip(types, probs, strict=True))
     # SignalP takes the first maximum (np.argmax), so ties resolve to the earlier column.
     label = types[max(range(len(types)), key=lambda i: (probs[i], -i))]
     site = int(record["cleavage_site"])
@@ -291,6 +291,8 @@ def example_input() -> SignalP6Input:
     cacheable=True,
     iterable_input_fields=["sequences"],
     iterable_output_field="predictions",
+    # A forward pass over the 70-residue window is cheap, so one execution takes a large chunk.
+    max_chunk_size=256,
 )
 def run_signalp6_predict(
     inputs: SignalP6Input,

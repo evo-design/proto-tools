@@ -252,6 +252,7 @@ module = [
     "keras.*",
     "spliceai.*",
     "spliceai2.*",
+    "signalp.*",
     "pyfaidx.*",
     "inference.*",
     "malinois_scoring",

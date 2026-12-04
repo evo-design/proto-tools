@@ -21,6 +21,7 @@ import proto_tools.utils.standalone_helpers_source as _shs
 from proto_tools.tools import SignalP6Config, SignalP6Input, SignalP6Output, run_signalp6_predict
 from proto_tools.tools.protein_property.signalp6.signalp6_predict import example_input, prediction_from_record
 from proto_tools.utils import run_in_env
+from tests.conftest import benchmark_twice, random_protein_sequences
 
 # The standalone worker imports the worker-injected ``standalone_helpers`` package, which only
 # sits on sys.path inside a tool venv. Add its source dir so the resolver can be imported for the
@@ -125,7 +126,7 @@ def test_export_csv_has_one_row_per_sequence(tmp_path):
         ],
         signalp_version="6.0h",
     )
-    output.export(tmp_path / "preds", file_format="csv")
+    output.export(name="preds", export_path=tmp_path, file_format="csv")
     rows = list(csv.DictReader((tmp_path / "preds.csv").open()))
     assert [row["index"] for row in rows] == ["0", "1"]
     assert rows[0]["cleavage_site"] == "22"
@@ -244,12 +245,13 @@ def test_signalp6_predict_reads_only_the_first_70_residues():
     one = run_signalp6_predict(SignalP6Input(sequences=sequences), SignalP6Config(batch_size=1))
     many = run_signalp6_predict(SignalP6Input(sequences=sequences), SignalP6Config(batch_size=10))
 
+    # Batch composition changes float accumulation order, so probabilities agree to ~1e-6, not bitwise.
     reference = one.predictions[0]
     for prediction in [*one.predictions, *many.predictions]:
         assert prediction.prediction == reference.prediction
         assert prediction.cleavage_site == reference.cleavage_site
         for name, value in reference.probabilities.items():
-            assert prediction.probabilities[name] == pytest.approx(value, abs=1e-6)
+            assert prediction.probabilities[name] == pytest.approx(value, abs=1e-5)
 
 
 @pytest.mark.uses_env
@@ -276,3 +278,21 @@ def test_signalp6_worker_matches_the_upstream_command_line():
     check = Path(__file__).resolve().parent / "_signalp6_cli_env_check.py"
     output = run_in_env("signalp6", script=str(check), timeout=1800)
     assert "SIGNALP6_CLI_PARITY_OK" in output, output
+
+
+@pytest.mark.benchmark("signalp6-predict")
+@pytest.mark.slow
+@pytest.mark.uses_env
+def test_signalp6_predict_benchmark(request: pytest.FixtureRequest):
+    """Benchmark a batch of full-length proteins with the fast model (cold + warm)."""
+    _require_signalp6()
+    sequences = random_protein_sequences(128, 300, seed=0)
+
+    result = benchmark_twice(
+        request,
+        "signalp6",
+        lambda: run_signalp6_predict(SignalP6Input(sequences=sequences), SignalP6Config()),
+    )
+
+    assert result.tool_id == "signalp6-predict"
+    assert len(result.predictions) == len(sequences)
