@@ -191,6 +191,19 @@ from proto_tools.tools.sequence_scoring.genomic_intelligence import (
     run_gi_promoter,
     run_gi_splice,
 )
+from proto_tools.tools.sequence_scoring.legnet_lentimpra import (
+    LEGNET_LENTIMPRA_3P_ADAPTER,
+    LEGNET_LENTIMPRA_5P_ADAPTER,
+    LEGNET_LENTIMPRA_BUNDLED,
+    LEGNET_LENTIMPRA_CELL_TYPES,
+    LegNetLentiMPRAActivityMetrics,
+    LegNetLentiMPRACellType,
+    LegNetLentiMPRAScoreConfig,
+    LegNetLentiMPRAScoreInput,
+    LegNetLentiMPRAScoreOutput,
+    LegNetLentiMPRAScoreResult,
+    run_legnet_lentimpra_score,
+)
 from proto_tools.tools.sequence_scoring.malinois import (
     DEFAULT_MALINOIS_ARTIFACT_PATH,
     DEFAULT_MALINOIS_DIR,
@@ -484,6 +497,18 @@ __all__ = [
     "ENFORMER_OUTPUT_RESOLUTION",
     "ENFORMER_OUTPUT_LENGTH",
     "ENFORMER_OUTPUT_FLANK",
+    # MPRA-LegNet lentiMPRA
+    "LEGNET_LENTIMPRA_3P_ADAPTER",
+    "LEGNET_LENTIMPRA_5P_ADAPTER",
+    "LEGNET_LENTIMPRA_BUNDLED",
+    "LEGNET_LENTIMPRA_CELL_TYPES",
+    "LegNetLentiMPRAActivityMetrics",
+    "LegNetLentiMPRACellType",
+    "LegNetLentiMPRAScoreConfig",
+    "LegNetLentiMPRAScoreInput",
+    "LegNetLentiMPRAScoreOutput",
+    "LegNetLentiMPRAScoreResult",
+    "run_legnet_lentimpra_score",
     # Malinois
     "DEFAULT_MALINOIS_ARTIFACT_PATH",
     "DEFAULT_MALINOIS_DIR",
