@@ -1,0 +1,6 @@
+ImmuneBuilder==1.2
+openmm==8.6.1
+pdbfixer==1.12.0
+einops==0.8.2
+scipy==1.17.1
+requests==2.34.2

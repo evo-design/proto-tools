@@ -116,6 +116,18 @@ from proto_tools.tools.structure_prediction.esmfold2 import (
     run_esmfold2_inversion_binder_gradient,
     run_esmfold2_inversion_gradient,
 )
+from proto_tools.tools.structure_prediction.immunebuilder import (
+    ABodyBuilder2Config,
+    ABodyBuilder2Input,
+    ABodyBuilder2Output,
+    ImmuneBuilderConfig,
+    ImmuneBuilderMetrics,
+    NanoBodyBuilder2Config,
+    NanoBodyBuilder2Input,
+    NanoBodyBuilder2Output,
+    run_abodybuilder2_prediction,
+    run_nanobodybuilder2_prediction,
+)
 from proto_tools.tools.structure_prediction.mol1 import (
     Mol1Config,
     Mol1Input,
@@ -285,6 +297,17 @@ __all__ = [
     "ESMFold2Config",
     "ESMFold2Output",
     "ESMFold2Metrics",
+    # ImmuneBuilder
+    "ABodyBuilder2Config",
+    "ABodyBuilder2Input",
+    "ABodyBuilder2Output",
+    "ImmuneBuilderConfig",
+    "ImmuneBuilderMetrics",
+    "NanoBodyBuilder2Config",
+    "NanoBodyBuilder2Input",
+    "NanoBodyBuilder2Output",
+    "run_abodybuilder2_prediction",
+    "run_nanobodybuilder2_prediction",
     # Mol-1
     "Mol1Config",
     "Mol1Input",
