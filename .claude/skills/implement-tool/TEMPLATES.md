@@ -341,7 +341,7 @@ def test_gpu_execution():
 Create `tools/{category}/{toolkit}/README.md` using the structured template. Schemas / configs / output specs are auto-generated from Pydantic field descriptions, so the README focuses on prose — biology, when to use, and per-tool tips. The four H2 sections are canonical: `Overview`, `Background`, `Tools`, `Toolkit Notes`.
 
 ```markdown
-<a href="https://bio-pro.mintlify.app/tools/{category-kebab}/{toolkit-kebab}"><img align="right" src="https://img.shields.io/badge/View_Docs-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="View Docs"></a><a href="examples/example.ipynb"><img align="right" src="https://img.shields.io/badge/Example_Notebook-2e7d32?style=flat-square&logo=data:image/svg+xml;base64,…" alt="Example Notebook"></a>
+<a href="https://proto.evodesign.org/docs/tools/{category-kebab}/{toolkit-kebab}"><img align="right" src="https://img.shields.io/badge/View_Docs-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="View Docs"></a><a href="examples/example.ipynb"><img align="right" src="https://img.shields.io/badge/Example_Notebook-2e7d32?style=flat-square&logo=data:image/svg+xml;base64,…" alt="Example Notebook"></a>
 
 # {Toolkit Display Name}
 
@@ -382,7 +382,7 @@ Create `tools/{category}/{toolkit}/README.md` using the structured template. Sch
 
 ## Toolkit Notes
 
-<a href="https://bio-pro.mintlify.app/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://bio-pro.mintlify.app/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://bio-pro.mintlify.app/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://bio-pro.mintlify.app/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
 
 These apply to every {Toolkit Display Name} tool in this toolkit (`{tool-key-1}`, `{tool-key-2}`, ...).
 
@@ -395,7 +395,7 @@ Conventions:
 - `### Learning Resources` is optional under `## Background` and is excluded from `get_tool_docs()` by default — use it for user-facing explainers (blogs, talks, course pages) rather than agent-readable spec.
 - Per-tool H3 heading must be `{Tool Display Name} (\`{tool-key}\`)` — the parser extracts the tool key from the backticks.
 - `#### Applications` and `#### Usage Tips` are the canonical H4s under each tool.
-- Mintlify URL pattern is `/tools/{category-kebab}/{toolkit-kebab}` — both segments kebab-cased (e.g. `gene-annotation/promoter-calculator`, `database-retrieval/sequence-fetch`).
+- Docs URL pattern is `https://proto.evodesign.org/docs/tools/{category-kebab}/{toolkit-kebab}` — both segments kebab-cased (e.g. `gene-annotation/promoter-calculator`, `database-retrieval/sequence-fetch`).
 - Read a recently-rewritten toolkit (e.g. `gene_annotation/pyhmmer/README.md`) to copy the exact badge SVG data and Toolkit Notes badge row.
 
 ---

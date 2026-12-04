@@ -41,6 +41,9 @@ _tool_call_records: ContextVar[tuple[dict[str, str | None], ...]] = ContextVar("
 # Path to tools directory for citation file discovery
 TOOLS_DIR = Path(__file__).parent
 
+# Public docs site
+DOCS_URL = "https://proto.evodesign.org/docs"
+
 # List of warning message substrings to ignore (noisy warnings from dependencies)
 IGNORED_WARNING_SUBSTRINGS = [
     "get_autocast_gpu_dtype",
@@ -2173,7 +2176,7 @@ class ToolRegistry:
         Computes the URL from the directory of the file that defines the tool:
         every tool under ``proto_tools/tools/{category}/{toolkit}/`` maps
         deterministically to
-        ``https://bio-pro.mintlify.app/tools/{category-kebab}/{toolkit-kebab}``,
+        ``{DOCS_URL}/tools/{category-kebab}/{toolkit-kebab}``,
         because proto-docs auto-generates one page per toolkit dir on each sync.
 
         Returns ``None`` for a tool defined anywhere else (a test file, a
@@ -2197,7 +2200,7 @@ class ToolRegistry:
         if len(parts) != 2:
             return None
         category, toolkit = parts
-        return f"https://bio-pro.mintlify.app/tools/{category.replace('_', '-')}/{toolkit.replace('_', '-')}"
+        return f"{DOCS_URL}/tools/{category.replace('_', '-')}/{toolkit.replace('_', '-')}"
 
     @classmethod
     def get_example_notebook_path(cls, key: str) -> Path | None:

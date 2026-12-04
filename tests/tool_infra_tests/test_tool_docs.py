@@ -215,8 +215,8 @@ def test_extracted_toolkit_notes_have_no_badge_html() -> None:
     assert "<img" not in notes
     assert "shields.io" not in notes
     # The four guide links survive as markdown links.
-    assert "[Tool Persistence guide](https://bio-pro.mintlify.app/tools/guides/tool-persistence)" in notes
-    assert "[Cloud Inference guide](https://bio-pro.mintlify.app/tools/guides/cloud-inference)" in notes
+    assert "[Tool Persistence guide](https://proto.evodesign.org/docs/tools/guides/tool-persistence)" in notes
+    assert "[Cloud Inference guide](https://proto.evodesign.org/docs/tools/guides/cloud-inference)" in notes
 
 
 def test_raw_get_readme_preserves_badge_html() -> None:
