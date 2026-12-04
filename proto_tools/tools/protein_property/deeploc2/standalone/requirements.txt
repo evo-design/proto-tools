@@ -1,6 +1,8 @@
-# Versions DeepLoc 2.1 was verified against in the reference image (torch 2.5.1 is installed by setup.sh).
+# Versions DeepLoc 2.1 was verified against in the reference image, except transformers
+# (torch 2.5.1 is installed by setup.sh).
 fair-esm==2.0.0
-transformers==5.25.1
+# transformers 5 disables PyTorch below 2.6, which the Accurate (ProtT5) model needs.
+transformers==4.46.3
 pytorch-lightning==2.6.6
 sentencepiece==0.2.3
 onnxruntime==1.32.0

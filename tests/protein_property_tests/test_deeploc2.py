@@ -18,7 +18,14 @@ from pathlib import Path
 import pytest
 
 import proto_tools.utils.standalone_helpers_source as _shs
-from proto_tools.tools import DeepLoc2Config, DeepLoc2Input, DeepLoc2Output, DeepLoc2Prediction, run_deeploc2_predict
+from proto_tools.tools import (
+    DeepLoc2Config,
+    DeepLoc2Input,
+    DeepLoc2Output,
+    DeepLoc2Prediction,
+    run_deeploc2_predict,
+)
+from tests.conftest import benchmark_twice, random_protein_sequences
 
 # The standalone inference.py imports the worker-injected ``standalone_helpers`` package, which only
 # sits on sys.path inside a tool venv. Add its source dir so the parser can be imported here.
@@ -189,3 +196,23 @@ def test_deeploc2_predict_separates_secreted_from_nuclear():
     assert "Nucleus" in histone.localizations
     assert "Signal peptide" not in histone.signals
     assert insulin.localization_probabilities["Extracellular"] > histone.localization_probabilities["Extracellular"]
+
+
+# ── Benchmarks ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.benchmark("deeploc2-predict")
+@pytest.mark.slow
+@pytest.mark.uses_gpu
+def test_deeploc2_predict_benchmark(request: pytest.FixtureRequest):
+    """Benchmark a batch of protein-length sequences with the Fast model (cold + warm)."""
+    sequences = random_protein_sequences(64, 400, seed=0)
+
+    result = benchmark_twice(
+        request,
+        "deeploc2",
+        lambda: run_deeploc2_predict(DeepLoc2Input(sequences=sequences), DeepLoc2Config()),
+    )
+
+    assert result.tool_id == "deeploc2-predict"
+    assert len(result.predictions) == len(sequences)

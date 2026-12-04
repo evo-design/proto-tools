@@ -69,8 +69,10 @@ else
     exit 64
 fi
 
-# torch 2.5.1 is the version the package was verified against (the reference image's base).
-proto_install_pytorch "torch==2.5.1"
+# torch 2.5.1 is the version the package was verified against (the reference image's base). It
+# predates torch 2.6's weights_only default, which the classifier checkpoints and fair-esm's ESM-1b
+# load cannot satisfy. The CUDA index for the host may not carry 2.5.1, so PyPI's build is allowed too.
+proto_install_pytorch "torch==2.5.1" --index-strategy unsafe-best-match
 
 echo "Installing dependencies from requirements.txt..."
 uv pip install -r requirements.txt
