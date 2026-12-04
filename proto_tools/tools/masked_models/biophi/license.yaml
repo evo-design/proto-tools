@@ -1,0 +1,18 @@
+code:
+  spdx: MIT
+  url: https://github.com/Merck/BioPhi/blob/main/LICENSE
+weights:
+  spdx: MIT
+  url: https://huggingface.co/prihodad/biophi-sapiens1-vh
+data:
+  name: the OASis 9-mer peptide database (Zenodo 5164685)
+  spdx: CC-BY-4.0
+  url: https://doi.org/10.5281/zenodo.5164685
+  attribution_required: true
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: BioPhi and the Sapiens package (github.com/Merck/Sapiens) are MIT, as are the Sapiens VH/VL
+  weights on Hugging Face (prihodad/biophi-sapiens1-vh, -vl). The OASis peptide database, derived
+  from the Observed Antibody Space, is CC-BY-4.0 and needs attribution when redistributed.
+last_updated: '2026-12-04'
