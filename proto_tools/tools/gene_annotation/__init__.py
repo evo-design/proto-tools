@@ -52,6 +52,16 @@ from proto_tools.tools.gene_annotation.miranda import (
     run_miranda_scan,
 )
 
+# OSTIR tools
+from proto_tools.tools.gene_annotation.ostir import (
+    OstirConfig,
+    OstirInput,
+    OstirOutput,
+    OstirPrediction,
+    OstirSequenceResult,
+    run_ostir,
+)
+
 # Promoter Calculator tools
 from proto_tools.tools.gene_annotation.promoter_calculator import (
     PromoterCalculatorConfig,
@@ -175,4 +185,11 @@ __all__ = [
     "PromoterCalculatorOutput",
     "PromoterCalculatorSequenceResult",
     "PromoterPrediction",
+    # OSTIR
+    "OstirConfig",
+    "OstirInput",
+    "OstirOutput",
+    "OstirPrediction",
+    "OstirSequenceResult",
+    "run_ostir",
 ]

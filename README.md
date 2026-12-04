@@ -119,6 +119,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/gene_annotation/meme/">meme/</a>
 ├── <a href="proto_tools/tools/gene_annotation/minced/">minced/</a>
 ├── <a href="proto_tools/tools/gene_annotation/miranda/">miranda/</a>
+├── <a href="proto_tools/tools/gene_annotation/ostir/">ostir/</a>
 ├── <a href="proto_tools/tools/gene_annotation/promoter_calculator/">promoter_calculator/</a>
 └── <a href="proto_tools/tools/gene_annotation/pyhmmer/">pyhmmer/</a>
 <a href="proto_tools/tools/inverse_folding/">inverse_folding/</a>                # Sequence design from structures

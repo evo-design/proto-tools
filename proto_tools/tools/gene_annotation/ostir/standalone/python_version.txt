@@ -1,0 +1,2 @@
+# ViennaRNA 2.6.4, the version OSTIR validates, has no Python 3.12 wheels.
+default: 3.11
