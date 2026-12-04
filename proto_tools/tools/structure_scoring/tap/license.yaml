@@ -1,0 +1,13 @@
+code:
+  spdx: BSD-3-Clause
+  url: https://github.com/oxpig/TAP/blob/master/LICENCE
+weights:
+  spdx: CC-BY-4.0
+  url: https://doi.org/10.5281/zenodo.7258553
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: TAP (tap-developability), ImmuneBuilder, ANARCII and antibody-utils are BSD-3-Clause
+  (University of Oxford). The ABodyBuilder2 weights (Zenodo 7258553) are CC-BY-4.0 and are
+  downloaded during setup; cite ImmuneBuilder when redistributing models built with them.
+last_updated: '2026-12-04'

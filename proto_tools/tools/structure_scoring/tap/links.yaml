@@ -1,0 +1,10 @@
+github:
+  - https://github.com/oxpig/TAP
+  - https://github.com/oxpig/ImmuneBuilder
+paper:
+  - https://doi.org/10.1073/pnas.1810576116
+  - https://doi.org/10.1038/s42003-023-04927-7
+website: https://opig.stats.ox.ac.uk/webapps/sabdab-sabpred/sabpred/tap
+zenodo: https://doi.org/10.5281/zenodo.7258553
+organizations:
+  - Oxford Protein Informatics Group
