@@ -987,6 +987,10 @@ from proto_tools.tools.sequence_scoring import (
     PuffinPredictionResult,
     PuffinSignalTerm,
     PuffinTermGradient,
+    RebecaPrediction,
+    RebecaScoreConfig,
+    RebecaScoreInput,
+    RebecaScoreOutput,
     RS3Metrics,
     RS3ScoreConfig,
     RS3ScoreInput,
@@ -1034,6 +1038,7 @@ from proto_tools.tools.sequence_scoring import (
     run_puffin_gradient,
     run_puffin_interpretation,
     run_puffin_prediction,
+    run_rebeca_score,
     run_rs3_score,
     run_segmasker,
 )
@@ -2730,4 +2735,10 @@ __all__ = [
     "PDockQ2Output",
     "PDockQ2Metrics",
     "InterfacePDockQ2",
+    # REBECA
+    "run_rebeca_score",
+    "RebecaPrediction",
+    "RebecaScoreConfig",
+    "RebecaScoreInput",
+    "RebecaScoreOutput",
 ]

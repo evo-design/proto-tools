@@ -1,0 +1,2 @@
+# PyTorch is installed by setup.sh (proto_install_pytorch).
+numpy>=1.26

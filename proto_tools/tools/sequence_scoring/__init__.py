@@ -280,6 +280,15 @@ from proto_tools.tools.sequence_scoring.puffin import (
     run_puffin_interpretation,
     run_puffin_prediction,
 )
+
+# REBECA tools
+from proto_tools.tools.sequence_scoring.rebeca import (
+    RebecaPrediction,
+    RebecaScoreConfig,
+    RebecaScoreInput,
+    RebecaScoreOutput,
+    run_rebeca_score,
+)
 from proto_tools.tools.sequence_scoring.rs3 import (
     RS3_MODEL,
     RS3_VERSION,
@@ -590,4 +599,10 @@ __all__ = [
     "DeepPBSSpecificityResult",
     "DeepPBSSpecificityOutput",
     "run_deeppbs_specificity",
+    # REBECA
+    "run_rebeca_score",
+    "RebecaPrediction",
+    "RebecaScoreConfig",
+    "RebecaScoreInput",
+    "RebecaScoreOutput",
 ]
