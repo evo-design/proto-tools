@@ -1,0 +1,5 @@
+numpy
+pandas
+biopython
+tqdm
+einops>=0.6

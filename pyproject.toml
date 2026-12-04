@@ -258,6 +258,8 @@ module = [
     "malinois_scoring.*",
     "parade_scoring",
     "parade_scoring.*",
+    "PARM",
+    "PARM.*",
     "model.*",
     "src.*",
 ]

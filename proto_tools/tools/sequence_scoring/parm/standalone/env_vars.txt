@@ -1,0 +1,10 @@
+# Environment variables for the PARM tool.
+#
+# PARM is user-staged: its Oncode evaluation license is granted only to users who agree to it
+# and forbids distribution, so the repository is never downloaded automatically. Forward the
+# staging location into the isolated env, where setup.sh and inference.py look for it.
+# PROTO_HOME / PROTO_MODEL_CACHE are forwarded automatically.
+
+[passthrough]
+# Root of the staged PARM repository (resolve_weights_dir("parm")).
+PROTO_PARM_WEIGHTS_DIR
