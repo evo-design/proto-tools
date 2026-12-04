@@ -5,7 +5,7 @@
 > [!NOTE]
 > **License:** NetSolP is open source and free for academic and commercial use under a BSD-3-Clause license and may require explicit attribution when utilized. Please refer to [the license](https://services.healthtech.dtu.dk/services/NetSolP-1.0/) for full terms.
 >
-> proto-tools does not download NetSolP. Download the 5.6 GB `netsolp-1.0.ALL.tar.gz` archive from the [NetSolP-1.0 service page](https://services.healthtech.dtu.dk/services/NetSolP-1.0/) yourself, extract it, and point the tool at it. The archive bundles the ONNX models, so nothing else is fetched. See [SETUP.md](SETUP.md) for setup steps. Please cite Thumuluri et al. (2022).
+> On first setup proto-tools streams the 5.6 GB `netsolp-1.0.ALL.tar.gz` archive from the [NetSolP-1.0 service page](https://services.healthtech.dtu.dk/services/NetSolP-1.0/) and keeps only its `models/` directory in the managed cache. Downloading it means accepting DTU's BSD-3-Clause terms. Please cite Thumuluri et al. (2022).
 
 ## Overview
 
@@ -45,7 +45,7 @@ Use it to triage designed or natural sequences before cloning, to rank variants 
 These apply to every NetSolP tool in this toolkit (`netsolp-predict`).
 
 - **CPU only, through ONNX Runtime.** The networks ship as quantized ONNX graphs with the ESM encoder inside, so the environment holds ONNX Runtime and NumPy and no deep-learning framework. ONNX Runtime uses as many threads as the process's CPU affinity allows. The worker keeps every model it has loaded for later calls, and the ESM-1b ensemble takes about 3.3 GB of memory per prediction type.
-- **User-staged install, local only.** proto-tools never downloads NetSolP. Place the extracted archive in the managed cache so it is found with no environment variable, or point `NETSOLP_HOME` (or `PROTO_NETSOLP_WEIGHTS_DIR`) or the `netsolp_dir` config field at the extracted root. A missing install skips cleanly; a path that is set but wrong fails fast. Because the install lives on local disk, the tool is registered `local_only`.
+- **Downloaded install, local only.** Setup extracts `models/` from the archive into the managed cache. To reuse an existing extraction instead, point `NETSOLP_HOME` (or `PROTO_NETSOLP_WEIGHTS_DIR`, or the `netsolp_dir` config field) at the root holding `models/`; a path that is set but wrong fails fast. There is no remote service, so the tool is registered `local_only`.
 - **Faithful to upstream `predict.py`.** Tokenization uses the alphabet bundled with the models and one sequence per forward pass, as upstream does. Within a fold the raw outputs of the selected model types are averaged before the sigmoid, and the five fold probabilities are then averaged.
 - **Scores depend on the ONNX Runtime version.** The networks are dynamically quantized, and ONNX Runtime's int8 kernels change between releases: the same inputs scored with ONNX Runtime 1.20.1 and 1.32.0 differ by up to about 0.06 in probability, while tokenization is identical. The environment pins `onnxruntime==1.32.0`; compare scores only within one runtime version.
 - **Deterministic and cacheable.** No sampling is involved, so the tool declares no seed and is registered `cacheable=True`.

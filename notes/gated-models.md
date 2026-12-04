@@ -10,7 +10,6 @@ depends on how the upstream author distributes them.
 | SpliceAI2 | HuggingFace: [illumina-ai/SpliceAI2](https://huggingface.co/illumina-ai/SpliceAI2) | Accept the Illumina SpliceAI2 Model Terms of Use (non-commercial organizations only) in the form at the top of the model card, then authenticate with HF (see below) |
 | X3DNA | Gated software (used by `x3dna-fiber`): register free at [x3dna.org](https://x3dna.org/) | After registering, see [`x3dna/SETUP.md`](../proto_tools/tools/structure_prediction/x3dna/SETUP.md) to stage it into the cache (no environment variable needed). |
 | netMHCpan | Gated software (used by `netmhcpan-peptides`, `netmhcpan-protein`): request the academic package at [NetMHCpan-4.2](https://services.healthtech.dtu.dk/services/NetMHCpan-4.2/) | Academic/non-profit only, no redistribution; commercial use needs a separate license from <health-software@dtu.dk>. A download link will be sent via email after you are approved. See [`netmhcpan/SETUP.md`](../proto_tools/tools/epitope_prediction/netmhcpan/SETUP.md) for next steps. |
-| NetSolP | User-staged software (used by `netsolp-predict`): download `netsolp-1.0.ALL.tar.gz` from [NetSolP-1.0](https://services.healthtech.dtu.dk/services/NetSolP-1.0/) | DTU states BSD 3-Clause terms on the download page. proto-tools does not fetch the 5.6 GB archive; download and extract it yourself. See [`netsolp/SETUP.md`](../proto_tools/tools/protein_property/netsolp/SETUP.md) for next steps. |
 
 ## For HuggingFace-gated models
 

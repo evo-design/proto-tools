@@ -223,8 +223,8 @@ def example_input() -> NetSolPPredictInput:
 @tool(
     key="netsolp-predict",
     local_only=(
-        "netsolp-predict requires a NetSolP-1.0 install staged by hand on the local machine, which a "
-        "remote worker does not have. Run locally with device='cpu'."
+        "netsolp-predict has no remote service; it runs on the local NetSolP-1.0 install that setup "
+        "downloads. Run locally with device='cpu'."
     ),
     label="NetSolP Solubility Prediction",
     category="protein_property",

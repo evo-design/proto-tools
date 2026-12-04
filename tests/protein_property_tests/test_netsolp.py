@@ -131,7 +131,7 @@ def _require_netsolp():
     try:
         _standalone_run.resolve_install(None)
     except FileNotFoundError:
-        pytest.skip("NetSolP not installed; see the netsolp toolkit SETUP.md to provision it")
+        pytest.skip("NetSolP not installed; run the netsolp environment setup to download it")
 
 
 @pytest.mark.uses_env

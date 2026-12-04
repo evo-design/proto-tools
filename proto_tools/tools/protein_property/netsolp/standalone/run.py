@@ -93,10 +93,9 @@ def resolve_install(netsolp_dir: str | None = None) -> str:
     if cache_root and os.path.isfile(os.path.join(cache_root, _ALPHABET_RELPATH)):
         return cache_root
     raise FileNotFoundError(
-        "NetSolP-1.0 was not found. It is not downloaded automatically. Download "
-        "netsolp-1.0.ALL.tar.gz from https://services.healthtech.dtu.dk/services/NetSolP-1.0/, extract it, "
-        "and set config.netsolp_dir or $NETSOLP_HOME / $PROTO_NETSOLP_WEIGHTS_DIR to the extracted root, "
-        f"or extract it into the managed cache ({cache_root or 'unavailable'}). See the toolkit SETUP.md."
+        f"NetSolP-1.0 was not found in the managed cache ({cache_root or 'unavailable'}). Re-run the "
+        "environment setup to download it, or set config.netsolp_dir or $NETSOLP_HOME / "
+        "$PROTO_NETSOLP_WEIGHTS_DIR to an extracted root holding models/."
     )
 
 

@@ -1,7 +1,7 @@
 # Environment variables for the NetSolP tool.
 #
-# NetSolP-1.0 is user-provisioned: proto-tools never downloads it, so forward the user's
-# install location into the isolated env where setup.sh and run.py look for it.
+# setup.sh downloads NetSolP-1.0 into the managed cache unless one of these points at an
+# existing extraction; forward them into the isolated env where setup.sh and run.py look.
 # PROTO_HOME / PROTO_MODEL_CACHE are forwarded automatically.
 
 [passthrough]
