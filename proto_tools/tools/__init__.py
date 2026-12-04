@@ -652,6 +652,17 @@ from proto_tools.tools.orf_prediction import (
     run_prodigal_prediction,
 )
 
+# Protein property tools
+from proto_tools.tools.protein_property import (
+    DeepTMHMMPrediction,
+    DeepTMHMMSegment,
+    DeepTMHMMTopologyConfig,
+    DeepTMHMMTopologyInput,
+    DeepTMHMMTopologyMetrics,
+    DeepTMHMMTopologyOutput,
+    run_deeptmhmm_topology,
+)
+
 # RNA splicing tools
 from proto_tools.tools.rna_splicing import (
     CONTEXT_LENGTH,
@@ -1650,6 +1661,14 @@ __all__ = [
     "TRANSLATION_TABLE_MAP",
     "TranslationTable",
     "run_prodigal_prediction",
+    # DeepTMHMM 2
+    "DeepTMHMMPrediction",
+    "DeepTMHMMSegment",
+    "DeepTMHMMTopologyConfig",
+    "DeepTMHMMTopologyInput",
+    "DeepTMHMMTopologyMetrics",
+    "DeepTMHMMTopologyOutput",
+    "run_deeptmhmm_topology",
     # Inverse folding - ESM-IF1 / ProteinDPO
     "ESMIF1SampleConfig",
     "ESMIF1SampleInput",

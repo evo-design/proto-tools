@@ -1,0 +1,26 @@
+code:
+  spdx: Custom (DeepTMHMM 2 academic-use terms)
+  url: https://github.com/fteufel/DeepTMHMM2/blob/526f6c60f93c0868c7315413da8e669d12373cc3/README.md
+  text: 'The DeepTMHMM2 repository ships no LICENSE file, and GitHub reports no license for it. Its
+    README (at the pinned commit 526f6c60) ends with: "The downloadable version is free for academic use.
+    Please inquire for commercial licensing." The package metadata in pyproject.toml carries the
+    classifier "License :: OSI Approved :: MIT License", which contradicts the README and is not
+    accompanied by an MIT license text; proto-tools follows the README statement, the only
+    explicit grant of use. No registration or click-through agreement is required to download the
+    code or checkpoints, which are served from the public GitHub repository.'
+commercial_use: 'no'
+redistribution: false
+attribution_required: true
+weights:
+  spdx: Custom (DeepTMHMM 2 academic-use terms)
+  url: https://github.com/fteufel/DeepTMHMM2/tree/526f6c60f93c0868c7315413da8e669d12373cc3/checkpoints
+  text: 'The ten DeepTMHMM 2 checkpoints (topology_0-4.ckpt, memtype_0-4.ckpt) are committed to the
+    same repository and are covered by the same README statement: free for academic use, commercial
+    licensing on inquiry. The ESM-2 650M backbone (esm2_t33_650M_UR50D) is downloaded by fair-esm
+    and is MIT-licensed by Meta (https://github.com/facebookresearch/esm/blob/main/LICENSE).'
+notes: 'Academic use only; commercial use needs a license from the authors. This wraps DeepTMHMM 2,
+  not DeepTMHMM 1.0, which DTU/BioLib distribute as a separate academic package
+  (DeepTMHMM-Academic-License-v1.0, CC-BY-NC-SA-4.0 for its source, with an embedded ESM-1b) and on
+  the BioLib web service. Redistribution is marked false because no license grants it. Cite Teufel et
+  al. (2026).'
+last_updated: '2026-12-04'
