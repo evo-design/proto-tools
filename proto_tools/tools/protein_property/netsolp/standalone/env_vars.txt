@@ -1,0 +1,11 @@
+# Environment variables for the NetSolP tool.
+#
+# NetSolP-1.0 is user-provisioned: proto-tools never downloads it, so forward the user's
+# install location into the isolated env where setup.sh and run.py look for it.
+# PROTO_HOME / PROTO_MODEL_CACHE are forwarded automatically.
+
+[passthrough]
+# Extracted NetSolP-1.0 root (the directory that holds models/).
+NETSOLP_HOME
+# Per-tool override pointing at the install (resolve_weights_dir("netsolp")).
+PROTO_NETSOLP_WEIGHTS_DIR

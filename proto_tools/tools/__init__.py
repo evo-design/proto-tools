@@ -652,6 +652,15 @@ from proto_tools.tools.orf_prediction import (
     run_prodigal_prediction,
 )
 
+# Protein property tools
+from proto_tools.tools.protein_property import (
+    NetSolPMetrics,
+    NetSolPPredictConfig,
+    NetSolPPredictInput,
+    NetSolPPredictOutput,
+    run_netsolp_predict,
+)
+
 # RNA splicing tools
 from proto_tools.tools.rna_splicing import (
     CONTEXT_LENGTH,
@@ -1589,6 +1598,12 @@ __all__ = [
     "normalize_alleles",
     "run_netmhcpan_peptides",
     "run_netmhcpan_protein",
+    # Protein property - NetSolP
+    "NetSolPMetrics",
+    "NetSolPPredictConfig",
+    "NetSolPPredictInput",
+    "NetSolPPredictOutput",
+    "run_netsolp_predict",
     # CRISPRGuides
     "CRISPRGuideCandidate",
     "CRISPRGuideEnumerationConfig",
