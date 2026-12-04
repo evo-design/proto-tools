@@ -254,6 +254,15 @@ from proto_tools.tools.sequence_scoring.primer3 import (
     Primer3ThermodynamicsOutput,
     run_primer3_thermodynamics,
 )
+
+# ProBound tools
+from proto_tools.tools.sequence_scoring.probound import (
+    ProBoundAffinityConfig,
+    ProBoundAffinityInput,
+    ProBoundAffinityOutput,
+    ProBoundAffinityResult,
+    run_probound_affinity,
+)
 from proto_tools.tools.sequence_scoring.puffin import (
     MOTIF_NAMES,
     PUFFIN_MIN_INPUT_LENGTH,
@@ -590,4 +599,10 @@ __all__ = [
     "DeepPBSSpecificityResult",
     "DeepPBSSpecificityOutput",
     "run_deeppbs_specificity",
+    # ProBound
+    "ProBoundAffinityConfig",
+    "ProBoundAffinityInput",
+    "ProBoundAffinityOutput",
+    "ProBoundAffinityResult",
+    "run_probound_affinity",
 ]
