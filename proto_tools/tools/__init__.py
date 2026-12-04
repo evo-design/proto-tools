@@ -992,6 +992,11 @@ from proto_tools.tools.sequence_scoring import (
     RS3ScoreInput,
     RS3ScoreOutput,
     RS3ScoreResult,
+    SalukiHalfLifeConfig,
+    SalukiHalfLifeInput,
+    SalukiHalfLifeOutput,
+    SalukiPrediction,
+    SalukiTranscript,
     SegmaskerConfig,
     SegmaskerInput,
     SegmaskerMetrics,
@@ -1035,6 +1040,7 @@ from proto_tools.tools.sequence_scoring import (
     run_puffin_interpretation,
     run_puffin_prediction,
     run_rs3_score,
+    run_saluki_half_life,
     run_segmasker,
 )
 
@@ -2730,4 +2736,11 @@ __all__ = [
     "PDockQ2Output",
     "PDockQ2Metrics",
     "InterfacePDockQ2",
+    # Saluki
+    "SalukiHalfLifeConfig",
+    "SalukiHalfLifeInput",
+    "SalukiHalfLifeOutput",
+    "SalukiPrediction",
+    "SalukiTranscript",
+    "run_saluki_half_life",
 ]

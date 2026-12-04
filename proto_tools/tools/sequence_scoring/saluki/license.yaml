@@ -1,0 +1,14 @@
+code:
+  spdx: Apache-2.0
+  url: https://github.com/calico/basenji/blob/06ce5d387e20b47184d05433b3983163c5f923cd/LICENSE
+weights:
+  spdx: CC-BY-4.0
+  url: https://doi.org/10.5281/zenodo.6326409
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: |
+  The model code (calico/basenji, including rnann.py) is Apache-2.0. The 50 trained Saluki models
+  are part of Zenodo record 6326409 (datasets.zip, datasets/deeplearning/train_gru), released under
+  CC-BY-4.0, which requires attribution to Agarwal and Kelley (2022).
+last_updated: '2026-12-04'

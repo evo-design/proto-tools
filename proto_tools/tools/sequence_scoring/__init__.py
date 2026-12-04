@@ -290,6 +290,14 @@ from proto_tools.tools.sequence_scoring.rs3 import (
     RS3ScoreResult,
     run_rs3_score,
 )
+from proto_tools.tools.sequence_scoring.saluki import (
+    SalukiHalfLifeConfig,
+    SalukiHalfLifeInput,
+    SalukiHalfLifeOutput,
+    SalukiPrediction,
+    SalukiTranscript,
+    run_saluki_half_life,
+)
 from proto_tools.tools.sequence_scoring.segmasker import (
     SegmaskerConfig,
     SegmaskerInput,
@@ -590,4 +598,11 @@ __all__ = [
     "DeepPBSSpecificityResult",
     "DeepPBSSpecificityOutput",
     "run_deeppbs_specificity",
+    # Saluki
+    "SalukiHalfLifeConfig",
+    "SalukiHalfLifeInput",
+    "SalukiHalfLifeOutput",
+    "SalukiPrediction",
+    "SalukiTranscript",
+    "run_saluki_half_life",
 ]

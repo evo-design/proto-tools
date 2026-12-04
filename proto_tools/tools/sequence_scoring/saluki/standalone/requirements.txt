@@ -1,0 +1,4 @@
+# TensorFlow is installed by setup.sh; basenji is fetched from a pinned commit there.
+numpy<2.0
+natsort>=8
+h5py>=3.9,<4
