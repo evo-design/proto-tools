@@ -191,6 +191,15 @@ from proto_tools.tools.sequence_scoring.genomic_intelligence import (
     run_gi_promoter,
     run_gi_splice,
 )
+from proto_tools.tools.sequence_scoring.jores_cnn import (
+    JORES_CNN_SEQUENCE_LENGTH,
+    JORES_CNN_SYSTEMS,
+    JoresCNNScoreConfig,
+    JoresCNNScoreInput,
+    JoresCNNScoreOutput,
+    JoresCNNScoreResult,
+    run_jores_cnn_score,
+)
 from proto_tools.tools.sequence_scoring.malinois import (
     DEFAULT_MALINOIS_ARTIFACT_PATH,
     DEFAULT_MALINOIS_DIR,
@@ -484,6 +493,14 @@ __all__ = [
     "ENFORMER_OUTPUT_RESOLUTION",
     "ENFORMER_OUTPUT_LENGTH",
     "ENFORMER_OUTPUT_FLANK",
+    # Jores CNN
+    "JORES_CNN_SEQUENCE_LENGTH",
+    "JORES_CNN_SYSTEMS",
+    "JoresCNNScoreConfig",
+    "JoresCNNScoreInput",
+    "JoresCNNScoreOutput",
+    "JoresCNNScoreResult",
+    "run_jores_cnn_score",
     # Malinois
     "DEFAULT_MALINOIS_ARTIFACT_PATH",
     "DEFAULT_MALINOIS_DIR",
