@@ -708,6 +708,11 @@ from proto_tools.tools.protein_property import (
     DeepTMHMMTopologyMetrics,
     DeepTMHMMTopologyOutput,
     run_deeptmhmm_topology,
+    SignalP6Config,
+    SignalP6Input,
+    SignalP6Output,
+    SignalP6Prediction,
+    run_signalp6_predict,
 )
 
 # RNA splicing tools
@@ -1718,6 +1723,12 @@ __all__ = [
     "DeepLoc2Output",
     "DeepLoc2Prediction",
     "run_deeploc2_predict",
+    # Protein property - SignalP 6.0
+    "SignalP6Config",
+    "SignalP6Input",
+    "SignalP6Output",
+    "SignalP6Prediction",
+    "run_signalp6_predict",
     # CRISPRGuides
     "CRISPRGuideCandidate",
     "CRISPRGuideEnumerationConfig",

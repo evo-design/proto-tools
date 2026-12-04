@@ -1,0 +1,12 @@
+# Environment variables for the SignalP 6.0 tool.
+#
+# SignalP 6.0 is user-provisioned: the download is gated behind DTU's academic license
+# registration and cannot be fetched automatically, so forward the user's staged package
+# location into the isolated env where setup.sh and inference.py look for it.
+# PROTO_HOME / PROTO_MODEL_CACHE are forwarded automatically.
+
+[passthrough]
+# The extracted signalp-6-package directory from DTU's archive.
+SIGNALP6_HOME
+# Per-tool override pointing at the same directory (resolve_weights_dir("signalp6")).
+PROTO_SIGNALP6_WEIGHTS_DIR

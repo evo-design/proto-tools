@@ -253,6 +253,7 @@ module = [
     "h5py.*",
     "spliceai.*",
     "spliceai2.*",
+    "signalp.*",
     "pyfaidx.*",
     "inference.*",
     "malinois_scoring",

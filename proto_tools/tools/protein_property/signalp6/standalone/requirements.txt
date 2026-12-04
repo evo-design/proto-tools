@@ -1,0 +1,6 @@
+# SignalP 6.0 (6.0h) install_requires, with the versions it was validated against here.
+# torch is installed by setup.sh (torch<2, CPU build); the DTU package itself is installed from
+# the user's staged copy by setup.sh.
+numpy==1.26.4
+matplotlib==3.9.2
+tqdm==4.66.5
