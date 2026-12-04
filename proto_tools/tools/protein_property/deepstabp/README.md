@@ -3,7 +3,7 @@
 # DeepSTABp
 
 > [!NOTE]
-> **License:** DeepSTABp's code and trained checkpoint are licensed under MIT. Please refer to [the license](https://github.com/CSBiology/deepStabP/blob/main/LICENSE) for full terms.
+> **License:** DeepSTABp is open source and free for academic and commercial use under an MIT license. Please refer to [the license](https://github.com/CSBiology/deepStabP/blob/main/LICENSE) for full terms.
 >
 > - ProtT5-XL-UniRef50 embeddings, MIT ([ProtTrans license](https://github.com/agemagician/ProtTrans/blob/master/LICENSE)).
 
