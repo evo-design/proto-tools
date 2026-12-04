@@ -1,0 +1,7 @@
+github: https://github.com/vansteensellab/PARM
+paper: https://doi.org/10.1038/s41586-025-10093-z
+preprocessing_pipeline: https://github.com/vansteensellab/PARM_preprocessing_pipeline
+organizations:
+  - Netherlands Cancer Institute (van Steensel lab)
+  - UMC Utrecht (de Ridder lab)
+  - Oncode Institute
