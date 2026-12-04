@@ -1,0 +1,2 @@
+# TensorFlow 2.15 (the last Keras 2 release) ships wheels for Python 3.9-3.11 only.
+default: 3.11
