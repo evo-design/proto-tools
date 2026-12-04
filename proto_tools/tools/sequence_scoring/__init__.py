@@ -102,6 +102,15 @@ from proto_tools.tools.sequence_scoring.cherimoya import (
     run_cherimoya_predict,
     run_cherimoya_score,
 )
+from proto_tools.tools.sequence_scoring.crispron import (
+    CRISPRON_MODEL,
+    CRISPRonMetrics,
+    CRISPRonScoreConfig,
+    CRISPRonScoreInput,
+    CRISPRonScoreOutput,
+    CRISPRonScoreResult,
+    run_crispron_score,
+)
 from proto_tools.tools.sequence_scoring.deeppbs_specificity import (
     DeepPBSSpecificityConfig,
     DeepPBSSpecificityInput,
@@ -464,6 +473,14 @@ __all__ = [
     "run_cherimoya_gradient",
     "run_cherimoya_predict",
     "run_cherimoya_score",
+    # CRISPRon
+    "CRISPRON_MODEL",
+    "CRISPRonMetrics",
+    "CRISPRonScoreConfig",
+    "CRISPRonScoreInput",
+    "CRISPRonScoreOutput",
+    "CRISPRonScoreResult",
+    "run_crispron_score",
     # Enformer
     "EnformerInput",
     "EnformerGradientCandidate",
