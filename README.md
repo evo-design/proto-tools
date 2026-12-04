@@ -116,13 +116,15 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 <a href="proto_tools/tools/gene_annotation/">gene_annotation/</a>                # Sequence annotation
 ├── <a href="proto_tools/tools/gene_annotation/crispr_guides/">crispr_guides/</a>
 ├── <a href="proto_tools/tools/gene_annotation/crispr_tracr_rna/">crispr_tracr_rna/</a>
+├── <a href="proto_tools/tools/gene_annotation/defensefinder/">defensefinder/</a>
 ├── <a href="proto_tools/tools/gene_annotation/meme/">meme/</a>
 ├── <a href="proto_tools/tools/gene_annotation/minced/">minced/</a>
 ├── <a href="proto_tools/tools/gene_annotation/miranda/">miranda/</a>
 ├── <a href="proto_tools/tools/gene_annotation/ostir/">ostir/</a>
 ├── <a href="proto_tools/tools/gene_annotation/promoter_calculator/">promoter_calculator/</a>
 ├── <a href="proto_tools/tools/gene_annotation/pyhmmer/">pyhmmer/</a>
-└── <a href="proto_tools/tools/gene_annotation/transtermhp/">transtermhp/</a>
+├── <a href="proto_tools/tools/gene_annotation/transtermhp/">transtermhp/</a>
+└── <a href="proto_tools/tools/gene_annotation/trnascan_se/">trnascan_se/</a>
 <a href="proto_tools/tools/inverse_folding/">inverse_folding/</a>                # Sequence design from structures
 ├── <a href="proto_tools/tools/inverse_folding/caliby/">caliby/</a>
 ├── <a href="proto_tools/tools/inverse_folding/esm_if1/">esm_if1/</a>
@@ -164,6 +166,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 └── <a href="proto_tools/tools/rna_splicing/spliceai2/">spliceai2/</a>
 <a href="proto_tools/tools/sequence_alignment/">sequence_alignment/</a>             # Sequence search and multiple sequence alignment
 ├── <a href="proto_tools/tools/sequence_alignment/blast/">blast/</a>
+├── <a href="proto_tools/tools/sequence_alignment/cas_offinder/">cas_offinder/</a>
 ├── <a href="proto_tools/tools/sequence_alignment/crispritz/">crispritz/</a>
 ├── <a href="proto_tools/tools/sequence_alignment/mafft/">mafft/</a>
 └── <a href="proto_tools/tools/sequence_alignment/mmseqs2/">mmseqs2/</a>

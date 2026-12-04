@@ -119,3 +119,21 @@ def test_cas_offinder_mismatch_limit_and_five_prime_pam():
         CasOffinderSearchConfig(pam="TTTV", pam_side="five_prime", max_mismatches=2),
     )
     assert cas12a.success and cas12a.results[0].sites == []
+
+
+@pytest.mark.benchmark("cas-offinder-search")
+@pytest.mark.slow
+@pytest.mark.uses_env
+def test_cas_offinder_search_benchmark(request, tmp_path):
+    """Benchmark cas-offinder-search with 50 guides against a 1 Mb synthetic reference (cold + warm)."""
+    from tests.conftest import benchmark_twice, random_dna_sequences
+
+    chromosome = random_dna_sequences(n=1, length=1_000_000, seed=0)[0]
+    reference = tmp_path / "reference.fasta"
+    reference.write_text(">bench_chr1\n" + chromosome + "\n")
+    guides = [chromosome[i : i + 20] for i in range(10_000, 1_000_000, 19_800)][:50]
+    inputs = CasOffinderSearchInput(guides=guides, reference_fasta=str(reference))
+    result = benchmark_twice(
+        request, "cas_offinder", lambda: run_cas_offinder_search(inputs, CasOffinderSearchConfig())
+    )
+    assert result.success and len(result.results) == 50

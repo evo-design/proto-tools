@@ -105,3 +105,19 @@ def test_trnascan_se_scan_score_threshold_filters():
         TrnascanSEScanInput(sequences=[_TRNA_PHE]), TrnascanSEScanConfig(search_mode="bacterial", score_threshold=90)
     )
     assert result.results[0].trnas == []
+
+
+@pytest.mark.benchmark("trnascan-se-scan")
+@pytest.mark.slow
+@pytest.mark.uses_env
+def test_trnascan_se_scan_benchmark(request):
+    """Benchmark trnascan-se-scan on 50 random 2 kb sequences, each carrying the E. coli tRNA-Phe (cold + warm)."""
+    from tests.conftest import benchmark_twice, random_dna_sequences
+
+    backgrounds = random_dna_sequences(n=50, length=2_000, seed=0)
+    sequences = [bg[:1_000] + _TRNA_PHE + bg[1_000:] for bg in backgrounds]
+    inputs = TrnascanSEScanInput(sequences=sequences)
+    config = TrnascanSEScanConfig(search_mode="bacterial")
+    result = benchmark_twice(request, "trnascan_se", lambda: run_trnascan_se_scan(inputs, config))
+    assert result.success and len(result.results) == 50
+    assert all(any(t.isotype == "Phe" for t in r.trnas) for r in result.results)

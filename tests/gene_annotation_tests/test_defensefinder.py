@@ -130,3 +130,19 @@ def test_defensefinder_reports_no_system_without_defense_genes():
     assert result.results[0].systems == []
     # CasFinder's I-E model accepts cas1 + cas2 without the effector genes.
     assert result.results[1].subtypes == ["CAS_Class1-Subtype-I-E"]
+
+
+@pytest.mark.benchmark("defensefinder-systems")
+@pytest.mark.slow
+@pytest.mark.uses_env
+def test_defensefinder_systems_benchmark(request):
+    """Benchmark defensefinder-systems on the two E. coli K-12 loci plus eight 20 kb random backgrounds (cold + warm)."""
+    from tests.conftest import benchmark_twice, random_dna_sequences
+
+    sequences = example_input().sequences + random_dna_sequences(n=8, length=20_000, seed=0)
+    inputs = DefenseFinderSystemsInput(sequences=sequences)
+    result = benchmark_twice(
+        request, "defensefinder", lambda: run_defensefinder_systems(inputs, DefenseFinderSystemsConfig())
+    )
+    assert result.success and len(result.results) == 10
+    assert "CAS_Class1-Subtype-I-E" in result.results[0].subtypes

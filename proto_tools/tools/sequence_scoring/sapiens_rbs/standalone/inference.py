@@ -73,7 +73,7 @@ def _build_member(model_number: int) -> Any:
 
 def _load_member_weights(model: Any, path: str) -> None:
     """Copy weights from an upstream full-model .h5 into the rebuilt model, layer by layer in order."""
-    import h5py  # type: ignore[import-not-found]
+    import h5py
 
     with h5py.File(path, "r") as f:
         group = f.get("model_weights", f)

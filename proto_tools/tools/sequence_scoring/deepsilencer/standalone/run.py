@@ -87,7 +87,7 @@ def _numbered_groups(f: Any, prefix: str) -> list[str]:
 
 def load_weights(model: Any, path: str) -> None:
     """Assign a Keras-2 ``save_weights`` HDF5 file to the rebuilt layers by creation order, checking shapes."""
-    import h5py  # type: ignore[import-not-found]
+    import h5py
 
     with h5py.File(path, "r") as f:
         if "layer_names" not in f.attrs:
