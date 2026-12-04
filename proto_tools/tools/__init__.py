@@ -652,6 +652,15 @@ from proto_tools.tools.orf_prediction import (
     run_prodigal_prediction,
 )
 
+# Protein property tools
+from proto_tools.tools.protein_property import (
+    S4PREDPrediction,
+    S4PREDSecondaryStructureConfig,
+    S4PREDSecondaryStructureInput,
+    S4PREDSecondaryStructureOutput,
+    run_s4pred_secondary_structure,
+)
+
 # RNA splicing tools
 from proto_tools.tools.rna_splicing import (
     CONTEXT_LENGTH,
@@ -1650,6 +1659,12 @@ __all__ = [
     "TRANSLATION_TABLE_MAP",
     "TranslationTable",
     "run_prodigal_prediction",
+    # S4PRED
+    "S4PREDPrediction",
+    "S4PREDSecondaryStructureConfig",
+    "S4PREDSecondaryStructureInput",
+    "S4PREDSecondaryStructureOutput",
+    "run_s4pred_secondary_structure",
     # Inverse folding - ESM-IF1 / ProteinDPO
     "ESMIF1SampleConfig",
     "ESMIF1SampleInput",
