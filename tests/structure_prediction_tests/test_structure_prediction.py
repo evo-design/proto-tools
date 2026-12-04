@@ -37,6 +37,9 @@ from proto_tools.tools.structure_prediction import (
     Mol1Config,
     Mol1Input,
     Mol1Output,
+    NucleoConfig,
+    NucleoInput,
+    NucleoOutput,
     OpenDDEConfig,
     OpenDDEInput,
     OpenDDEOutput,
@@ -57,6 +60,7 @@ from proto_tools.tools.structure_prediction import (
     run_esmfold,
     run_esmfold2,
     run_mol1_prediction,
+    run_nucleo_prediction,
     run_opendde,
     run_opendde_v2_prediction,
     run_protenix,
@@ -86,6 +90,7 @@ _STRUCTURE_PREDICTORS = {
     "protenix": (run_protenix, ProtenixInput, ProtenixConfig, ProtenixOutput),
     "rf3": (run_rf3_prediction, RF3Input, RF3Config, RF3Output),
     "mol1": (run_mol1_prediction, Mol1Input, Mol1Config, Mol1Output),
+    "nucleo": (run_nucleo_prediction, NucleoInput, NucleoConfig, NucleoOutput),
 }
 
 _FAST_PREDICTORS = ["esmfold"]

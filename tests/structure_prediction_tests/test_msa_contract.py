@@ -158,6 +158,18 @@ _STUBS: dict[str, _Stub] = {
             {"avg_plddt": 91.2, "ptm": 0.85, "iptm": 0.0, "gpde": 1.2, "ranking_score": 0.17, "has_clash": False},
         )
     ),
+    "nucleo-prediction": _Stub(
+        lambda _payload, sequences: {
+            "results": [
+                {
+                    "structure_cif_output": synthetic_cif(_chain_ids(sequences)),
+                    "metrics": {"avg_plddt": 0.8, "ptm": 0.7, "iptm": 0.0, "gpde": 1.2, "ranking_score": 0.14},
+                    "seed": 101,
+                    "sample_index": 0,
+                }
+            ]
+        }
+    ),
     "opendde-prediction": _Stub(
         _cif_reply(
             "structure_cif_output",

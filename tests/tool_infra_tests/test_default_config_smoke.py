@@ -25,6 +25,7 @@ _SMOKE_KEYS: dict[str, str] = {
     "chai1-prediction": "test_chai1.py runs defaults only in its benchmark",
     "esmfold2-prediction": "test_esmfold2.py's prediction tests are mocked; defaults only in its benchmark",
     "glm2-score": "test_glm2.py pins gLM2_150M; the default is gLM2_650M",
+    "nucleo-prediction": "test_nucleo_prediction.py pins one diffusion sample; defaults only in its benchmark",
     "opendde-prediction": "test_opendde.py pins 50 steps; defaults only in its benchmark",
     "opendde-v2-prediction": "test_opendde_v2.py pins 50 steps; defaults only in its benchmark",
     "progen2-score": "test_progen2.py pins progen2-small; the default is progen2-large",
