@@ -165,6 +165,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/sequence_scoring/primer3/">primer3/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/puffin/">puffin/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/rs3/">rs3/</a>
+├── <a href="proto_tools/tools/sequence_scoring/sapiens_rbs/">sapiens_rbs/</a>
 └── <a href="proto_tools/tools/sequence_scoring/segmasker/">segmasker/</a>
 <a href="proto_tools/tools/structure_alignment/">structure_alignment/</a>            # Structure comparison
 ├── <a href="proto_tools/tools/structure_alignment/foldmason/">foldmason/</a>

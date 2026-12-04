@@ -992,6 +992,10 @@ from proto_tools.tools.sequence_scoring import (
     RS3ScoreInput,
     RS3ScoreOutput,
     RS3ScoreResult,
+    SapiensRBSPrediction,
+    SapiensRBSScoreConfig,
+    SapiensRBSScoreInput,
+    SapiensRBSScoreOutput,
     SegmaskerConfig,
     SegmaskerInput,
     SegmaskerMetrics,
@@ -1035,6 +1039,7 @@ from proto_tools.tools.sequence_scoring import (
     run_puffin_interpretation,
     run_puffin_prediction,
     run_rs3_score,
+    run_sapiens_rbs_score,
     run_segmasker,
 )
 
@@ -2730,4 +2735,10 @@ __all__ = [
     "PDockQ2Output",
     "PDockQ2Metrics",
     "InterfacePDockQ2",
+    # SAPIENs RBS
+    "run_sapiens_rbs_score",
+    "SapiensRBSPrediction",
+    "SapiensRBSScoreConfig",
+    "SapiensRBSScoreInput",
+    "SapiensRBSScoreOutput",
 ]

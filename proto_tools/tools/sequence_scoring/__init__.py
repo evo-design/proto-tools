@@ -290,6 +290,15 @@ from proto_tools.tools.sequence_scoring.rs3 import (
     RS3ScoreResult,
     run_rs3_score,
 )
+
+# SAPIENs RBS tools
+from proto_tools.tools.sequence_scoring.sapiens_rbs import (
+    SapiensRBSPrediction,
+    SapiensRBSScoreConfig,
+    SapiensRBSScoreInput,
+    SapiensRBSScoreOutput,
+    run_sapiens_rbs_score,
+)
 from proto_tools.tools.sequence_scoring.segmasker import (
     SegmaskerConfig,
     SegmaskerInput,
@@ -590,4 +599,10 @@ __all__ = [
     "DeepPBSSpecificityResult",
     "DeepPBSSpecificityOutput",
     "run_deeppbs_specificity",
+    # SAPIENs RBS
+    "run_sapiens_rbs_score",
+    "SapiensRBSPrediction",
+    "SapiensRBSScoreConfig",
+    "SapiensRBSScoreInput",
+    "SapiensRBSScoreOutput",
 ]

@@ -1,0 +1,3 @@
+# TensorFlow 2.15 (Keras 2, used to rebuild the models and read the .h5 weights) ships
+# wheels for Python 3.9-3.11 only.
+default: 3.11
