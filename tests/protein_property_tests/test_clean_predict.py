@@ -22,8 +22,9 @@ from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _STANDALONE = Path(__file__).resolve().parents[2] / "proto_tools/tools/protein_property/clean/standalone"
 
-# EC labels of the example sequences in CLEAN's New-392 benchmark (UniProt P9WNP2 and Q57752).
-_EXAMPLE_ECS = ["4.2.1.119", "4.2.1.1"]
+# EC labels of the example sequences in CLEAN's New-392 benchmark (UniProt E0VIU9 and B1VB82), which
+# upstream CLEAN calls correctly with high confidence.
+_EXAMPLE_ECS = ["2.3.2.31", "2.7.1.177"]
 
 
 def _prediction(sequence: str, ecs: list[tuple[str, float, float]], called: int) -> CLEANPrediction:
