@@ -1,0 +1,11 @@
+code:
+  spdx: MIT
+  url: https://github.com/CSBiology/deepStabP/blob/main/LICENSE
+weights:
+  spdx: MIT
+  url: https://github.com/agemagician/ProtTrans/blob/master/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: false
+notes: DeepSTABp's code and the trained checkpoint in its repository are MIT-licensed; the ProtT5-XL-UniRef50 encoder it embeds sequences with is MIT-licensed by ProtTrans.
+last_updated: '2026-12-04'
