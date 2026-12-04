@@ -13,7 +13,9 @@ from proto_tools.tools import (
     DeepSTABpPredictInput,
     run_deepstabp_predict,
 )
+from tests.conftest import benchmark_twice, random_protein_sequences
 from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
+from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _STANDALONE_DIR = (
     Path(__file__).resolve().parents[2] / "proto_tools" / "tools" / "protein_property" / "deepstabp" / "standalone"
@@ -132,3 +134,20 @@ def test_deepstabp_predict_batching_matches_single(tmp_path):
         rows = list(csv.DictReader(handle))
     assert [row["index"] for row in rows] == ["0", "1"]
     assert float(rows[0]["melting_temperature"]) == pytest.approx(single.results[0]["melting_temperature"])
+
+
+@pytest.mark.benchmark("deepstabp-predict")
+@pytest.mark.slow
+@pytest.mark.uses_gpu
+def test_deepstabp_predict_benchmark(request):
+    """Benchmark deepstabp-predict on 100 sequences of length 300 (cold + warm)."""
+    inputs = DeepSTABpPredictInput(sequences=random_protein_sequences(n=100, length=300, seed=0))
+    config = DeepSTABpPredictConfig(batch_size=8)
+
+    result = benchmark_twice(request, "deepstabp", lambda: run_deepstabp_predict(inputs, config))
+    validate_output(result)
+
+    assert result.tool_id == "deepstabp-predict"
+    assert len(result.results) == 100
+    for metrics in result.results:
+        assert_metrics_in_spec(metrics)
