@@ -264,6 +264,16 @@ from proto_tools.tools.sequence_scoring.na_mpnn_specificity import (
     NAMPNNSpecificityResult,
     run_na_mpnn_specificity,
 )
+from proto_tools.tools.sequence_scoring.optimus_5prime import (
+    OPTIMUS_5PRIME_LENGTHS,
+    Optimus5PrimeCheckpoint,
+    Optimus5PrimeMetrics,
+    Optimus5PrimeMRLConfig,
+    Optimus5PrimeMRLInput,
+    Optimus5PrimeMRLOutput,
+    Optimus5PrimeMRLResult,
+    run_optimus_5prime_mrl,
+)
 from proto_tools.tools.sequence_scoring.parade import (
     PARADE_CELL_TYPES,
     ParadeActivityConfig,
@@ -753,4 +763,13 @@ __all__ = [
     "SapiensRBSScoreConfig",
     "SapiensRBSScoreInput",
     "SapiensRBSScoreOutput",
+    # Optimus 5-Prime
+    "OPTIMUS_5PRIME_LENGTHS",
+    "Optimus5PrimeCheckpoint",
+    "Optimus5PrimeMRLConfig",
+    "Optimus5PrimeMRLInput",
+    "Optimus5PrimeMRLOutput",
+    "Optimus5PrimeMRLResult",
+    "Optimus5PrimeMetrics",
+    "run_optimus_5prime_mrl",
 ]
