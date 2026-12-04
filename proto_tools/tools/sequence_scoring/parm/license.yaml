@@ -1,0 +1,36 @@
+code:
+  spdx: Custom (Oncode Evaluation Software License Agreement)
+  url: https://github.com/vansteensellab/PARM/blob/main/LICENSE
+  text: 'EVALUATION SOFTWARE LICENSE AGREEMENT between Stichting Oncode Institute ("Oncode")
+    and the user. Article 1: the PARM software "is licensed only on the condition that you agree"
+    to the agreement; if you do not agree, "delete and do not use the Software". Article 2 grants
+    a non-exclusive, non-transferable, non-sublicensable right to use the software, which is
+    copyright 2023 Jeroen de Ridder, Jeremie Breda and Lucia Barbadilla-Martinez and remains the
+    property of University Medical Centre Utrecht (UMCU). Article 3 forbids distributing, selling,
+    leasing, transferring, publishing or otherwise transferring the software or any copy, or
+    providing services through use of the software to others for consideration; improving,
+    further developing, adapting, decompiling, translating, creating derivative works, using any
+    part of the software "to mimic data or functionality in the Software", or reverse engineering
+    it without Oncode''s written permission; altering copyright notices; sublicensing; and using
+    the names or marks of Oncode or UMCU. Article 4: commercial use requires contacting Oncode
+    Business Development (valorization@oncode.nl, Oncode file no. 2022-022). Article 6: the
+    software is provided "as is" and "for academic research purposes only". Article 7 limits
+    liability to EUR 5, Article 8 requires indemnification, Article 10 requires destroying all
+    copies on termination, and Article 11 places the agreement under Dutch law. The full text
+    ships as LICENSE in the upstream repository.'
+weights:
+  spdx: Custom (Oncode Evaluation Software License Agreement)
+  url: https://github.com/vansteensellab/PARM/blob/main/LICENSE
+  text: 'The pre-trained models (pre_trained_models/<cell>/<cell>_fold{0..4}.parm) ship inside
+    the upstream repository and are covered by the same evaluation license as the code.'
+commercial_use: 'no'
+redistribution: false
+attribution_required: true
+notes: 'The upstream repository LICENSE is the Oncode Evaluation Software License Agreement; the
+  license="GPLv3" string in its setup.py does not match it, and the LICENSE file is treated as
+  governing. The agreement is granted only to users who accept it and forbids distribution and
+  derivative works, so proto-tools never downloads, vendors or modifies PARM: the user stages the
+  upstream repository and the wrapper imports its own model loader and one-hot encoder. The tool
+  is registered local_only and never runs on a remote or hosted worker. Cite
+  Barbadilla-Martinez et al. (2026).'
+last_updated: '2026-12-04'

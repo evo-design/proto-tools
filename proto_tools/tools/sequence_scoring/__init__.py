@@ -256,6 +256,18 @@ from proto_tools.tools.sequence_scoring.parade import (
     run_parade_stability,
     run_parade_stability_gradient,
 )
+from proto_tools.tools.sequence_scoring.parm import (
+    PARM_BUNDLED_MODELS,
+    PARM_CELL_TYPES,
+    PARM_MAX_LENGTH,
+    PARMActivityMetrics,
+    PARMCellType,
+    PARMScoreConfig,
+    PARMScoreInput,
+    PARMScoreOutput,
+    PARMScoreResult,
+    run_parm_score,
+)
 from proto_tools.tools.sequence_scoring.primer3 import (
     Primer3Oligo,
     Primer3OligoResult,
@@ -526,6 +538,17 @@ __all__ = [
     "NAMPNNSpecificityOutput",
     "NAMPNNSpecificityResult",
     "run_na_mpnn_specificity",
+    # PARM
+    "PARM_BUNDLED_MODELS",
+    "PARM_CELL_TYPES",
+    "PARM_MAX_LENGTH",
+    "PARMActivityMetrics",
+    "PARMCellType",
+    "PARMScoreInput",
+    "PARMScoreConfig",
+    "PARMScoreOutput",
+    "PARMScoreResult",
+    "run_parm_score",
     # PARADE
     "PARADE_CELL_TYPES",
     "ParadeActivityInput",
