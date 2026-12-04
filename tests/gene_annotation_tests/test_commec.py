@@ -14,7 +14,8 @@ from proto_tools.tools import (
 )
 from proto_tools.tools.gene_annotation.commec.commec_screen import example_input
 from proto_tools.utils.tool_io import MissingAssetError
-from tests.tool_infra_tests.test_export_functionality import validate_export_output
+from tests.conftest import benchmark_twice, random_dna_sequences
+from tests.tool_infra_tests.test_export_functionality import validate_export_output, validate_output
 
 
 def _result(screen_status: str, **overrides: object) -> CommecSequenceResult:
@@ -113,3 +114,24 @@ def test_commec_full_screen_does_not_flag_gfp():
     gfp = result.results[0]
     assert not gfp.flagged
     assert gfp.protein_taxonomy != "-"
+
+
+# ---------------------------------------------------------------------------
+# Benchmarks
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.benchmark("commec-screen")
+@pytest.mark.slow
+def test_commec_screen_benchmark(request: pytest.FixtureRequest) -> None:
+    """Benchmark commec-screen: biorisk pre-screen of the GFP CDS plus 31 random 1 kb DNA sequences (cold + warm)."""
+    sequences = [*example_input().sequences, *random_dna_sequences(n=31, length=1000, seed=0)]
+    inputs = CommecScreenInput(sequences=sequences)
+    config = CommecScreenConfig(skip_taxonomy_search=True)
+
+    result = benchmark_twice(request, "commec", lambda: run_commec_screen(inputs, config))
+    validate_output(result)
+
+    assert result.tool_id == "commec-screen"
+    assert len(result.results) == len(sequences)
+    assert all(r.biorisk == "Pass" for r in result.results)
