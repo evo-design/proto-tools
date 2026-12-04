@@ -1,0 +1,11 @@
+github:
+  - https://github.com/kundajelab/chrombpnet
+  - https://github.com/kundajelab/bpnet-refactor
+huggingface:
+  - https://huggingface.co/kundajelab
+paper: https://doi.org/10.1038/s41588-021-00782-6
+preprint: https://doi.org/10.1101/2024.12.25.630221
+zenodo: https://doi.org/10.5281/zenodo.17123347
+website: https://www.encodeproject.org/
+organizations:
+  - Stanford University

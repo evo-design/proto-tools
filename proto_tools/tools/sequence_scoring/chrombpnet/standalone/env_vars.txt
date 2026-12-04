@@ -1,0 +1,12 @@
+# Environment variables for the ChromBPNet toolkit
+#
+# Lines starting with # are comments and will be ignored.
+# Variables listed under [passthrough] are inherited from the parent environment.
+
+[passthrough]
+# Per-tool weights override: point it at a local mirror of the kundajelab repositories
+# (<dir>/<repo>/fold_N/...) to reuse already-downloaded models
+PROTO_CHROMBPNET_WEIGHTS_DIR
+# TensorFlow CPU thread pools (set them to the CPUs allocated to the job)
+TF_NUM_INTRAOP_THREADS
+TF_NUM_INTEROP_THREADS

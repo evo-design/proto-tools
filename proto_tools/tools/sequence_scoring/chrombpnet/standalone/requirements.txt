@@ -1,0 +1,2 @@
+# TensorFlow 2.15 is installed by setup.sh; it needs NumPy 1.
+numpy<2.0

@@ -1,0 +1,11 @@
+code:
+  spdx: MIT
+  url: https://github.com/kundajelab/chrombpnet/blob/master/LICENSE
+weights:
+  spdx: MIT
+  url: https://huggingface.co/kundajelab/encode-chrombpnet-DNASE-K562-ENCSR000EOT-ENCSR296UHQ
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: ChromBPNet (kundajelab/chrombpnet) and BPNet (kundajelab/bpnet-refactor) code are MIT. The ENCODE ChromBPNet and BPNet models are published in the kundajelab Hugging Face repositories under the MIT license and are trained on ENCODE data, which the ENCODE data use policy releases without restrictions; their model cards ask users to cite the ENCODE Project Consortium and the model software. Proto-tools ships no upstream code or weights; models are downloaded on first use.
+last_updated: '2026-12-04'

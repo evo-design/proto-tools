@@ -250,6 +250,7 @@ module = [
     "zstandard.*",
     "tensorflow.*",
     "keras.*",
+    "h5py.*",
     "spliceai.*",
     "spliceai2.*",
     "pyfaidx.*",
