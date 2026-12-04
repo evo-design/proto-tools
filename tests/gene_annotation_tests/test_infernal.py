@@ -21,7 +21,8 @@ from proto_tools.tools.gene_annotation.infernal.shared_data_models import (
     BUNDLED_CM_DATABASES,
     build_dispatch_payload,
 )
-from tests.tool_infra_tests.test_export_functionality import validate_export_output
+from tests.conftest import benchmark_twice, random_dna_sequences
+from tests.tool_infra_tests.test_export_functionality import validate_export_output, validate_output
 
 _STANDALONE = Path(__file__).resolve().parents[2] / "proto_tools/tools/gene_annotation/infernal/standalone"
 
@@ -175,3 +176,42 @@ def test_infernal_cmsearch_matches_cmscan_coordinates():
         scan_hit.seq_to,
     )
     assert search_hit.score == pytest.approx(scan_hit.score, abs=0.1)
+
+
+# ---------------------------------------------------------------------------
+# Benchmarks
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.benchmark("infernal-cmscan")
+@pytest.mark.slow
+def test_infernal_cmscan_benchmark(request: pytest.FixtureRequest) -> None:
+    """Benchmark infernal-cmscan: the tRNA-Phe plus 63 random 1 kb DNA sequences against all of Rfam (cold + warm)."""
+    sequences = [_TRNA_PHE, *random_dna_sequences(n=63, length=1000, seed=0)]
+    inputs = InfernalCmscanInput(sequences=sequences)
+    config = InfernalCmscanConfig(bit_cutoffs="gathering")
+
+    result = benchmark_twice(request, "infernal", lambda: run_infernal_cmscan(inputs, config))
+    validate_output(result)
+
+    assert result.tool_id == "infernal-cmscan"
+    assert len(result.results) == len(sequences)
+    assert result.results[0].top_hit is not None
+    assert result.results[0].top_hit.model_accession == "RF00005"
+
+
+@pytest.mark.benchmark("infernal-cmsearch")
+@pytest.mark.slow
+def test_infernal_cmsearch_benchmark(request: pytest.FixtureRequest) -> None:
+    """Benchmark infernal-cmsearch: all of Rfam searched against the tRNA-Phe plus 63 random 1 kb DNA sequences (cold + warm)."""
+    sequences = [_TRNA_PHE, *random_dna_sequences(n=63, length=1000, seed=0)]
+    inputs = InfernalCmsearchInput(sequences=sequences)
+    config = InfernalCmsearchConfig(bit_cutoffs="gathering")
+
+    result = benchmark_twice(request, "infernal", lambda: run_infernal_cmsearch(inputs, config))
+    validate_output(result)
+
+    assert result.tool_id == "infernal-cmsearch"
+    assert len(result.results) == len(sequences)
+    assert result.results[0].top_hit is not None
+    assert result.results[0].top_hit.model_accession == "RF00005"
