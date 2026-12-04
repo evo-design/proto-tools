@@ -9,6 +9,7 @@ from proto_tools.tools.protein_property.deeptmhmm import (
     run_deeptmhmm_topology,
 )
 from proto_tools.tools.protein_property.deeptmhmm.deeptmhmm_topology import example_input
+from tests.conftest import benchmark_twice, random_protein_sequences
 from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
@@ -71,10 +72,10 @@ def test_deeptmhmm_builds_segments_metrics_and_exports(monkeypatch, tmp_path):
     assert captured["payload"]["simplify_io"] is True  # type: ignore[index]
     tm, globular = output.predictions
     assert [(s.name, s.start, s.end) for s in tm.segments][2] == ("TMhelix", 5, 8)
-    assert tm.metrics.num_tm_segments == 1
-    assert tm.metrics.fraction_membrane == pytest.approx(0.4)
+    assert tm.metrics["num_tm_segments"] == 1
+    assert tm.metrics["fraction_membrane"] == pytest.approx(0.4)
     assert globular.protein_type == "Globular"
-    assert globular.metrics.num_tm_segments == 0
+    assert globular.metrics["num_tm_segments"] == 0
 
     output.export(name="dtm", export_path=tmp_path, file_format="gff3")
     gff = (tmp_path / "dtm.gff3").read_text().splitlines()
@@ -115,12 +116,31 @@ def test_deeptmhmm_separates_seven_helix_membrane_protein_from_globular():
         assert prediction.segments[-1].end == len(sequence)
         assert_metrics_in_spec(prediction.metrics)
     assert bacteriorhodopsin.protein_type.startswith("Alpha TM")
-    assert bacteriorhodopsin.metrics.num_tm_segments == 7
+    assert bacteriorhodopsin.metrics["num_tm_segments"] == 7
     assert bacteriorhodopsin.membrane_types
     assert ubiquitin.protein_type == "Globular"
-    assert ubiquitin.metrics.num_tm_segments == 0
+    assert ubiquitin.metrics["num_tm_segments"] == 0
     assert set(ubiquitin.topology) <= {"I", "O"}
 
     simplified = run_deeptmhmm_topology(inputs, DeepTMHMMTopologyConfig(simplify_io=True)).predictions[0]
     assert set(simplified.topology) <= {"I", "O", "M", "S", "B", "R", "F", ">"}
     assert [(s.start, s.end) for s in simplified.segments] == [(s.start, s.end) for s in bacteriorhodopsin.segments]
+
+
+# ── Benchmark ─────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.benchmark("deeptmhmm-topology")
+@pytest.mark.slow
+@pytest.mark.uses_gpu
+def test_deeptmhmm_topology_benchmark(request: pytest.FixtureRequest) -> None:
+    """Benchmark deeptmhmm-topology: 50 random 400-aa protein sequences on GPU (cold + warm)."""
+    inputs = DeepTMHMMTopologyInput(sequences=random_protein_sequences(n=50, length=400, seed=0))
+    config = DeepTMHMMTopologyConfig()
+
+    result = benchmark_twice(request, "deeptmhmm", lambda: run_deeptmhmm_topology(inputs, config))
+    validate_output(result)
+
+    assert result.tool_id == "deeptmhmm-topology"
+    assert len(result.predictions) == 50
+    assert all(len(prediction.topology) == 400 for prediction in result.predictions)

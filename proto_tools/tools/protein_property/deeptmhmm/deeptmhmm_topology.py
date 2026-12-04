@@ -126,12 +126,6 @@ class DeepTMHMMTopologyMetrics(Metrics):
     primary_metric: str | None = Field(
         default="num_tm_segments", title="Primary Metric", description="Headline metric; transmembrane segment count."
     )
-    num_tm_segments: int = Field(
-        title="TM Segment Count", description="Number of transmembrane helices plus beta strands."
-    )
-    fraction_membrane: float = Field(
-        title="Fraction Membrane", description="Fraction of residues inside transmembrane segments."
-    )
 
 
 class DeepTMHMMSegment(BaseModel):
@@ -232,7 +226,8 @@ class DeepTMHMMTopologyOutput(BaseToolOutput):
         for index, prediction in enumerate(self.predictions):
             seq_id = f"seq_{index}"
             lines.append(f"## {seq_id} Length: {len(prediction.sequence)}")
-            lines.append(f"## {seq_id} Number of predicted TMRs: {prediction.metrics.num_tm_segments}")
+            num_tmrs = prediction.metrics["num_tm_segments"]
+            lines.append(f"## {seq_id} Number of predicted TMRs: {num_tmrs}")
             lines.extend(
                 f"{seq_id}\tDeepTM\t{segment.name}\t{segment.start}\t{segment.end}\t.\t.\t.\t."
                 for segment in prediction.segments
@@ -250,6 +245,11 @@ def _prediction(sequence: str, record: dict[str, Any]) -> DeepTMHMMPrediction:
         )
     segments = [DeepTMHMMSegment(name=name, start=int(start), end=int(end)) for name, start, end in record["segments"]]
     tm_segments = [segment for segment in segments if segment.name in _TM_SEGMENT_NAMES]
+    # Metric values live in the Metrics extras, so they are passed as untyped kwargs.
+    metrics: dict[str, Any] = {
+        "num_tm_segments": len(tm_segments),
+        "fraction_membrane": sum(segment.end - segment.start + 1 for segment in tm_segments) / len(sequence),
+    }
     return DeepTMHMMPrediction(
         sequence=sequence,
         protein_type=record["type"],
@@ -257,10 +257,7 @@ def _prediction(sequence: str, record: dict[str, Any]) -> DeepTMHMMPrediction:
         segments=segments,
         membrane_types=list(record["membrane_types"]),
         membrane_type_probabilities={name: float(p) for name, p in record["membrane_type_probabilities"].items()},
-        metrics=DeepTMHMMTopologyMetrics(
-            num_tm_segments=len(tm_segments),
-            fraction_membrane=sum(segment.end - segment.start + 1 for segment in tm_segments) / len(sequence),
-        ),
+        metrics=DeepTMHMMTopologyMetrics(**metrics),
     )
 
 
@@ -300,7 +297,7 @@ def run_deeptmhmm_topology(
     """Predict per-residue topology, TM segments, protein type and membrane type with DeepTMHMM 2.
 
     Each sequence is embedded with ESM-2 (650M) and decoded by the five-model DeepTMHMM 2 CRF
-    ensemble, exactly as upstream ``DeepTMHMM2.predict`` does.
+    ensemble, by running the upstream ``dtm2`` command line.
 
     Args:
         inputs (DeepTMHMMTopologyInput): Protein sequences to score.

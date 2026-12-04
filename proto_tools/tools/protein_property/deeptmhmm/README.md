@@ -3,11 +3,11 @@
 # DeepTMHMM 2
 
 > [!NOTE]
-> **License:** DeepTMHMM 2 is free for academic use only; commercial use requires a license from the authors. The repository has no LICENSE file, and these terms come from its README. Please refer to [the README](https://github.com/fteufel/DeepTMHMM2/blob/526f6c60f93c0868c7315413da8e669d12373cc3/README.md) for full terms.
+> **License:** DeepTMHMM 2 is licensed under Custom (DeepTMHMM 2 academic-use terms) and has restrictions around commercial use and may require explicit attribution when utilized. Please refer to [the license](https://github.com/fteufel/DeepTMHMM2/blob/526f6c60f93c0868c7315413da8e669d12373cc3/README.md) for full terms.
 
 ## Overview
 
-[DeepTMHMM 2](https://github.com/fteufel/DeepTMHMM2), from Felix Teufel, Ole Winther, Henrik Nielsen, Konstantinos Tsirigos and colleagues at the University of Copenhagen and DTU, predicts the membrane topology of a protein from its sequence alone. For each residue, it labels signal peptides, transit peptides, transmembrane helices, beta-barrel strands, reentrant loops and interfacial helices, and it assigns which side of the membrane each loop lies on. It also classifies the protein's structural type and predicts which of 17 membrane environments it sits in. This wrapper returns the topology string, its segments in 1-indexed coordinates, the protein type and the membrane-type probabilities.
+[DeepTMHMM 2](https://github.com/fteufel/DeepTMHMM2), from the University of Copenhagen, DTU and BioLib, predicts membrane-protein topology from sequence alone. Per residue it labels signal and transit peptides, transmembrane helices, beta-barrel strands, reentrant loops, interfacial helices and the side of the membrane each loop faces. It also calls the protein's structural type and its membrane environment (17 types). Its upstream terms allow academic use only.
 
 ## Background
 
@@ -43,4 +43,5 @@ Predicts a topology label for every residue of each protein. From those labels i
 - **Academic use only.** See the license callout above. This is DeepTMHMM 2, not the DeepTMHMM 1.0 academic package or the BioLib web service, whose outputs differ.
 - **GPU recommended.** ESM-2 650M runs on a GPU by default (`device="cuda"`). `device="cpu"` works, but it is slow for long proteins.
 - **Weights.** `setup.sh` downloads the ten DeepTMHMM 2 checkpoints (about 130 MB) from GitHub at a pinned commit and verifies their checksums. fair-esm downloads the ESM-2 650M backbone (about 2.5 GB) into the toolkit's model cache on first use.
-- **One sequence at a time.** Upstream embeds and decodes each sequence separately, so results do not depend on how sequences are batched.
+- **Runs the upstream `dtm2` command line.** At the pinned commit, upstream's Python API (`DeepTMHMM2.predict`) mishandles the per-model topology lists and labels every protein `Globular`, so the worker writes a FASTA and runs `dtm2` instead. Results are identical to running `dtm2` yourself. It batches sequences by length under mixed-precision autocast on GPU.
+- **Membrane-type probabilities have 2 decimals.** `dtm2` rounds them before writing its output.
