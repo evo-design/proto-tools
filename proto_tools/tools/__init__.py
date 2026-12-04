@@ -652,6 +652,15 @@ from proto_tools.tools.orf_prediction import (
     run_prodigal_prediction,
 )
 
+# Protein property tools
+from proto_tools.tools.protein_property import (
+    SignalP6Config,
+    SignalP6Input,
+    SignalP6Output,
+    SignalP6Prediction,
+    run_signalp6_predict,
+)
+
 # RNA splicing tools
 from proto_tools.tools.rna_splicing import (
     CONTEXT_LENGTH,
@@ -1589,6 +1598,12 @@ __all__ = [
     "normalize_alleles",
     "run_netmhcpan_peptides",
     "run_netmhcpan_protein",
+    # Protein property - SignalP 6.0
+    "SignalP6Config",
+    "SignalP6Input",
+    "SignalP6Output",
+    "SignalP6Prediction",
+    "run_signalp6_predict",
     # CRISPRGuides
     "CRISPRGuideCandidate",
     "CRISPRGuideEnumerationConfig",
