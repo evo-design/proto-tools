@@ -1,0 +1,8 @@
+code:
+  spdx: BSD-3-Clause
+  url: https://github.com/snugel/cas-offinder/blob/master/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: false
+notes: Cas-OFFinder is BSD-3-Clause (its bundled Windows dirent.h is MIT). Installed from bioconda with the pocl OpenCL CPU runtime (MIT) and binutils (GPL-3.0, used only as pocl's kernel linker).
+last_updated: '2026-12-04'
