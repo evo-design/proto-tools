@@ -1,0 +1,16 @@
+code:
+  spdx: AGPL-3.0
+  url: https://github.com/RTH-tools/crispron/blob/main/LICENSE
+commercial_use: 'yes'
+redistribution: false
+attribution_required: true
+notes: |
+  CRISPRon 1.0 (code and the six trained models) is released under the GNU AGPL
+  v3 or later. The delta G_B feature is computed by the CRISPRoff 1.1.2 pipeline
+  and energy parameters, released under the GNU GPL v3 or later
+  (https://rth.dk/resources/crispr/crisproff/download). setup.sh downloads both
+  from the authors; neither is bundled with proto-tools. AGPL-3.0 permits
+  commercial use, but its copyleft and network-use source-disclosure terms need
+  legal review before serving it from a proprietary service. Cite Xiang et al.
+  2021 and Alkan et al. 2018.
+last_updated: '2026-12-04'
