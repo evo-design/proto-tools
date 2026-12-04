@@ -1,0 +1,38 @@
+code:
+  spdx: Custom (ELTE AIUPred Academic License)
+  url: https://github.com/doszilab/AIUPred/blob/cfc02822076197a0c9cd80ee2f1905007e8b0b3b/LICENSE.md
+  text: 'AIUPred software has been developed by Dr. Zsuzsanna Dosztanyi and Gabor Erdos, and the
+    exclusive owner of the technology is Eotvos Lorand University (ELTE), which grants a nonexclusive,
+    nontransferable right to use the software to an academic licensee. "AIUPred web server can be
+    accessed for free for everyone, the downloadable package software is available for free only for
+    academic users and it cannot be used for commercial purpose. For commercial license partners shall
+    contact the Innovation Center of Eotvos Lorand University via e-mail (innovacio@innovacio.elte.hu)."
+    The academic licensee certifies that they are an academic user at an academic research institution;
+    may, for internal use only, execute, enhance, modify, or expand the Licensed Material and merge it
+    into other material, with all modifications including the Authors'' and ELTE''s copyright notice;
+    "will not use the software in commercial activities. Incorporation of the software into a
+    commercial website or other fee paying service is not allowed."; "will not redistribute the
+    software to others ... The program shall not be made available to users other than the Academic
+    Licensee."; will not alter or suppress the run-time copyright message; will acknowledge the
+    Authors and cite Erdos and Dosztanyi, Nucleic Acids Research 52(W1):W176-W181 (2024),
+    https://doi.org/10.1093/nar/gkae385, in publications with results based on the software; and will
+    report evidence of software bugs to the Authors. The software is provided "as is" without warranty
+    and ELTE has no obligation to provide support. "This Statement is made effective when downloading
+    the software."'
+commercial_use: 'no'
+redistribution: false
+attribution_required: true
+weights:
+  spdx: Custom (ELTE AIUPred Academic License)
+  url: https://github.com/doszilab/AIUPred/blob/cfc02822076197a0c9cd80ee2f1905007e8b0b3b/LICENSE.md
+  text: 'The network weights (embedding.pt, disorder_decoder.pt, binding_decoder.pt and the binding
+    transform table) ship inside the AIUPred package and are covered by the same ELTE academic
+    license as the code.'
+notes: 'AIUPred is publicly downloadable from GitHub, so setup.sh installs it at a pinned commit, but
+  the license is academic-only, non-commercial, and non-redistributable, and it takes effect on
+  download. Installing the environment therefore means accepting those terms. Because the program may
+  not be made available to users other than the licensee or offered through a fee-paying service, the
+  tool is registered local_only and never runs on a hosted worker. The AIUPred web server at
+  https://aiupred.elte.hu is free for everyone. Commercial users must contact the ELTE Innovation
+  Center. Cite Erdos and Dosztanyi (2024), and Erdos et al. (2025) for binding predictions.'
+last_updated: '2026-12-04'

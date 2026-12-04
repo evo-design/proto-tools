@@ -1,0 +1,3 @@
+aiupred @ git+https://github.com/doszilab/AIUPred.git@cfc02822076197a0c9cd80ee2f1905007e8b0b3b
+numpy
+scipy
