@@ -1,0 +1,11 @@
+code:
+  spdx: MIT
+  url: https://github.com/cartercompbio/EUGENe/blob/main/LICENSE
+weights:
+  spdx: CC-BY-4.0
+  url: https://zenodo.org/records/7140083
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: The model architectures are re-implemented from EUGENe (MIT, Adam Klie). The trained jores21 checkpoints are downloaded from the EUGENe Zenodo record 7140083, released under CC-BY-4.0, which requires attribution to Klie et al. 2023 and Jores et al. 2021.
+last_updated: '2026-12-04'
