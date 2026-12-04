@@ -161,6 +161,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/sequence_scoring/genomic_intelligence/">genomic_intelligence/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/malinois/">malinois/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/na_mpnn_specificity/">na_mpnn_specificity/</a>
+├── <a href="proto_tools/tools/sequence_scoring/optimus_5prime/">optimus_5prime/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/parade/">parade/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/primer3/">primer3/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/puffin/">puffin/</a>

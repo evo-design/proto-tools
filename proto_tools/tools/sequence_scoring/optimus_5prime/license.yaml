@@ -1,0 +1,11 @@
+code:
+  spdx: GPL-3.0
+  url: https://github.com/pjsample/human_5utr_modeling/blob/master/LICENSE
+weights:
+  spdx: GPL-3.0
+  url: https://github.com/pjsample/human_5utr_modeling/blob/master/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: 'The human_5utr_modeling repository, including the saved Keras models downloaded by setup.sh, is distributed under GPL-3.0. Redistributing the models or derived software must follow GPL-3.0 terms.'
+last_updated: '2026-12-04'
