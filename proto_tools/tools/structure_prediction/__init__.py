@@ -127,6 +127,13 @@ from proto_tools.tools.structure_prediction.immunebuilder import (
     NanoBodyBuilder2Output,
     run_abodybuilder2_prediction,
     run_nanobodybuilder2_prediction,
+from proto_tools.tools.structure_prediction.ipknot import (
+    IPKNOT_VERSION,
+    IPknotPredictionConfig,
+    IPknotPredictionInput,
+    IPknotPredictionOutput,
+    IPknotResult,
+    run_ipknot_prediction,
 )
 from proto_tools.tools.structure_prediction.mol1 import (
     Mol1Config,
@@ -316,6 +323,13 @@ __all__ = [
     "NanoBodyBuilder2Output",
     "run_abodybuilder2_prediction",
     "run_nanobodybuilder2_prediction",
+    # IPknot
+    "run_ipknot_prediction",
+    "IPKNOT_VERSION",
+    "IPknotPredictionInput",
+    "IPknotPredictionConfig",
+    "IPknotPredictionOutput",
+    "IPknotResult",
     # Mol-1
     "Mol1Config",
     "Mol1Input",

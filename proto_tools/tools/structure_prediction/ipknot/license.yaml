@@ -1,0 +1,8 @@
+code:
+  spdx: GPL-3.0
+  url: https://github.com/satoken/ipknot/blob/master/COPYING
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: 'IPknot is distributed under GPL-3.0 (COPYING in the upstream repository). The wrapper downloads the upstream statically linked v1.1.0 Linux x86_64 release binary; redistributing that binary, or software derived from it, must follow GPL-3.0 terms (source availability, same license).'
+last_updated: '2026-12-04'
