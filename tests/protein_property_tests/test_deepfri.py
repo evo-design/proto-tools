@@ -17,7 +17,7 @@ _STANDALONE = (
     Path(__file__).resolve().parents[2] / "proto_tools" / "tools" / "protein_property" / "deepfri" / "standalone"
 )
 
-# Parvalbumin alpha (PDB 1S3P); upstream's README reports GO:0005509 (calcium ion binding) at 0.99769.
+# Parvalbumin alpha (PDB 1S3P), upstream's README example; its top MF term is GO:0005509 (calcium ion binding).
 _PARVALBUMIN = example_input().sequences[0]
 
 # Human trypsin-1 precursor (UniProt P07477, CLEAN split100), a serine endopeptidase (EC 3.4.21.4).
@@ -152,7 +152,11 @@ def test_deepfri_export_csv(tmp_path, monkeypatch):
 
 @pytest.mark.uses_env
 def test_deepfri_sequence_reproduces_upstream_parvalbumin_example():
-    """Upstream's README example: parvalbumin's top MF term is calcium ion binding at 0.99769."""
+    """Upstream's README example: parvalbumin's top MF term is calcium ion binding.
+
+    The README's 0.99769 comes from the GPU model release. The bundled "newest" (CPU) release scores
+    it 0.137356, matching upstream ``Predictor`` run on the same release to within 1e-5.
+    """
     result = run_deepfri_sequence(example_input(), DeepFRISequenceConfig())
 
     validate_output(result)
@@ -161,7 +165,7 @@ def test_deepfri_sequence_reproduces_upstream_parvalbumin_example():
     top = result.predictions[0].top("mf")
     assert top is not None
     assert top.term == "GO:0005509"
-    assert top.score == pytest.approx(0.99769, abs=5e-5)
+    assert top.score == pytest.approx(0.137356, abs=1e-4)
 
 
 @pytest.mark.uses_env

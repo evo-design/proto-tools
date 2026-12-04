@@ -3,7 +3,7 @@
 # DeepFRI
 
 > [!NOTE]
-> **License:** DeepFRI is licensed under BSD-3-Clause. Please refer to [the license](https://github.com/flatironinstitute/DeepFRI/blob/master/LICENSE) for full terms.
+> **License:** DeepFRI is open source and free for academic and commercial use under a BSD-3-Clause license and may require explicit attribution when utilized. Please refer to [the license](https://github.com/flatironinstitute/DeepFRI/blob/master/LICENSE) for full terms.
 
 ## Overview
 
@@ -31,6 +31,7 @@ Use it as a quick, structure-free functional annotation of designed or uncharact
 - **Scores are not calibrated across terms.** A score of 0.1 is only upstream's reporting cutoff, not a significance threshold. Compare a term's score across sequences, not across terms. Set `include_all_scores=True` to read a term that fell below the cutoff.
 - **`ontologies` selects the heads.** Each head loads a separate model on first use, so request only the heads you need. The default is `["mf"]`, as upstream.
 - **The vocabulary is fixed at training time (2019-2020 annotations).** A term outside a head's vocabulary can never be predicted.
+- **Scores depend on the model release.** This toolkit runs the "newest" (CPU) release. For upstream's README example, parvalbumin (PDB 1S3P), its top molecular-function term is still calcium ion binding (GO:0005509), but at 0.137 rather than the 0.998 the README reports with the GPU release. Use relative scores, not fixed cutoffs, when comparing sequences.
 
 ## Toolkit Notes
 

@@ -105,7 +105,7 @@ _models: DeepFRIModels | None = None
 def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
     """Route a request to the DeepFRI worker."""
     global _models
-    operation = input_dict.get("operation", "predict_sequences")
+    operation = input_dict["operation"]
     if operation != "predict_sequences":
         raise ValueError(f"Unknown DeepFRI operation: {operation}")
     if _models is None:
