@@ -107,6 +107,14 @@ from proto_tools.tools.gene_annotation.trnascan_se import (
     TrnascanSEScanOutput,
     TrnascanSESequenceResult,
     run_trnascan_se_scan,
+# TransTermHP tools
+from proto_tools.tools.gene_annotation.transtermhp import (
+    TransTermHPConfig,
+    TransTermHPInput,
+    TransTermHPOutput,
+    TransTermHPSequenceResult,
+    TransTermHPTerminator,
+    run_transtermhp,
 )
 
 __all__ = [
@@ -192,4 +200,11 @@ __all__ = [
     "OstirPrediction",
     "OstirSequenceResult",
     "run_ostir",
+    # TransTermHP
+    "run_transtermhp",
+    "TransTermHPConfig",
+    "TransTermHPInput",
+    "TransTermHPOutput",
+    "TransTermHPSequenceResult",
+    "TransTermHPTerminator",
 ]

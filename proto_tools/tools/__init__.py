@@ -361,6 +361,11 @@ from proto_tools.tools.gene_annotation import (
     TrnascanSEScanInput,
     TrnascanSEScanOutput,
     TrnascanSESequenceResult,
+    TransTermHPConfig,
+    TransTermHPInput,
+    TransTermHPOutput,
+    TransTermHPSequenceResult,
+    TransTermHPTerminator,
     run_crispr_guides_enumerate,
     run_crispr_tracr_rna,
     run_meme_fimo_scan,
@@ -374,6 +379,7 @@ from proto_tools.tools.gene_annotation import (
     run_pyhmmer_nhmmer,
     run_pyhmmer_phmmer,
     run_trnascan_se_scan,
+    run_transtermhp,
 )
 
 # Inverse folding tools
@@ -3059,4 +3065,11 @@ __all__ = [
     "OstirPrediction",
     "OstirSequenceResult",
     "run_ostir",
+    # TransTermHP
+    "run_transtermhp",
+    "TransTermHPConfig",
+    "TransTermHPInput",
+    "TransTermHPOutput",
+    "TransTermHPSequenceResult",
+    "TransTermHPTerminator",
 ]
