@@ -1,4 +1,4 @@
-<a href="https://bio-pro.mintlify.app/tools/database-retrieval/ncbi"><img align="right" src="https://img.shields.io/badge/View_Docs-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="View Docs"></a><a href="examples/example.ipynb"><img align="right" src="https://img.shields.io/badge/Example_Notebook-2e7d32?style=flat-square&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik0yIDNoNmE0IDQgMCAwIDEgNCA0djE0YTMgMyAwIDAgMC0zLTNIMnoiLz48cGF0aCBkPSJNMjIgM2gtNmE0IDQgMCAwIDAtNCA0djE0YTMgMyAwIDAgMSAzLTNoN3oiLz48L3N2Zz4=" alt="Example Notebook"></a>
+<a href="https://proto.evodesign.org/docs/tools/database-retrieval/ncbi"><img align="right" src="https://img.shields.io/badge/View_Docs-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="View Docs"></a><a href="examples/example.ipynb"><img align="right" src="https://img.shields.io/badge/Example_Notebook-2e7d32?style=flat-square&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik0yIDNoNmE0IDQgMCAwIDEgNCA0djE0YTMgMyAwIDAgMC0zLTNIMnoiLz48cGF0aCBkPSJNMjIgM2gtNmE0IDQgMCAwIDAtNCA0djE0YTMgMyAwIDAgMSAzLTNoN3oiLz48L3N2Zz4=" alt="Example Notebook"></a>
 
 # NCBI Entrez
 
@@ -31,7 +31,7 @@ Runs a query term against a chosen Entrez database and returns the list of match
 
 #### Applications
 
-Use this as the entry point of an Entrez retrieval pipeline: resolve a gene symbol and organism to candidate protein or nucleotide UIDs, page through a large hit set with `retstart` and `max_results`, or restrict a literature query by date before downstream processing. The returned UIDs feed directly into [`ncbi-esummary`](https://bio-pro.mintlify.app/tools/database-retrieval/ncbi) for metadata screening and [`ncbi-efetch`](https://bio-pro.mintlify.app/tools/database-retrieval/ncbi) for sequence retrieval, and a resolved accession pairs naturally with the [UniProt](https://bio-pro.mintlify.app/tools/database-retrieval/uniprot) and [sequence-fetch](https://bio-pro.mintlify.app/tools/database-retrieval/sequence-fetch) tools.
+Use this as the entry point of an Entrez retrieval pipeline: resolve a gene symbol and organism to candidate protein or nucleotide UIDs, page through a large hit set with `retstart` and `max_results`, or restrict a literature query by date before downstream processing. The returned UIDs feed directly into [`ncbi-esummary`](https://proto.evodesign.org/docs/tools/database-retrieval/ncbi) for metadata screening and [`ncbi-efetch`](https://proto.evodesign.org/docs/tools/database-retrieval/ncbi) for sequence retrieval, and a resolved accession pairs naturally with the [UniProt](https://proto.evodesign.org/docs/tools/database-retrieval/uniprot) and [sequence-fetch](https://proto.evodesign.org/docs/tools/database-retrieval/sequence-fetch) tools.
 
 #### Usage Tips
 
@@ -45,7 +45,7 @@ Retrieves the document summary for a UID or accession from a chosen Entrez datab
 
 #### Applications
 
-Use this to screen candidates cheaply before fetching full records: take the UIDs from [`ncbi-esearch`](https://bio-pro.mintlify.app/tools/database-retrieval/ncbi), inspect titles, lengths, or organism fields in the summary, and select the canonical record before paying the cost of a sequence download with [`ncbi-efetch`](https://bio-pro.mintlify.app/tools/database-retrieval/ncbi). A `gene`-database summary also bridges organism-level data to protein-centric records in the [UniProt](https://bio-pro.mintlify.app/tools/database-retrieval/uniprot) tool by resolving the canonical gene symbol.
+Use this to screen candidates cheaply before fetching full records: take the UIDs from [`ncbi-esearch`](https://proto.evodesign.org/docs/tools/database-retrieval/ncbi), inspect titles, lengths, or organism fields in the summary, and select the canonical record before paying the cost of a sequence download with [`ncbi-efetch`](https://proto.evodesign.org/docs/tools/database-retrieval/ncbi). A `gene`-database summary also bridges organism-level data to protein-centric records in the [UniProt](https://proto.evodesign.org/docs/tools/database-retrieval/uniprot) tool by resolving the canonical gene symbol.
 
 #### Usage Tips
 
@@ -59,7 +59,7 @@ Fetches full sequence records by UID or accession from the protein, nuccore, or 
 
 #### Applications
 
-Use this to pull reference sequences into a design or analysis pipeline: retrieve a wild-type protein before sequence design, fetch a coding DNA sequence with `return_format="fasta_cds_na"` for codon-usage analysis, or extract a defined genomic region for regulatory-element work. It is the final stage of the canonical Entrez chain, consuming UIDs produced by [`ncbi-esearch`](https://bio-pro.mintlify.app/tools/database-retrieval/ncbi) and screened with [`ncbi-esummary`](https://bio-pro.mintlify.app/tools/database-retrieval/ncbi), and complements the [UniProt](https://bio-pro.mintlify.app/tools/database-retrieval/uniprot) and [sequence-fetch](https://bio-pro.mintlify.app/tools/database-retrieval/sequence-fetch) tools for cross-source retrieval.
+Use this to pull reference sequences into a design or analysis pipeline: retrieve a wild-type protein before sequence design, fetch a coding DNA sequence with `return_format="fasta_cds_na"` for codon-usage analysis, or extract a defined genomic region for regulatory-element work. It is the final stage of the canonical Entrez chain, consuming UIDs produced by [`ncbi-esearch`](https://proto.evodesign.org/docs/tools/database-retrieval/ncbi) and screened with [`ncbi-esummary`](https://proto.evodesign.org/docs/tools/database-retrieval/ncbi), and complements the [UniProt](https://proto.evodesign.org/docs/tools/database-retrieval/uniprot) and [sequence-fetch](https://proto.evodesign.org/docs/tools/database-retrieval/sequence-fetch) tools for cross-source retrieval.
 
 #### Usage Tips
 
@@ -87,7 +87,7 @@ Use this to materialize a fixed genome, transcript, protein, and annotation refe
 
 ## Toolkit Notes
 
-<a href="https://bio-pro.mintlify.app/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://bio-pro.mintlify.app/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://bio-pro.mintlify.app/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://bio-pro.mintlify.app/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
 
 These apply to every NCBI tool in this toolkit (`ncbi-esearch`, `ncbi-esummary`, `ncbi-efetch`, `ncbi-reference-bundle`).
 

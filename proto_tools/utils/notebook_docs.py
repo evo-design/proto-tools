@@ -15,6 +15,7 @@ import typing
 
 from pydantic import BaseModel
 
+from proto_tools.tools.tool_registry import DOCS_URL
 from proto_tools.utils.tool_docs import (
     ModelDoc,
     get_model_doc,
@@ -25,9 +26,6 @@ from proto_tools.utils.tool_docs import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Live docs site — only used to build the "View in Proto Docs" link.
-_DOCS_BASE_URL = "https://bio-pro.mintlify.app/tools"
 
 
 def _docs_url_path(tool: str) -> str:
@@ -229,7 +227,7 @@ def display_doc_link(tool: str, label: str = "VIEW IN PROTO DOCS") -> None:
         logger.warning("%s", exc)
         return
 
-    url = f"{_DOCS_BASE_URL}/{url_path}"
+    url = f"{DOCS_URL}/tools/{url_path}"
     text = label.upper()
     text_width = len(text) * 7.5 + 20
     total_width = 30 + text_width

@@ -38,7 +38,6 @@ _OVERVIEW_MAX_CHARS = 600
 
 # Domains that are known-valid but unreliable for automated checks. Shared with
 # test_license_consistency.py so a host is excused, and later re-enabled, in one place.
-# - bio-pro.mintlify.app: our own docs site, assume it's up
 # - doi.org: permanent academic identifiers, never break but resolver is slow
 # - proteininformationresource.org: valid PIR database, intermittently slow in CI
 # - www.ensembl.org: genome browser homepage, intermittently slow in CI
@@ -48,7 +47,6 @@ _OVERVIEW_MAX_CHARS = 600
 #   refuses connections for long stretches; still the correct citation source
 SKIP_DOMAINS = frozenset(
     {
-        "bio-pro.mintlify.app",
         "doi.org",
         "proteininformationresource.org",
         "www.ensembl.org",
@@ -222,7 +220,7 @@ def test_has_doc_badge(readme: Path) -> None:
 # pinned here.
 _VIEW_DOCS_BADGE_IMG = '<img align="right" src="https://img.shields.io/badge/View_Docs-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="View Docs">'
 _EXAMPLE_NOTEBOOK_BADGE = '<a href="examples/example.ipynb"><img align="right" src="https://img.shields.io/badge/Example_Notebook-2e7d32?style=flat-square&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik0yIDNoNmE0IDQgMCAwIDEgNCA0djE0YTMgMyAwIDAgMC0zLTNIMnoiLz48cGF0aCBkPSJNMjIgM2gtNmE0IDQgMCAwIDAtNCA0djE0YTMgMyAwIDAgMSAzLTNoN3oiLz48L3N2Zz4=" alt="Example Notebook"></a>'
-_TOOLKIT_NOTES_GUIDE_BADGES = '<a href="https://bio-pro.mintlify.app/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://bio-pro.mintlify.app/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://bio-pro.mintlify.app/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://bio-pro.mintlify.app/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>'
+_TOOLKIT_NOTES_GUIDE_BADGES = '<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>'
 
 
 @pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
@@ -331,7 +329,7 @@ def _expected_license_callouts(lic: dict, name: str) -> list[str]:
         for dep in deps:
             if "tool" in dep:
                 category, toolkit = dep["tool"].split("/", 1)
-                dep_url = f"https://bio-pro.mintlify.app/tools/{_slugify(category)}/{_slugify(toolkit)}"
+                dep_url = f"https://proto.evodesign.org/docs/tools/{_slugify(category)}/{_slugify(toolkit)}"
                 dep_lic = yaml.safe_load((_TOOLS_DIR / dep["tool"] / "license.yaml").read_text())
                 # Data-orchestrator deps surface the sibling's data or service SPDX (governs use of the
                 # retrieved records or returned predictions); pipeline deps surface code SPDX. Falls back

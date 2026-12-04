@@ -1,4 +1,4 @@
-<a href="https://bio-pro.mintlify.app/tools/database-retrieval/ensembl"><img align="right" src="https://img.shields.io/badge/View_Docs-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="View Docs"></a><a href="examples/example.ipynb"><img align="right" src="https://img.shields.io/badge/Example_Notebook-2e7d32?style=flat-square&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik0yIDNoNmE0IDQgMCAwIDEgNCA0djE0YTMgMyAwIDAgMC0zLTNIMnoiLz48cGF0aCBkPSJNMjIgM2gtNmE0IDQgMCAwIDAtNCA0djE0YTMgMyAwIDAgMSAzLTNoN3oiLz48L3N2Zz4=" alt="Example Notebook"></a>
+<a href="https://proto.evodesign.org/docs/tools/database-retrieval/ensembl"><img align="right" src="https://img.shields.io/badge/View_Docs-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="View Docs"></a><a href="examples/example.ipynb"><img align="right" src="https://img.shields.io/badge/Example_Notebook-2e7d32?style=flat-square&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik0yIDNoNmE0IDQgMCAwIDEgNCA0djE0YTMgMyAwIDAgMC0zLTNIMnoiLz48cGF0aCBkPSJNMjIgM2gtNmE0IDQgMCAwIDAtNCA0djE0YTMgMyAwIDAgMSAzLTNoN3oiLz48L3N2Zz4=" alt="Example Notebook"></a>
 
 # Ensembl
 
@@ -30,7 +30,7 @@ Retrieves a single gene record, either directly by Ensembl gene ID or by gene sy
 
 #### Applications
 
-Use this to resolve a gene of interest as the entry point of nearly any Ensembl workflow. Convert a gene symbol such as `BRCA1` into its stable Ensembl gene ID, read off the canonical transcript and genomic coordinates for downstream transcriptomics, GWAS annotation, or sequence retrieval with [`ensembl-sequence`](https://bio-pro.mintlify.app/tools/database-retrieval/ensembl), or expand the transcript-and-exon hierarchy for splice-isoform analysis. The returned gene ID also feeds [`ensembl-overlap`](https://bio-pro.mintlify.app/tools/database-retrieval/ensembl) and [`ensembl-xrefs`](https://bio-pro.mintlify.app/tools/database-retrieval/ensembl).
+Use this to resolve a gene of interest as the entry point of nearly any Ensembl workflow. Convert a gene symbol such as `BRCA1` into its stable Ensembl gene ID, read off the canonical transcript and genomic coordinates for downstream transcriptomics, GWAS annotation, or sequence retrieval with [`ensembl-sequence`](https://proto.evodesign.org/docs/tools/database-retrieval/ensembl), or expand the transcript-and-exon hierarchy for splice-isoform analysis. The returned gene ID also feeds [`ensembl-overlap`](https://proto.evodesign.org/docs/tools/database-retrieval/ensembl) and [`ensembl-xrefs`](https://proto.evodesign.org/docs/tools/database-retrieval/ensembl).
 
 #### Usage Tips
 
@@ -46,7 +46,7 @@ Retrieves the sequence for an Ensembl gene, transcript, or protein ID and return
 
 #### Applications
 
-Use this to retrieve a reference sequence at gene, transcript, or protein granularity for any downstream analysis. Fetch the spliced mRNA or coding sequence of a canonical transcript resolved by [`ensembl-lookup`](https://bio-pro.mintlify.app/tools/database-retrieval/ensembl) for primer design, codon-usage analysis, or sequence comparison, pull the genomic span with introns for promoter or splice-site studies, or obtain the protein translation for multiple-sequence alignment or structure prediction. Repeat masking and feature masking support cis-element and intron-aware analyses.
+Use this to retrieve a reference sequence at gene, transcript, or protein granularity for any downstream analysis. Fetch the spliced mRNA or coding sequence of a canonical transcript resolved by [`ensembl-lookup`](https://proto.evodesign.org/docs/tools/database-retrieval/ensembl) for primer design, codon-usage analysis, or sequence comparison, pull the genomic span with introns for promoter or splice-site studies, or obtain the protein translation for multiple-sequence alignment or structure prediction. Repeat masking and feature masking support cis-element and intron-aware analyses.
 
 #### Usage Tips
 
@@ -61,7 +61,7 @@ Retrieves features overlapping the genomic region of a given Ensembl ID and retu
 
 #### Applications
 
-Use this to annotate a genomic locus by listing what overlaps it. Identify which gene or transcript contains a GWAS hit, ChIP-seq peak, or ATAC-seq peak, enumerate the regulatory-build features (promoters, enhancers, transcription-factor binding sites) within a region for functional-genomics analysis, or pull overlapping variants filtered to a named set such as ClinVar to ask whether the region is clinically annotated. The locus is typically obtained from [`ensembl-lookup`](https://bio-pro.mintlify.app/tools/database-retrieval/ensembl).
+Use this to annotate a genomic locus by listing what overlaps it. Identify which gene or transcript contains a GWAS hit, ChIP-seq peak, or ATAC-seq peak, enumerate the regulatory-build features (promoters, enhancers, transcription-factor binding sites) within a region for functional-genomics analysis, or pull overlapping variants filtered to a named set such as ClinVar to ask whether the region is clinically annotated. The locus is typically obtained from [`ensembl-lookup`](https://proto.evodesign.org/docs/tools/database-retrieval/ensembl).
 
 #### Usage Tips
 
@@ -75,7 +75,7 @@ Resolves an Ensembl ID to its external-database cross-references and returns a l
 
 #### Applications
 
-Use this to convert identifiers between Ensembl and the other major sequence, gene, and protein resources. Map an Ensembl gene or protein to a UniProt accession before fetching its entry with [`uniprot-fetch`](https://bio-pro.mintlify.app/tools/database-retrieval/uniprot), which then bridges through to PDB structures via SIFTS, recover EntrezGene or RefSeq identifiers for NCBI-side retrieval, or follow GO and InterPro cross-references for functional annotation. The Ensembl ID is commonly produced by [`ensembl-lookup`](https://bio-pro.mintlify.app/tools/database-retrieval/ensembl).
+Use this to convert identifiers between Ensembl and the other major sequence, gene, and protein resources. Map an Ensembl gene or protein to a UniProt accession before fetching its entry with [`uniprot-fetch`](https://proto.evodesign.org/docs/tools/database-retrieval/uniprot), which then bridges through to PDB structures via SIFTS, recover EntrezGene or RefSeq identifiers for NCBI-side retrieval, or follow GO and InterPro cross-references for functional annotation. The Ensembl ID is commonly produced by [`ensembl-lookup`](https://proto.evodesign.org/docs/tools/database-retrieval/ensembl).
 
 #### Usage Tips
 
@@ -89,7 +89,7 @@ Submits an HGVS notation to the Ensembl Variant Effect Predictor REST endpoint a
 
 #### Applications
 
-Use this to predict the functional consequence of a variant and assess its likely impact. Classify a coding or genomic HGVS notation as missense, synonymous, stop-gain, splice-disrupting, or noncoding, then read per-transcript SIFT and PolyPhen predictions alongside optional human-only AlphaMissense, REVEL, and CADD pathogenicity scores for clinical or research variant interpretation. Co-located variant lookups surface population-frequency context from gnomAD and ClinVar annotations. Candidate variants are often identified from features returned by [`ensembl-overlap`](https://bio-pro.mintlify.app/tools/database-retrieval/ensembl) or from a designed or observed substitution in a downstream design workflow.
+Use this to predict the functional consequence of a variant and assess its likely impact. Classify a coding or genomic HGVS notation as missense, synonymous, stop-gain, splice-disrupting, or noncoding, then read per-transcript SIFT and PolyPhen predictions alongside optional human-only AlphaMissense, REVEL, and CADD pathogenicity scores for clinical or research variant interpretation. Co-located variant lookups surface population-frequency context from gnomAD and ClinVar annotations. Candidate variants are often identified from features returned by [`ensembl-overlap`](https://proto.evodesign.org/docs/tools/database-retrieval/ensembl) or from a designed or observed substitution in a downstream design workflow.
 
 #### Usage Tips
 
@@ -100,7 +100,7 @@ Use this to predict the functional consequence of a variant and assess its likel
 
 ## Toolkit Notes
 
-<a href="https://bio-pro.mintlify.app/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://bio-pro.mintlify.app/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://bio-pro.mintlify.app/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://bio-pro.mintlify.app/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
 
 These apply to every Ensembl tool in this toolkit (`ensembl-lookup`, `ensembl-sequence`, `ensembl-overlap`, `ensembl-xrefs`, `ensembl-vep`).
 

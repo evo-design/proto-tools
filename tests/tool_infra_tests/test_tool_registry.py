@@ -1972,15 +1972,17 @@ def test_get_doi():
 def test_get_docs_url():
     """get_docs_url computes URL from tool directory path (one page per dir)."""
     # Single-word tool dir: proto_tools/tools/causal_models/evo2/ → /tools/causal-models/evo2
-    assert ToolRegistry.get_docs_url("evo2-sample") == "https://bio-pro.mintlify.app/tools/causal-models/evo2"
+    assert ToolRegistry.get_docs_url("evo2-sample") == "https://proto.evodesign.org/docs/tools/causal-models/evo2"
 
     # Multi-key tool dir: blast-search and blast-create-db share the blast/ dir
-    assert ToolRegistry.get_docs_url("blast-search") == "https://bio-pro.mintlify.app/tools/sequence-alignment/blast"
+    assert (
+        ToolRegistry.get_docs_url("blast-search") == "https://proto.evodesign.org/docs/tools/sequence-alignment/blast"
+    )
 
     # Tool dir with no links.yaml still resolves — the URL is computed from path
     assert (
         ToolRegistry.get_docs_url("sequence-fetch")
-        == "https://bio-pro.mintlify.app/tools/database-retrieval/sequence-fetch"
+        == "https://proto.evodesign.org/docs/tools/database-retrieval/sequence-fetch"
     )
 
     # Unknown tool
