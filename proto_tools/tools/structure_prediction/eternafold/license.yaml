@@ -1,0 +1,11 @@
+code:
+  spdx: BSD-3-Clause
+  url: https://github.com/eternagame/EternaFold/blob/master/LICENSE
+weights:
+  spdx: BSD-3-Clause
+  url: https://github.com/eternagame/EternaFold/blob/master/parameters/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: false
+notes: 'EternaFold (Stanford, 2017-2022) and the CONTRAfold code it derives from (Chuong Do, 2006) are both BSD-3-Clause (LICENSE in the upstream repository); the EternaFoldParams.v1 parameter file is BSD-3-Clause under parameters/LICENSE. Redistributed source or binaries must keep the copyright notices, and the names of the copyright holders may not be used to endorse derived products. The wrapper compiles the v1.3.1 source during setup and installs the upstream LICENSE beside the parameters.'
+last_updated: '2026-12-04'
