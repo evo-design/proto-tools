@@ -1,0 +1,12 @@
+# Environment variables for the Absolut! tool.
+#
+# Absolut! is user-provisioned: its Inven2 license forbids distribution outside the licensee's
+# organization, so it is never fetched automatically. Forward the user's install location into the
+# isolated env where setup.sh and run.py look for the binary or source and the Structures files.
+# PROTO_HOME / PROTO_MODEL_CACHE are forwarded automatically.
+
+[passthrough]
+# Absolut! install root holding AbsolutNoLib (or its source) and Structures/.
+ABSOLUT_HOME
+# Per-tool override pointing at the install (resolve_weights_dir("absolut")).
+PROTO_ABSOLUT_WEIGHTS_DIR

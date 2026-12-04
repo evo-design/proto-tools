@@ -277,6 +277,11 @@ from proto_tools.tools.database_retrieval import (
 
 # Epitope prediction tools
 from proto_tools.tools.epitope_prediction import (
+    AbsolutBinding,
+    AbsolutBindingConfig,
+    AbsolutBindingInput,
+    AbsolutBindingOutput,
+    AbsolutSlide,
     NetMHCpanBinding,
     NetMHCpanConfig,
     NetMHCpanMetrics,
@@ -291,6 +296,7 @@ from proto_tools.tools.epitope_prediction import (
     ProteinScan,
     normalize_allele,
     normalize_alleles,
+    run_absolut_binding,
     run_netmhcpan_peptides,
     run_netmhcpan_protein,
 )
@@ -1572,6 +1578,13 @@ __all__ = [
     "PyJackhmmerConfig",
     "PyJackhmmerOutput",
     "PyHmmerConfig",
+    # Epitope prediction - Absolut!
+    "AbsolutBinding",
+    "AbsolutBindingConfig",
+    "AbsolutBindingInput",
+    "AbsolutBindingOutput",
+    "AbsolutSlide",
+    "run_absolut_binding",
     # Epitope prediction - netMHCpan
     "NetMHCpanBinding",
     "NetMHCpanConfig",

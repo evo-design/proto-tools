@@ -1,0 +1,27 @@
+code:
+  spdx: Custom (Inven2 Non-Commercial Use License)
+  url: https://github.com/csi-greifflab/Absolut
+  text: 'NON-COMMERCIAL USE LICENSE (Inven2 AS, on behalf of the copyright holders and the
+    University of Oslo). By downloading the software the User accepts the terms. Inven2 grants the
+    User "a worldwide, non-exclusive, royalty-free, non-sublicensable, non-transferable license to
+    the Software, for non-commercial purposes only". "Non-commercial purposes" means teaching and
+    conducting research undertaken by the User; "User" means educational institutions, non-profit
+    organizations and other non-profit legal entities, and excludes all for-profit legal entities.
+    1. The User may use, copy and modify the Software for use within its own organization.
+    2. The User is not authorized to distribute the Software outside its own organization.
+    The Software is provided "as is" without warranty; Inven2, the copyright holders and the
+    University of Oslo are not liable for damages. The license lasts for the term of the
+    copyrights and terminates automatically on non-compliance. Governed by Norwegian law, venue
+    Oslo. Commercial licenses: post@inven2.com. The license text ships with the software as a PDF
+    (20221122 Absolutt license.pdf).'
+commercial_use: 'no'
+redistribution: false
+attribution_required: false
+notes: 'Absolut! is non-commercial, non-profit-only software whose license forbids distribution
+  outside the licensee''s organization, so proto-tools never downloads, vendors or images it: the
+  user stages a compiled AbsolutNoLib binary or the source (setup.sh compiles it) and the
+  precomputed Structures files, and the tool is registered local_only. Outputs (binding energies)
+  are not restricted by the software license. The precomputed Structures dataset
+  (https://doi.org/10.11582/2021.00063) states no license; treat it as research-use data. Cite
+  Robert et al. (2022).'
+last_updated: '2026-12-04'
