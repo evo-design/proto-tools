@@ -1,0 +1,16 @@
+code:
+  spdx: GPL-3.0
+  url: https://github.com/BussemakerLab/ProBoundTools/blob/a79b75f0c08cac461fb438186b81882cdff599d0/LICENSE
+weights:
+  spdx: Custom (MotifCentral, no license stated)
+  url: https://motifcentral.org/
+  text: 'MotifCentral v1.0.0 (MotifCentral.v1.0.0.json, 874 ProBound fits) is published by the Bussemaker lab without a stated license. Cite Rube et al. 2022 (doi:10.1038/s41587-022-01307-0) and the source studies listed in each fit''s metadata.'
+commercial_use: restricted
+redistribution: false
+attribution_required: true
+notes: |
+  ProBoundTools (the scoring program) is GPL-3.0. The ProBound fitting code
+  (RubeGroup/ProBound) is MIT but is not used here. The MotifCentral model catalog
+  has no stated license, so commercial use and redistribution of the models are
+  unclear; treat them as restricted until the authors clarify.
+last_updated: '2026-12-04'
