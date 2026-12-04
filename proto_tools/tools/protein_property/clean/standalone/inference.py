@@ -77,8 +77,13 @@ class CLEANModel:
         logger.update_status("Loading ESM-1b weights")
         import esm
 
-        self.esm_model, self.alphabet = esm.pretrained.load_model_and_alphabet_local(
-            os.path.join(weights_dir, ESM_MODEL_FILE)
+        # fair-esm's load_model_and_alphabet_local(), with weights_only=False: the checkpoint pickles an
+        # argparse.Namespace, which PyTorch 2.6+ refuses to load by default.
+        model_path = os.path.join(weights_dir, ESM_MODEL_FILE)
+        model_data = torch.load(model_path, map_location="cpu", weights_only=False)
+        regression_data = torch.load(model_path[:-3] + "-contact-regression.pt", map_location="cpu", weights_only=False)
+        self.esm_model, self.alphabet = esm.pretrained.load_model_and_alphabet_core(
+            ESM_MODEL_FILE[:-3], model_data, regression_data
         )
         self.esm_model = self.esm_model.eval().to(device)
 
@@ -147,7 +152,7 @@ class CLEANModel:
         import numpy as np
         import torch
         from CLEAN.evaluate import random_nk_model  # type: ignore[import-not-found]
-        from CLEAN.utils import seed_everything  # type: ignore[import-not-found]
+        from CLEAN.utils import seed_everything
 
         logger.update_status("Sampling the p-value background")
         seed_everything()
@@ -175,7 +180,7 @@ class CLEANModel:
         # The upstream package is importable only once load() has put the checkout on sys.path.
         import numpy as np
         import torch
-        from CLEAN.evaluate import infer_confidence_gmm, maximum_separation  # type: ignore[import-not-found]
+        from CLEAN.evaluate import infer_confidence_gmm, maximum_separation
 
         sequences = input_dict["sequences"]
         ec_calling = input_dict["ec_calling"]
