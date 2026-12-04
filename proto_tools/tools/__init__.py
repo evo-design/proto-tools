@@ -652,6 +652,17 @@ from proto_tools.tools.orf_prediction import (
     run_prodigal_prediction,
 )
 
+# Protein property tools
+from proto_tools.tools.protein_property import (
+    DEEPFRI_REPORT_THRESHOLD,
+    DeepFRIAnnotation,
+    DeepFRISequenceConfig,
+    DeepFRISequenceInput,
+    DeepFRISequenceOutput,
+    DeepFRISequencePrediction,
+    run_deepfri_sequence,
+)
+
 # RNA splicing tools
 from proto_tools.tools.rna_splicing import (
     CONTEXT_LENGTH,
@@ -1650,6 +1661,13 @@ __all__ = [
     "TRANSLATION_TABLE_MAP",
     "TranslationTable",
     "run_prodigal_prediction",
+    "DEEPFRI_REPORT_THRESHOLD",
+    "DeepFRIAnnotation",
+    "DeepFRISequenceConfig",
+    "DeepFRISequenceInput",
+    "DeepFRISequenceOutput",
+    "DeepFRISequencePrediction",
+    "run_deepfri_sequence",
     # Inverse folding - ESM-IF1 / ProteinDPO
     "ESMIF1SampleConfig",
     "ESMIF1SampleInput",

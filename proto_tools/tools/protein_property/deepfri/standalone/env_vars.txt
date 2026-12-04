@@ -1,0 +1,8 @@
+# Environment variables for DeepFRI (sequence-based GO / EC function prediction)
+#
+# Lines starting with # are comments and will be ignored.
+# Variables under [set] are set to specific values in the subprocess.
+
+[set]
+# Silence TensorFlow's C++ start-up banner; warnings and errors still print.
+TF_CPP_MIN_LOG_LEVEL=1

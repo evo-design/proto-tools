@@ -1,0 +1,13 @@
+code:
+  spdx: BSD-3-Clause
+  url: https://github.com/flatironinstitute/DeepFRI/blob/master/LICENSE
+weights:
+  spdx: BSD-3-Clause
+  url: https://github.com/flatironinstitute/DeepFRI/blob/master/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: 'The DeepFRI code is BSD-3-Clause (Copyright 2021 Flatiron Institute). The trained models are a public
+  download from the Flatiron Institute linked from the repository README; they carry no separate license, so the
+  repository license is recorded for them. Cite Gligorijevic et al. (2021).'
+last_updated: '2026-12-04'
