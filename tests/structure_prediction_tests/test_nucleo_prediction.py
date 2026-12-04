@@ -87,7 +87,6 @@ def test_nucleo_seed_replaces_seed_list(monkeypatch):
 @pytest.fixture
 def standalone_module(monkeypatch):
     """Load the isolated runner with the same shared helpers used by real workers."""
-    pytest.importorskip("gemmi")
     from proto_tools.utils.standalone_helpers_source import standalone_helpers
 
     monkeypatch.setitem(sys.modules, "standalone_helpers", standalone_helpers)

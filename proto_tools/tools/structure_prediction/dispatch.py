@@ -115,7 +115,7 @@ def predict_structures(
         complexes (Complex | list[Complex]): List of Complex objects to predict.
         toolkit (str): Name of the structure prediction tool. Supported values:
             ``"esmfold"``, ``"esmfold2"``, ``"alphafold2"``, ``"alphafold3"``, ``"boltz2"``, ``"chai1"``, ``"mol1"``, ``"nucleo"``, ``"opendde"``, ``"opendde_v2"``, ``"protenix"``, ``"rf3"``.
-        tool_config (ESMFoldConfig | ESMFold2Config | AlphaFold2Config | AlphaFold3Config | Boltz2Config | Chai1Config | Mol1Config | OpenDDEConfig | OpenDDEV2Config | ProtenixConfig | RF3Config | dict[str, Any] | None): Tool-specific config object, a dict coerced to it, or None for defaults.
+        tool_config (ESMFoldConfig | ESMFold2Config | AlphaFold2Config | AlphaFold3Config | Boltz2Config | Chai1Config | Mol1Config | NucleoConfig | OpenDDEConfig | OpenDDEV2Config | ProtenixConfig | RF3Config | dict[str, Any] | None): Tool-specific config object, a dict coerced to it, or None for defaults.
         msas (ComplexMSAs | list[ComplexMSAs] | None): Pre-computed MSAs, one per complex (a single ``ComplexMSAs`` is normalized to a one-element list, mirroring ``complexes``); chains omitted from a complex's ``per_chain`` map stay single-sequence. When supplied, the tool consumes them directly and skips MMseqs2 homology search.
 
     Returns:
