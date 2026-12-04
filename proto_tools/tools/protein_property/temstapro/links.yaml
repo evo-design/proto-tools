@@ -1,0 +1,7 @@
+github: https://github.com/ievapudz/TemStaPro
+paper: https://doi.org/10.1093/bioinformatics/btae157
+huggingface: https://huggingface.co/Rostlab/prot_t5_xl_half_uniref50-enc
+zenodo: https://zenodo.org/records/7743638
+organizations:
+  - Vilnius University
+  - CasZyme

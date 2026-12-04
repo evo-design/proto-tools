@@ -144,6 +144,8 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 └── <a href="proto_tools/tools/orf_prediction/prodigal/">prodigal/</a>
 <a href="proto_tools/tools/protein_property/">protein_property/</a>               # Protein disorder, structure and function properties
 └── <a href="proto_tools/tools/protein_property/aiupred/">aiupred/</a>
+<a href="proto_tools/tools/protein_property/">protein_property/</a>               # Protein property prediction
+└── <a href="proto_tools/tools/protein_property/temstapro/">temstapro/</a>
 <a href="proto_tools/tools/rna_splicing/">rna_splicing/</a>                   # RNA splice site prediction
 ├── <a href="proto_tools/tools/rna_splicing/pangolin/">pangolin/</a>
 ├── <a href="proto_tools/tools/rna_splicing/splice_transformer/">splice_transformer/</a>
