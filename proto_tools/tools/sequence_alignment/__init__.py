@@ -13,6 +13,14 @@ from proto_tools.tools.sequence_alignment.blast import (
     run_create_blast_db,
     run_local_blast_search,
 )
+from proto_tools.tools.sequence_alignment.cas_offinder import (
+    CasOffinderGuideResult,
+    CasOffinderSearchConfig,
+    CasOffinderSearchInput,
+    CasOffinderSearchOutput,
+    CasOffinderSite,
+    run_cas_offinder_search,
+)
 from proto_tools.tools.sequence_alignment.crispritz import (
     CRISPRITZ_VERSION,
     CRISPRitzHit,
@@ -60,6 +68,13 @@ __all__ = [
     "CreateBlastDbInput",
     "CreateBlastDbConfig",
     "CreateBlastDbOutput",
+    # Cas-OFFinder
+    "CasOffinderGuideResult",
+    "CasOffinderSearchConfig",
+    "CasOffinderSearchInput",
+    "CasOffinderSearchOutput",
+    "CasOffinderSite",
+    "run_cas_offinder_search",
     # CRISPRitz
     "CRISPRITZ_VERSION",
     "CRISPRitzHit",
