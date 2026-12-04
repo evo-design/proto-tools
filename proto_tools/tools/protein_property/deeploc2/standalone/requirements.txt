@@ -1,0 +1,14 @@
+# Versions DeepLoc 2.1 was verified against in the reference image (torch 2.5.1 is installed by setup.sh).
+fair-esm==2.0.0
+transformers==5.25.1
+pytorch-lightning==2.6.6
+sentencepiece==0.2.3
+onnxruntime==1.32.0
+numpy==2.1.2
+pandas==3.1.2
+scipy==1.17.1
+matplotlib==3.11.2
+biopython==1.88
+# DeepLoc imports pkg_resources, which setuptools 81 removes.
+setuptools==72.1.0
+wheel

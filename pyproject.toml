@@ -260,6 +260,7 @@ module = [
     "parade_scoring.*",
     "model.*",
     "src.*",
+    "DeepLoc2.*",
 ]
 ignore_missing_imports = true
 
