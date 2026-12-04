@@ -1,0 +1,55 @@
+code:
+  spdx: Custom (DTU Health Tech Academic Software License)
+  url: https://services.healthtech.dtu.dk/services/DeepLoc-2.1/
+  text: 'ACADEMIC SOFTWARE LICENSE AGREEMENT FOR END-USERS AT PUBLICLY FUNDED ACADEMIC,
+    EDUCATION OR RESEARCH INSTITUTIONS FOR THE USE OF deeploc. Entered into between DTU
+    Health Tech, Technical University of Denmark ("HEALTH") and the LICENSEE by accepting the
+    terms at download. Section 2 (License): "Subject to the terms and conditions of this
+    Agreement a non-exclusive, non-transferable License to use and copy the Licensed Software
+    is made available free of charge for the LICENSEE which is a non-profit educational,
+    academic and/or research institution. The License is only granted for personal and
+    internal use in research only at one Site, where a Site is defined as a set of contiguous
+    buildings in one location." Also from Section 2: "The user and any research assistants,
+    co-workers or other workers who may use the Software agree to not give the program to
+    third parties or grant licenses on software, which include the Software, alone or
+    integrated into other software, to third parties. Modification of the source code is
+    prohibited without the prior written consent of HEALTH. Any use of the software which
+    results in any form of commercialization is not allowed under this license." Users outside
+    publicly funded academic, education or research institutions must obtain a commercial
+    license from health-software@dtu.dk. Section 7 (Software Protection) treats the code as a
+    trade secret and forbids creating derivative works, decompiling or reverse engineering,
+    redistributing, selling, renting, leasing, sublicensing or otherwise transferring rights,
+    removing proprietary notices, and publishing results of benchmark tests run on the Product
+    to a third party without HEALTH''s prior written consent. Section 10 bars using the name of
+    the Licensed Software or of HEALTH in promotional material without consent and requires
+    citing the publications set forth in the manual. The software is provided "as is" without
+    warranty (Section 9), HEALTH has no support obligation (Section 6), the agreement is
+    governed by Danish law (Section 12), and on termination the LICENSEE must destroy all full
+    and partial copies (Section 11). The full terms are shown on the download request form
+    reached from the Downloads tab of the canonical URL above, and ship as
+    deeploc-2.1_license.txt with the download.'
+commercial_use: 'no'
+redistribution: false
+attribution_required: true
+weights:
+  spdx: Custom (DTU Health Tech Academic Software License)
+  url: https://services.healthtech.dtu.dk/services/DeepLoc-2.1/
+  access: request
+  text: 'The five-fold localization, membrane-type and signal-type classifier checkpoints ship
+    inside the gated software archive (under DeepLoc2/models/), so they are covered by the same
+    academic license and are obtained by the same request to DTU Health Tech. The embedding
+    backbones are not part of the archive: ESM-1b (esm1b_t33_650M_UR50S, Fast model) is fetched
+    from Meta''s public URL by fair-esm (MIT), and ProtT5-XL-UniRef50 (Rostlab/prot_t5_xl_uniref50,
+    Accurate model) from Hugging Face, whose model card states no license.'
+notes: 'DeepLoc 2.1 is proprietary software from DTU Health Tech, free only for publicly funded
+  academic, education or research institutions and gated behind per-user registration; a
+  commercial license must be obtained from health-software@dtu.dk. Its license text is DTU''s
+  standard academic agreement, identical to SignalP 6.0''s apart from the product name. There is
+  no public source repository. The license is non-transferable and forbids giving the software
+  to third parties alone or integrated into other software, so the package is never
+  redistributed with proto-tools and the tool is registered local_only. Modification of the
+  source code is prohibited without written consent, so the wrapper installs the staged package
+  unchanged and calls its own prediction routine. Publishing benchmark results to a third party
+  requires prior written consent, so the tests assert structural and relational properties
+  rather than committing score tables. Cite Odum et al. (2024) and Thumuluri et al. (2022).'
+last_updated: '2026-12-04'

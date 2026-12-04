@@ -677,6 +677,11 @@ from proto_tools.tools.protein_property import (
     DeepFRISequenceOutput,
     DeepFRISequencePrediction,
     run_deepfri_sequence,
+    DeepLoc2Config,
+    DeepLoc2Input,
+    DeepLoc2Output,
+    DeepLoc2Prediction,
+    run_deeploc2_predict,
 )
 
 # RNA splicing tools
@@ -1634,6 +1639,12 @@ __all__ = [
     "normalize_alleles",
     "run_netmhcpan_peptides",
     "run_netmhcpan_protein",
+    # Protein property - DeepLoc 2.1
+    "DeepLoc2Config",
+    "DeepLoc2Input",
+    "DeepLoc2Output",
+    "DeepLoc2Prediction",
+    "run_deeploc2_predict",
     # CRISPRGuides
     "CRISPRGuideCandidate",
     "CRISPRGuideEnumerationConfig",

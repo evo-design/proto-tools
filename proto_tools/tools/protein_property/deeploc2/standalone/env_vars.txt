@@ -1,0 +1,12 @@
+# Environment variables for the DeepLoc 2.1 tool.
+#
+# DeepLoc 2.1 is user-provisioned: the download is gated behind DTU's academic license
+# registration and cannot be fetched automatically, so forward the user's staged package
+# location into the isolated env where setup.sh looks for it.
+# PROTO_HOME / PROTO_MODEL_CACHE are forwarded automatically.
+
+[passthrough]
+# The extracted deeploc2_package directory from DTU's archive.
+DEEPLOC2_HOME
+# Per-tool override pointing at the same directory (resolve_weights_dir("deeploc2")).
+PROTO_DEEPLOC2_WEIGHTS_DIR
