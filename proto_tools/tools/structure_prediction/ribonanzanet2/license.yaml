@@ -1,0 +1,12 @@
+code:
+  spdx: MIT
+  url: https://www.kaggle.com/models/shujun717/ribonanzanet2
+weights:
+  spdx: MIT
+  url: https://www.kaggle.com/models/shujun717/ribonanzanet2
+  access: request
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: 'The RibonanzaNet2 model code (Network.py, Shujun He) and the alpha checkpoint are listed as MIT on the Kaggle model shujun717/ribonanzanet2; dropout.py inside it is Apache-2.0 (AlQuraishi Laboratory, OpenFold). Kaggle needs a signed-in account to download, so the user stages the files (SETUP.md) and setup.sh never downloads them. The secondary-structure weights (Kaggle dataset shujun717/rnet2-alpha-ss-weights) are listed as CC0-1.0. Hungarian decoding uses the arnie package (DasLab/arnie, MIT) from PyPI. The secondary-structure head and its decoding follow the public Kaggle notebook shujun717/rnet2-alpha-2d-structure-inference (Kaggle publishes public notebooks under Apache-2.0).'
+last_updated: '2026-12-04'
