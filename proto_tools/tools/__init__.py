@@ -753,6 +753,11 @@ from proto_tools.tools.protein_property import (
     SignalP6Output,
     SignalP6Prediction,
     run_signalp6_predict,
+    DeepSTABpMetrics,
+    DeepSTABpPredictConfig,
+    DeepSTABpPredictInput,
+    DeepSTABpPredictOutput,
+    run_deepstabp_predict,
 )
 
 # RNA splicing tools
@@ -1959,6 +1964,12 @@ __all__ = [
     "DeepTMHMMTopologyMetrics",
     "DeepTMHMMTopologyOutput",
     "run_deeptmhmm_topology",
+    # Protein property - DeepSTABp
+    "DeepSTABpMetrics",
+    "DeepSTABpPredictConfig",
+    "DeepSTABpPredictInput",
+    "DeepSTABpPredictOutput",
+    "run_deepstabp_predict",
     # Inverse folding - ESM-IF1 / ProteinDPO
     "ESMIF1SampleConfig",
     "ESMIF1SampleInput",

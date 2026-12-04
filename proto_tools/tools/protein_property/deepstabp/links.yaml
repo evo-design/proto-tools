@@ -1,0 +1,6 @@
+github: https://github.com/CSBiology/deepStabP
+website: https://csb-deepstabp.bio.rptu.de
+paper: https://doi.org/10.3390/ijms24087444
+huggingface: https://huggingface.co/Rostlab/prot_t5_xl_uniref50
+organizations:
+  - Computational Systems Biology, RPTU Kaiserslautern-Landau
