@@ -1,0 +1,14 @@
+code:
+  spdx: GPL-3.0
+  url: https://github.com/midas-wyss/engineered-riboregulator-ML/blob/master/LICENSE.txt
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: 'The toolkit wraps two upstream repositories under different licenses. The Valeri et al. (2020)
+  engineered-riboregulator-ML repository, including its figure 2 Keras model downloaded by setup.sh, is
+  GPL-3.0 (LICENSE.txt). The Angenent-Mari et al. (2020) CL_RNA_SynthBio repository, including its
+  pre-trained one-hot CNN and MLP downloaded by setup.sh, is MIT (Copyright (c) 2019 lrsoenksen;
+  https://github.com/lrsoenksen/CL_RNA_SynthBio/blob/master/LICENSE). The toolkit as a whole is
+  recorded as GPL-3.0, the more restrictive of the two; redistributing the Valeri model or derived
+  software must follow GPL-3.0 terms, and the MIT models require keeping the MIT copyright notice.'
+last_updated: '2026-12-04'

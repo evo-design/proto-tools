@@ -868,6 +868,7 @@ from proto_tools.tools.sequence_alignment import (
 
 # Sequence scoring tools
 from proto_tools.tools.sequence_scoring import (
+    ANGENENT_MARI_CONSTRUCT_LENGTH,
     ANNOTATION_MIN_BP,
     BORZOI_CONTEXT,
     BORZOI_OUTPUT,
@@ -917,6 +918,7 @@ from proto_tools.tools.sequence_scoring import (
     SPLICE_MIN_BP,
     TARGET_SIGNALS,
     TRACK_NAMES,
+    VALERI_SWITCH_LENGTH,
     WORKFLOW_MIN_BP,
     WORKFLOW_SYNC_LIMIT_BP,
     AkitaV2PredictConfig,
@@ -1166,6 +1168,15 @@ from proto_tools.tools.sequence_scoring import (
     SequenceTargetRange,
     SpliceSite,
     SpliceSiteKind,
+    ToeholdAngenentMariCheckpoint,
+    ToeholdAngenentMariConfig,
+    ToeholdAngenentMariInput,
+    ToeholdAngenentMariOutput,
+    ToeholdAngenentMariResult,
+    ToeholdValeriConfig,
+    ToeholdValeriInput,
+    ToeholdValeriOutput,
+    ToeholdValeriResult,
     Transcript,
     run_akitav2_predict,
     run_alphagenome_predict_intervals,
@@ -1213,6 +1224,8 @@ from proto_tools.tools.sequence_scoring import (
     run_rs3_score,
     run_sapiens_rbs_score,
     run_segmasker,
+    run_toehold_angenentmari,
+    run_toehold_valeri,
 )
 
 # Structure alignment tools
@@ -3148,4 +3161,18 @@ __all__ = [
     "Optimus5PrimeMRLResult",
     "Optimus5PrimeMetrics",
     "run_optimus_5prime_mrl",
+    # Toehold Switch
+    "ANGENENT_MARI_CONSTRUCT_LENGTH",
+    "VALERI_SWITCH_LENGTH",
+    "ToeholdAngenentMariCheckpoint",
+    "ToeholdAngenentMariConfig",
+    "ToeholdAngenentMariInput",
+    "ToeholdAngenentMariOutput",
+    "ToeholdAngenentMariResult",
+    "ToeholdValeriConfig",
+    "ToeholdValeriInput",
+    "ToeholdValeriOutput",
+    "ToeholdValeriResult",
+    "run_toehold_angenentmari",
+    "run_toehold_valeri",
 ]
