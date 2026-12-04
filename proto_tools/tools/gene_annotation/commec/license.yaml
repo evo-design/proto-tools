@@ -1,0 +1,13 @@
+code:
+  spdx: MIT
+  url: https://github.com/ibbis-bio/common-mechanism/blob/main/LICENSE
+data:
+  name: the Common Mechanism screening databases (databases.commec.io)
+  spdx: Custom (terms unstated by IBBIS)
+  url: https://databases.commec.io/latest.json
+  text: IBBIS distributes the commec screening databases from databases.commec.io for use with commec. No license for the database archives is stated in the commec repository or alongside the archives (checked 2026-12-04).
+commercial_use: 'yes'
+redistribution: true
+attribution_required: false
+notes: commec is MIT (installed from bioconda with BLAST, HMMER and Infernal). The databases are provisioned as the registered commec-databases dataset; their terms are unstated, so check with IBBIS before redistributing them.
+last_updated: '2026-12-04'

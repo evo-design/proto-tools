@@ -1,5 +1,15 @@
 """Gene annotation and sequence search tools."""
 
+# Common Mechanism tools
+from proto_tools.tools.gene_annotation.commec import (
+    CommecHit,
+    CommecScreenConfig,
+    CommecScreenInput,
+    CommecScreenOutput,
+    CommecSequenceResult,
+    run_commec_screen,
+)
+
 # CRISPR guide tools
 from proto_tools.tools.gene_annotation.crispr_guides import (
     CRISPRGuideCandidate,
@@ -90,6 +100,13 @@ from proto_tools.tools.gene_annotation.pyhmmer import (
 )
 
 __all__ = [
+    # Common Mechanism
+    "CommecHit",
+    "CommecScreenConfig",
+    "CommecScreenInput",
+    "CommecScreenOutput",
+    "CommecSequenceResult",
+    "run_commec_screen",
     # CRISPR tools
     "CRISPRGuideCandidate",
     "CRISPRGuideEnumerationConfig",

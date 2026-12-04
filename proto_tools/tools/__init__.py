@@ -297,6 +297,11 @@ from proto_tools.tools.epitope_prediction import (
 
 # Gene annotation tools
 from proto_tools.tools.gene_annotation import (
+    CommecHit,
+    CommecScreenConfig,
+    CommecScreenInput,
+    CommecScreenOutput,
+    CommecSequenceResult,
     CrisprArray,
     CRISPRGuideCandidate,
     CRISPRGuideEnumerationConfig,
@@ -345,6 +350,7 @@ from proto_tools.tools.gene_annotation import (
     PyPhmmerConfig,
     PyPhmmerInput,
     PyPhmmerOutput,
+    run_commec_screen,
     run_crispr_guides_enumerate,
     run_crispr_tracr_rna,
     run_meme_fimo_scan,
@@ -1589,6 +1595,13 @@ __all__ = [
     "normalize_alleles",
     "run_netmhcpan_peptides",
     "run_netmhcpan_protein",
+    # Common Mechanism
+    "CommecHit",
+    "CommecScreenConfig",
+    "CommecScreenInput",
+    "CommecScreenOutput",
+    "CommecSequenceResult",
+    "run_commec_screen",
     # CRISPRGuides
     "CRISPRGuideCandidate",
     "CRISPRGuideEnumerationConfig",
