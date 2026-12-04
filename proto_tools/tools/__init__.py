@@ -665,6 +665,11 @@ from proto_tools.tools.protein_property import (
     TemStaProPrediction,
     TemStaProPredictOutput,
     run_temstapro_predict,
+    S4PREDPrediction,
+    S4PREDSecondaryStructureConfig,
+    S4PREDSecondaryStructureInput,
+    S4PREDSecondaryStructureOutput,
+    run_s4pred_secondary_structure,
 )
 
 # RNA splicing tools
@@ -1686,6 +1691,12 @@ __all__ = [
     "TemStaProPredictOutput",
     "TemStaProPrediction",
     "run_temstapro_predict",
+    # S4PRED
+    "S4PREDPrediction",
+    "S4PREDSecondaryStructureConfig",
+    "S4PREDSecondaryStructureInput",
+    "S4PREDSecondaryStructureOutput",
+    "run_s4pred_secondary_structure",
     # Inverse folding - ESM-IF1 / ProteinDPO
     "ESMIF1SampleConfig",
     "ESMIF1SampleInput",

@@ -1,0 +1,15 @@
+code:
+  spdx: GPL-3.0
+  url: https://github.com/psipred/s4pred/blob/main/LICENSE
+commercial_use: 'yes'
+redistribution: false
+attribution_required: false
+notes: |
+  S4PRED (psipred/s4pred) is GPL-3.0. The five ensemble weight files are published by the same
+  authors on the PSIPRED group's public server as part of the release, with no separate license,
+  so the repository's GPL-3.0 is the only stated term for them. The wrapper does not vendor
+  upstream code: setup.sh checks out the repository at a pinned commit and downloads the public
+  weights tarball. GPL-3.0 permits commercial use and redistribution, but its copyleft and
+  source-disclosure obligations make S4PRED unsuitable for bundling in a proprietary image
+  without legal review.
+last_updated: '2026-12-04'

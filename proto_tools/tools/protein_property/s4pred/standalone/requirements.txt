@@ -1,0 +1,1 @@
+biopython  # upstream utilities.py imports Bio.SeqIO at module level
