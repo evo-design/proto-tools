@@ -1,0 +1,9 @@
+code:
+  spdx: MIT
+  url: https://github.com/idptools/metapredict/blob/master/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: 'metapredict (Copyright (c) 2020 Ryan Emenecker - Holehouse Lab - WUSM) is MIT. The V1, V2 and V3 networks ship
+  inside the PyPI wheel under the same license, so nothing is downloaded separately.'
+last_updated: '2026-12-04'

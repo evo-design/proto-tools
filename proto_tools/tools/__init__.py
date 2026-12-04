@@ -688,6 +688,13 @@ from proto_tools.tools.protein_property import (
     CLEANPredictOutput,
     ECCandidate,
     run_clean_predict,
+    MetapredictDisorderConfig,
+    MetapredictDisorderInput,
+    MetapredictDisorderMetrics,
+    MetapredictDisorderOutput,
+    MetapredictDisorderResult,
+    MetapredictRegion,
+    run_metapredict_disorder,
 )
 
 # RNA splicing tools
@@ -1745,6 +1752,14 @@ __all__ = [
     "DeepFRISequenceOutput",
     "DeepFRISequencePrediction",
     "run_deepfri_sequence",
+    # metapredict
+    "MetapredictDisorderConfig",
+    "MetapredictDisorderInput",
+    "MetapredictDisorderMetrics",
+    "MetapredictDisorderOutput",
+    "MetapredictDisorderResult",
+    "MetapredictRegion",
+    "run_metapredict_disorder",
     # Inverse folding - ESM-IF1 / ProteinDPO
     "ESMIF1SampleConfig",
     "ESMIF1SampleInput",
