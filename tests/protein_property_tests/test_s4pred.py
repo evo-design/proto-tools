@@ -28,7 +28,7 @@ _SETUP_SH = (
 
 def test_s4pred_input_normalizes_single_sequence() -> None:
     """A bare string becomes a one-element list."""
-    assert S4PREDSecondaryStructureInput(sequences="MKTAYIAK").sequences  # type: ignore[arg-type] == ["MKTAYIAK"]
+    assert S4PREDSecondaryStructureInput(sequences="MKTAYIAK").sequences == ["MKTAYIAK"]  # type: ignore[arg-type]
 
 
 def test_s4pred_input_accepts_non_canonical_codes() -> None:
@@ -113,9 +113,9 @@ def _check_example_predictions(result: object) -> None:
         assert all(abs(sum(row) - 1.0) < 1e-4 for row in prediction.probabilities)
     ubiquitin, myoglobin = result.predictions
     # Myoglobin is an all-alpha globin; ubiquitin has a five-stranded beta sheet.
-    assert myoglobin["helix_fraction"] > 0.5
-    assert myoglobin["strand_fraction"] < 0.05
-    assert ubiquitin["strand_fraction"] > 0.15
+    assert myoglobin.get("helix_fraction") > 0.5
+    assert myoglobin.get("strand_fraction") < 0.05
+    assert ubiquitin.get("strand_fraction") > 0.15
     assert_metrics_in_spec(result)
 
 
