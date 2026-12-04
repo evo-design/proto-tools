@@ -109,6 +109,16 @@ from proto_tools.tools.sequence_scoring.deeppbs_specificity import (
     DeepPBSSpecificityResult,
     run_deeppbs_specificity,
 )
+from proto_tools.tools.sequence_scoring.deepsilencer import (
+    DEEPSILENCER_BUNDLED_MODELS,
+    DEEPSILENCER_SEQ_LENGTH,
+    DeepSilencerMetrics,
+    DeepSilencerScoreConfig,
+    DeepSilencerScoreInput,
+    DeepSilencerScoreOutput,
+    DeepSilencerScoreResult,
+    run_deepsilencer_score,
+)
 from proto_tools.tools.sequence_scoring.enformer import (
     ENFORMER_CONTEXT,
     ENFORMER_OUTPUT,
@@ -584,6 +594,15 @@ __all__ = [
     "SegmaskerMetrics",
     "SegmaskerOutput",
     "run_segmasker",
+    # DeepSilencer
+    "DEEPSILENCER_BUNDLED_MODELS",
+    "DEEPSILENCER_SEQ_LENGTH",
+    "DeepSilencerMetrics",
+    "DeepSilencerScoreConfig",
+    "DeepSilencerScoreInput",
+    "DeepSilencerScoreOutput",
+    "DeepSilencerScoreResult",
+    "run_deepsilencer_score",
     # DeepPBS Specificity
     "DeepPBSSpecificityInput",
     "DeepPBSSpecificityConfig",

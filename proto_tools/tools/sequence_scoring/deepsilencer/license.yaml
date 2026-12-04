@@ -1,0 +1,11 @@
+code:
+  spdx: Apache-2.0
+  url: https://github.com/xy-chen16/DeepSilencer/blob/c4274cdac5eecee8f11eeb5cb5d17b55652fd4bc/LICENSE
+weights:
+  spdx: Apache-2.0
+  url: https://github.com/xy-chen16/DeepSilencer/blob/c4274cdac5eecee8f11eeb5cb5d17b55652fd4bc/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: 'The trained weights (model/kmer_seq.h5, model/kmer_seq_self_projection.h5) ship in the Apache-2.0 repository and are downloaded from a pinned commit.'
+last_updated: '2026-12-04'
