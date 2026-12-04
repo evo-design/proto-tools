@@ -1,0 +1,14 @@
+code:
+  spdx: GPL-3.0
+  url: https://github.com/barricklab/ostir/blob/master/LICENSE
+commercial_use: 'yes'
+redistribution: false
+attribution_required: false
+notes: |
+  OSTIR is GPL-3.0 and builds on the GPL-3.0 RBS Calculator v1.0 (Salis Lab). It
+  runs on the ViennaRNA Package (https://github.com/ViennaRNA/ViennaRNA/blob/master/COPYING),
+  whose custom license permits research, educational and commercial use but needs
+  the authors' written permission for redistribution for a fee or inclusion in a
+  commercial product. Copyleft plus the ViennaRNA terms make OSTIR unsuitable for
+  bundling in a proprietary SaaS image without legal review.
+last_updated: '2026-12-04'

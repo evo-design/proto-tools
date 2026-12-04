@@ -1,0 +1,3 @@
+ostir==1.1.3
+# OSTIR pins and validates ViennaRNA 2.6.4 (environment.yml), whose wheels stop at Python 3.11.
+ViennaRNA==2.6.4
