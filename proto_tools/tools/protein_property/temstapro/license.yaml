@@ -1,0 +1,15 @@
+code:
+  spdx: MIT
+  url: https://github.com/ievapudz/TemStaPro/blob/main/LICENCE.md
+weights:
+  spdx: MIT
+  url: https://github.com/agemagician/ProtTrans/blob/master/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: TemStaPro's code and its threshold classifier weights (shipped in the repository under
+  models/) are MIT-licensed (Copyright (c) 2023 Ieva Pudziuvelyte). The ProtT5-XL encoder
+  (Rostlab/prot_t5_xl_half_uniref50-enc) comes from the ProtTrans project, whose repository is
+  MIT-licensed; the Hugging Face model card itself declares no license. The MIT license requires
+  keeping the copyright notice with copies of the software.
+last_updated: '2026-12-04'
