@@ -652,6 +652,16 @@ from proto_tools.tools.orf_prediction import (
     run_prodigal_prediction,
 )
 
+# Protein property tools
+from proto_tools.tools.protein_property import (
+    CLEANPredictConfig,
+    CLEANPredictInput,
+    CLEANPrediction,
+    CLEANPredictOutput,
+    ECCandidate,
+    run_clean_predict,
+)
+
 # RNA splicing tools
 from proto_tools.tools.rna_splicing import (
     CONTEXT_LENGTH,
@@ -1633,6 +1643,13 @@ __all__ = [
     "PromoterCalculatorOutput",
     "PromoterCalculatorSequenceResult",
     "PromoterPrediction",
+    # Protein property - CLEAN
+    "CLEANPredictConfig",
+    "CLEANPredictInput",
+    "CLEANPredictOutput",
+    "CLEANPrediction",
+    "ECCandidate",
+    "run_clean_predict",
     # ORF prediction - Orfipy
     "ORFIPY_TRANSLATION_TABLE_MAP",
     "OrfipyConfig",

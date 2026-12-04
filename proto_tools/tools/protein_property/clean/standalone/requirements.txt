@@ -1,0 +1,7 @@
+fair-esm==2.0.0
+numpy
+pandas
+# Unpickles upstream's GMM ensemble (gmm_ensumble.pkl); pinned to the version it was verified with.
+scikit-learn==1.9.1
+scipy
+tqdm

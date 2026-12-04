@@ -1,0 +1,39 @@
+code:
+  spdx: Custom (UIUC Non-Exclusive Research Use License)
+  url: https://github.com/tttianhao/CLEAN/blob/main/NON-EXCLUSIVE%20RESEARCH%20USE%20LICENSE%20FOR%20CLEAN%20SOFTWARE.pdf
+  text: 'NON-EXCLUSIVE RESEARCH USE LICENSE FOR CLEAN SOFTWARE (UIUC Technology No. 2022-192), shipped
+    as a PDF at the root of the upstream repository. "By downloading and using the Software, You accept
+    the terms and conditions of this License." Section 1.5 defines Research Use as "non-profit research,
+    development, academic, educational or personal and individual use, and expressly excludes Commercial
+    Use". Section 2.1: the University of Illinois (Department of Chemical and Biomolecular Engineering)
+    grants "a non-exclusive, non-transferable, restricted license to: 2.1.1. Use the Software for Your
+    Research Use; and 2.1.2. Create Derivative Works of the Software for Your Research Use." Section 2.2:
+    "You shall not make Commercial Use of the Software or Derivative Works of the Software without having
+    executed an appropriate Commercial Use license with ILLINOIS" (contact otm@illinois.edu). Section 2.3:
+    ILLINOIS retains all right, title and interest in the Software. Sections 2.5-2.6: Derivative Works must
+    be clearly marked and renamed as modified versions and must reproduce the notice "the CLEAN software
+    developed by the Department of Chemical and Biomolecular Engineering at the University of Illinois
+    Urbana-Champaign". Section 2.7: reports or published results obtained with the Software must
+    acknowledge it with the citation given in the license, and each such report or publication must be
+    notified to Prof. Huimin Zhao (zhao5@illinois.edu). Section 3 treats the Software as proprietary
+    confidential information to be protected from unauthorized disclosure. The Software is provided
+    without warranty (Section 5), the licensee indemnifies ILLINOIS (Section 6) and assumes all risk
+    (Section 7). The full terms are in the PDF at the URL above.'
+weights:
+  spdx: Custom (UIUC Non-Exclusive Research Use License)
+  url: https://github.com/tttianhao/CLEAN#readme
+  text: 'The pretrained CLEAN weights (split100/split70 projection networks, precomputed EC cluster
+    embeddings and the GMM confidence ensemble) are distributed by the CLEAN authors as a public Google
+    Drive archive linked from the upstream README, as part of the CLEAN Software, and are covered by the
+    same research-use-only license as the code: no commercial use without a license from the University
+    of Illinois. ESM-1b, which CLEAN embeds sequences with, is MIT-licensed by Meta (fair-esm).'
+commercial_use: 'no'
+redistribution: false
+attribution_required: true
+notes: 'CLEAN code and pretrained weights are research-use only (UIUC Non-Exclusive Research Use License):
+  non-profit research, academic, educational or personal use; commercial use needs a separate license
+  from otm@illinois.edu. The license is non-transferable and treats the software as confidential, so
+  proto-tools never vendors it: setup.sh clones the pinned public GitHub commit and downloads the public
+  weights archive into the user''s own cache. Published results must acknowledge CLEAN as the license
+  specifies and be reported to the authors. The ESM-1b encoder (fair-esm) is MIT.'
+last_updated: '2026-12-04'
