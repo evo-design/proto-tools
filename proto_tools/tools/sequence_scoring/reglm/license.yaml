@@ -1,0 +1,11 @@
+code:
+  spdx: MIT
+  url: https://github.com/Genentech/regLM/blob/ad394ceea51da8f9ed34a00d8b7344546a8c46a5/LICENSE.txt
+weights:
+  spdx: CC-BY-4.0
+  url: https://zenodo.org/records/12668907
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: The regLM package (EnformerModel) is MIT (Copyright 2023 Genentech, Inc.). The two yeast regression checkpoints come from the paper's Zenodo record 12668907, released under CC-BY-4.0, and are downloaded by setup.sh rather than redistributed. They were trained on the Vaishnav et al. 2022 GPRA data (Zenodo 4436477, CC-BY-4.0).
+last_updated: '2026-12-04'
