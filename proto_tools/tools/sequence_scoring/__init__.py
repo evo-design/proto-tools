@@ -102,6 +102,18 @@ from proto_tools.tools.sequence_scoring.cherimoya import (
     run_cherimoya_predict,
     run_cherimoya_score,
 )
+from proto_tools.tools.sequence_scoring.deep_nuclease import (
+    DeepNucleaseAsCpf1Config,
+    DeepNucleaseAsCpf1Input,
+    DeepNucleaseAsCpf1Output,
+    DeepNucleaseSpCas9Config,
+    DeepNucleaseSpCas9Input,
+    DeepNucleaseSpCas9Output,
+    GuideActivityMetrics,
+    GuideActivityResult,
+    run_deep_nuclease_ascpf1,
+    run_deep_nuclease_spcas9,
+)
 from proto_tools.tools.sequence_scoring.deeppbs_specificity import (
     DeepPBSSpecificityConfig,
     DeepPBSSpecificityInput,
@@ -501,6 +513,17 @@ __all__ = [
     "MalinoisScoreResult",
     "run_malinois_gradient",
     "run_malinois_score",
+    # DeepSpCas9 / Seq-deepCpf1
+    "DeepNucleaseAsCpf1Config",
+    "DeepNucleaseAsCpf1Input",
+    "DeepNucleaseAsCpf1Output",
+    "DeepNucleaseSpCas9Config",
+    "DeepNucleaseSpCas9Input",
+    "DeepNucleaseSpCas9Output",
+    "GuideActivityMetrics",
+    "GuideActivityResult",
+    "run_deep_nuclease_ascpf1",
+    "run_deep_nuclease_spcas9",
     # Rule Set 3
     "RS3_MODEL",
     "RS3_VERSION",
