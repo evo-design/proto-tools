@@ -197,7 +197,8 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/structure_scoring/metal3d/">metal3d/</a>
 ├── <a href="proto_tools/tools/structure_scoring/pdockq2/">pdockq2/</a>
 ├── <a href="proto_tools/tools/structure_scoring/pyrosetta/">pyrosetta/</a>
-└── <a href="proto_tools/tools/structure_scoring/structure_metrics/">structure_metrics/</a>
+├── <a href="proto_tools/tools/structure_scoring/structure_metrics/">structure_metrics/</a>
+└── <a href="proto_tools/tools/structure_scoring/tap/">tap/</a>
 </pre>
 
 ## Guides
