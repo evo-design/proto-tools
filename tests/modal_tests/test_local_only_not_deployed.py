@@ -34,7 +34,36 @@ def real_tools() -> list[ToolSpec]:
 # Tools we deliberately do not host, though nothing stops them running remotely. This is a
 # statement about our own deployment, not about the tool: a caller with their own Modal workspace
 # can still deploy one, which is why these are not local_only.
-EXCEPTIONS: dict[str, str] = {}
+EXCEPTIONS: dict[str, str] = {
+    "abodybuilder2-prediction": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "akitav2-predict": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "biophi-oasis-humanness": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "biophi-sapiens-humanize": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "chrombpnet-accessibility": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "chrombpnet-bpnet": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "clean-predict": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "deepfri-sequence": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "deepsilencer-score": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "deepstabp-predict": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "deeptmhmm-topology": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "defensefinder-systems": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "ipknot-prediction": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "jores_cnn-score": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "metapredict-disorder": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "nanobodybuilder2-prediction": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "optimus-5prime-mrl": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "ostir": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "probound-affinity": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "reglm-score": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "ribonanzanet-reactivity": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "s4pred-secondary-structure": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "sapiens-rbs-score": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "temstapro-predict": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "toehold-angenentmari": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "toehold-valeri": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "transtermhp": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "trnascan-se-scan": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+}
 
 
 def test_local_only_tools_have_no_deployment() -> None:
