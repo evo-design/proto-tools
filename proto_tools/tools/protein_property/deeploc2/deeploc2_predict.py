@@ -87,6 +87,7 @@ class DeepLoc2Config(BaseConfig):
         model (Literal["Fast", "Accurate"]): DeepLoc's ``-m`` option. ``Fast`` embeds with ESM-1b
             (650M parameters), ``Accurate`` with ProtT5-XL-UniRef50 (3B parameters, about 32 GB of
             memory), which DTU reports as slightly more accurate.
+        device (str): Device to run DeepLoc on; CPU works but is slower.
     """
 
     model: Literal["Fast", "Accurate"] = ConfigField(
@@ -94,6 +95,12 @@ class DeepLoc2Config(BaseConfig):
         default="Fast",
         description="Fast (ESM-1b embeddings) or Accurate (ProtT5-XL, ~32 GB memory, slower)",
         reload_on_change=True,
+    )
+    device: str = ConfigField(
+        title="Device",
+        default="cuda",
+        description="Device to run DeepLoc on; CPU works but is slower",
+        include_in_key=False,
     )
 
 

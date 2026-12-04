@@ -37,7 +37,7 @@ Use this to check that a designed protein will reach its intended compartment, f
 - **`model` trades speed for accuracy.** `Fast` (default) embeds with ESM-1b (650M parameters) and is the high-throughput choice. `Accurate` embeds with ProtT5-XL-UniRef50 (3B parameters, about 32 GB of memory) and is reported as slightly more accurate. The two give different probabilities, so do not mix them within one comparison.
 - **Long sequences are clipped in the middle.** `Fast` keeps the first and last 511 residues of a protein longer than 1,022, and `Accurate` the first and last 2,000 of one longer than 4,000, matching the DeepLoc command line.
 - **Eukaryotes only.** DeepLoc was trained on eukaryotic proteins. For bacterial or archaeal signal peptides use SignalP 6.0.
-- **Use a GPU for more than a handful of sequences.** The tool runs on `device="cpu"` or `"cuda"`. The first call on a host downloads the embedding backbone (ESM-1b, about 7.3 GB, or ProtT5-XL) into the toolkit's cache.
+- **Use a GPU for more than a handful of sequences.** The tool defaults to `device="cuda"` and also runs on `"cpu"`. The first call on a host downloads the embedding backbone (ESM-1b, about 7.3 GB, or ProtT5-XL) into the toolkit's cache.
 
 ## Toolkit Notes
 

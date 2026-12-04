@@ -9,7 +9,7 @@ import sys
 import tempfile
 from typing import Any
 
-from standalone_helpers import get_logger, serialize_output
+from standalone_helpers import get_logger, move_model_to_device, serialize_output
 
 logger = get_logger(__name__)
 
@@ -98,8 +98,12 @@ class DeepLoc2Model:
         self._loaded = True
 
     def to_device(self, device: str) -> None:
-        """Move the loaded model to ``device``."""
-        self.model = self.model.to(device)
+        """Move the loaded model to ``device``, freeing GPU memory when it leaves CUDA."""
+        if not self._loaded:
+            raise ValueError("deeploc2: cannot move unloaded model to device; call load() first")
+        if device == self.device:
+            return
+        self.model = move_model_to_device(self.model, self.device, device)
         self.device = device
 
     def predict(self, sequences: list[str], model_name: str, device: str) -> dict[str, Any]:
@@ -138,7 +142,7 @@ _model: DeepLoc2Model | None = None
 def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
     """Entry point for both persistent-worker and one-shot execution."""
     global _model
-    operation = input_dict.get("operation", "predict")
+    operation = input_dict["operation"]
     if operation != "predict":
         raise ValueError(f"Unknown operation: {operation}")
     if _model is None:
