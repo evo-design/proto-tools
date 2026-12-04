@@ -125,6 +125,13 @@ from proto_tools.tools.structure_prediction.mol1 import (
 )
 from proto_tools.tools.structure_prediction.msa_plan import SentMSA
 from proto_tools.tools.structure_prediction.msa_reporting import build_msa_conditioning
+from proto_tools.tools.structure_prediction.nucleo import (
+    NucleoConfig,
+    NucleoInput,
+    NucleoMetrics,
+    NucleoOutput,
+    run_nucleo_prediction,
+)
 from proto_tools.tools.structure_prediction.opendde import (
     OpenDDEConfig,
     OpenDDEInput,
@@ -291,6 +298,12 @@ __all__ = [
     "Mol1Metrics",
     "Mol1Output",
     "run_mol1_prediction",
+    # Nucleo
+    "NucleoConfig",
+    "NucleoInput",
+    "NucleoMetrics",
+    "NucleoOutput",
+    "run_nucleo_prediction",
     # OpenDDE
     "run_opendde",
     "OpenDDEInput",
