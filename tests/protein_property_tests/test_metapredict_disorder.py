@@ -10,6 +10,7 @@ from proto_tools.tools.protein_property.metapredict import (
     MetapredictDisorderInput,
     run_metapredict_disorder,
 )
+from tests.conftest import benchmark_twice, random_protein_sequences
 from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
@@ -133,3 +134,21 @@ def test_metapredict_networks_and_minimum_idr_size():
     assert strict.disorder == loose.disorder
     assert loose.metrics.fraction_disordered >= strict.metrics.fraction_disordered
     assert all(region.end - region.start + 1 >= 40 for region in strict.disordered_regions)
+
+
+# ── Benchmark ─────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.benchmark("metapredict-disorder")
+@pytest.mark.slow
+def test_metapredict_disorder_benchmark(request: pytest.FixtureRequest) -> None:
+    """Benchmark metapredict-disorder: 500 random 500-aa protein sequences on CPU (cold + warm)."""
+    inputs = MetapredictDisorderInput(sequences=random_protein_sequences(n=500, length=500, seed=0))
+    config = MetapredictDisorderConfig()
+
+    result = benchmark_twice(request, "metapredict", lambda: run_metapredict_disorder(inputs, config))
+    validate_output(result)
+
+    assert result.tool_id == "metapredict-disorder"
+    assert len(result.results) == 500
+    assert all(len(item.disorder) == 500 for item in result.results)
