@@ -1,0 +1,15 @@
+code:
+  spdx: Apache-2.0
+  url: https://github.com/calico/basenji/blob/06ce5d387e20b47184d05433b3983163c5f923cd/LICENSE
+weights:
+  spdx: Apache-2.0
+  url: https://github.com/calico/basenji/tree/06ce5d387e20b47184d05433b3983163c5f923cd/manuscripts/akita/v2
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: |
+  The model code (calico/basenji) is Apache-2.0. The AkitaV2 weights are published in the
+  public basenji_hic Google Cloud bucket from basenji's manuscripts/akita/v2 page with no
+  separate license, so they are taken to fall under the repository's Apache-2.0 license.
+  akita_utils and akitaV2-analyses (Fudenberg lab) are MIT but are not used at runtime.
+last_updated: '2026-12-04'
