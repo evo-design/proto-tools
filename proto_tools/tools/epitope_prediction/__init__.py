@@ -1,5 +1,13 @@
-"""MHC binding and T-cell epitope prediction tools."""
+"""MHC binding, T-cell epitope and antibody-antigen binding prediction tools."""
 
+from proto_tools.tools.epitope_prediction.absolut import (
+    AbsolutBinding,
+    AbsolutBindingConfig,
+    AbsolutBindingInput,
+    AbsolutBindingOutput,
+    AbsolutSlide,
+    run_absolut_binding,
+)
 from proto_tools.tools.epitope_prediction.netmhcpan import (
     NetMHCpanBinding,
     NetMHCpanConfig,
@@ -20,6 +28,13 @@ from proto_tools.tools.epitope_prediction.netmhcpan import (
 )
 
 __all__ = [
+    # Absolut!
+    "AbsolutBinding",
+    "AbsolutBindingConfig",
+    "AbsolutBindingInput",
+    "AbsolutBindingOutput",
+    "AbsolutSlide",
+    "run_absolut_binding",
     # netMHCpan
     "NetMHCpanBinding",
     "NetMHCpanConfig",
