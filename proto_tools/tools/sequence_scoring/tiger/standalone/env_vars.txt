@@ -1,0 +1,10 @@
+# Environment variables for the TIGER tool.
+#
+# TIGER is user-staged: its single-user NYGC license treats downloading as acceptance
+# and forbids redistribution, so the files are never fetched automatically. Forward
+# the user's staging location into the isolated env where setup.sh and run.py look
+# for it. PROTO_HOME / PROTO_MODEL_CACHE are forwarded automatically.
+
+[passthrough]
+# Per-tool override pointing at the staged TIGER directory (resolve_weights_dir("tiger")).
+PROTO_TIGER_WEIGHTS_DIR

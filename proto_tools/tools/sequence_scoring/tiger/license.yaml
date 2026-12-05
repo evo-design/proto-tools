@@ -1,0 +1,43 @@
+code:
+  spdx: Custom (NYGC Software License Agreement, Single User, Academic and Non-Commercial Research)
+  url: https://github.com/daklab/tiger/blob/main/LICENSE
+  text: 'NEW YORK GENOME CENTER SOFTWARE LICENSE AGREEMENT, SINGLE USER LICENSE FOR NOT-FOR-PROFIT
+    ENTITIES FOR ACADEMIC AND NON-COMMERCIAL RESEARCH PURPOSES ONLY. The agreement is effective
+    "at the date the downloading of tiger (the PROGRAM) is completed. Downloading this software
+    constitutes acceptance of these conditions." Section 2.1 grants, "solely for a single user and
+    solely for academic and noncommercial research purposes, a non-exclusive, non-transferable
+    license to: (a) download, execute and display the PROGRAM, and (b) create BUG FIXES and modify
+    the PROGRAM as necessary." Section 2.2: "In no event shall LICENSEE sublicense or distribute the
+    PROGRAM, in whole or in part, without prior written permission from NYGC. LICENSEE agrees not to
+    put the PROGRAM, in whole or in part, on a network, server, or other similar technology that may
+    be accessed by any individual other than the LICENSEE." Section 2.3 forbids any commercial use,
+    rewriting the PROGRAM "in another computer language or otherwise adapted to circumvent the need
+    for obtaining a license", and reverse engineering or disassembling it. Section 3 asks the
+    LICENSEE to provide NYGC a written evaluation and accurate registration information, grants NYGC
+    a license to any bug fixes or modifications (to be provided promptly), and requires citing
+    "Andrew Stirn, tiger. New York Genome Center (https://github.com/daklab/tiger)". Section 4 keeps
+    title with NYGC and requires retaining the copyright notice "Copyright 2023 New York Genome
+    Center". The PROGRAM is delivered "as is" (Section 6), the agreement is personal to the LICENSEE
+    (Section 7), NYGC may terminate it on written notice, after which all copies must be destroyed
+    (Section 8.2), and it is governed by New York law (Section 8.7). For-profit entities or
+    commercial uses must negotiate a license with NYGC. Full text: LICENSE.txt in the repository
+    and in the Hugging Face Space.'
+commercial_use: 'no'
+redistribution: false
+attribution_required: true
+weights:
+  spdx: Custom (NYGC Software License Agreement, Single User, Academic and Non-Commercial Research)
+  url: https://huggingface.co/spaces/davidaknowles/tiger/blob/main/LICENSE.txt
+  text: 'The trained model (model/) and the calibration and scoring parameter pickles are part of
+    the PROGRAM as distributed in the daklab/tiger repository and the davidaknowles/tiger Hugging
+    Face Space, so they are covered by the same single-user NYGC license, which is accepted by
+    downloading them.'
+notes: 'TIGER is free only for single-user academic and non-commercial research, and the NYGC license
+  treats completing the download as accepting it. It forbids distributing the program in whole or in
+  part and putting it on a server that anyone other than the licensee can access, so proto-tools never
+  downloads, bundles or re-implements it: the user stages upstream tiger.py, model/ and the two
+  parameter pickles once (see SETUP.md), setup.sh checks them against pinned SHA-256s, and the worker
+  imports the staged tiger.py and calls its own functions. The tool is registered local_only and can
+  never run on a remote or hosted worker. Cite Wessels et al. (2024) and, per Section 3 of the
+  license, "Andrew Stirn, tiger. New York Genome Center (https://github.com/daklab/tiger)".'
+last_updated: '2026-12-04'

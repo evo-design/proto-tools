@@ -419,6 +419,16 @@ from proto_tools.tools.sequence_scoring.segmasker import (
     SegmaskerOutput,
     run_segmasker,
 )
+from proto_tools.tools.sequence_scoring.tiger import (
+    TIGER_GUIDE_LENGTH,
+    TIGER_TARGET_CONTEXT,
+    TigerGuide,
+    TigerOnTargetConfig,
+    TigerOnTargetInput,
+    TigerOnTargetOutput,
+    TigerTranscriptGuides,
+    run_tiger_on_target,
+)
 from proto_tools.tools.sequence_scoring.toehold import (
     ANGENENT_MARI_CONSTRUCT_LENGTH,
     VALERI_SWITCH_LENGTH,
@@ -847,4 +857,13 @@ __all__ = [
     "DeepSTARRScoreResult",
     "run_deepstarr_embryo_score",
     "run_deepstarr_score",
+    # TIGER
+    "TIGER_GUIDE_LENGTH",
+    "TIGER_TARGET_CONTEXT",
+    "TigerGuide",
+    "TigerOnTargetConfig",
+    "TigerOnTargetInput",
+    "TigerOnTargetOutput",
+    "TigerTranscriptGuides",
+    "run_tiger_on_target",
 ]
