@@ -178,6 +178,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/sequence_scoring/borzoi/">borzoi/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/cherimoya/">cherimoya/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/chrombpnet/">chrombpnet/</a>
+├── <a href="proto_tools/tools/sequence_scoring/crispron/">crispron/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/deeppbs_specificity/">deeppbs_specificity/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/deepsilencer/">deepsilencer/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/deepstarr/">deepstarr/</a>

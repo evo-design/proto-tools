@@ -1,0 +1,4 @@
+tensorflow-cpu==2.15.1
+numpy<2
+ViennaRNA==2.7.2
+biopython==1.84

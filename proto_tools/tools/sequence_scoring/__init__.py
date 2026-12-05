@@ -131,6 +131,15 @@ from proto_tools.tools.sequence_scoring.chrombpnet import (
     run_chrombpnet_accessibility,
     run_chrombpnet_bpnet,
 )
+from proto_tools.tools.sequence_scoring.crispron import (
+    CRISPRON_MODEL,
+    CRISPRonMetrics,
+    CRISPRonScoreConfig,
+    CRISPRonScoreInput,
+    CRISPRonScoreOutput,
+    CRISPRonScoreResult,
+    run_crispron_score,
+)
 from proto_tools.tools.sequence_scoring.deep_nuclease import (
     DeepNucleaseAsCpf1Config,
     DeepNucleaseAsCpf1Input,
@@ -684,6 +693,14 @@ __all__ = [
     "DreamLegNetYeastOutput",
     "DreamLegNetYeastResult",
     "run_dream_legnet_yeast",
+    # CRISPRon
+    "CRISPRON_MODEL",
+    "CRISPRonMetrics",
+    "CRISPRonScoreConfig",
+    "CRISPRonScoreInput",
+    "CRISPRonScoreOutput",
+    "CRISPRonScoreResult",
+    "run_crispron_score",
     # Enformer
     "EnformerInput",
     "EnformerGradientCandidate",
