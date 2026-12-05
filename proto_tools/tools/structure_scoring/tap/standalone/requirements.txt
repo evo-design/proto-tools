@@ -1,0 +1,11 @@
+tap-developability==2.0.1
+ImmuneBuilder==1.2
+antibody-utils[numbering]==0.1.3
+anarcii==2.0.8
+openmm==8.6.1
+pdbfixer==1.12.0
+freesasa==2.2.1
+biopython==1.88
+scipy==1.17.1
+einops==0.8.2
+requests==2.34.2

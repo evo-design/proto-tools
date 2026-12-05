@@ -1575,6 +1575,11 @@ from proto_tools.tools.structure_scoring import (
     StructureMetricsInput,
     StructureMetricsOutput,
     StructureQualityMetrics,
+    TAPDevelopabilityConfig,
+    TAPDevelopabilityInput,
+    TAPDevelopabilityOutput,
+    TAPFlags,
+    TAPProfile,
     run_dssp_secondary_structure,
     run_ipsae_scoring,
     run_metal3d_prediction,
@@ -1585,6 +1590,7 @@ from proto_tools.tools.structure_scoring import (
     run_pyrosetta_sap,
     run_pyrosetta_sasa,
     run_structure_metrics,
+    run_tap_developability,
 )
 from proto_tools.tools.tool_registry import ToolRegistry, ToolSpec, tool
 from proto_tools.utils.tool_cache import (
@@ -3278,4 +3284,11 @@ __all__ = [
     "ToeholdValeriResult",
     "run_toehold_angenentmari",
     "run_toehold_valeri",
+    # Structure scoring - TAP
+    "run_tap_developability",
+    "TAPDevelopabilityInput",
+    "TAPDevelopabilityConfig",
+    "TAPDevelopabilityOutput",
+    "TAPProfile",
+    "TAPFlags",
 ]
