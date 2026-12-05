@@ -83,7 +83,7 @@ class SeqDeepCpf1:
 
     def __init__(self, weights_dir: str) -> None:
         """Read the Seq-deepCpf1 layers from the Keras 1 HDF5 file in ``weights_dir``."""
-        import h5py  # type: ignore[import-not-found]
+        import h5py
 
         def layer(handle: Any, name: str) -> tuple[Any, Any]:
             return handle[name][f"{name}_W"][()], handle[name][f"{name}_b"][()]
