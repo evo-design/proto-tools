@@ -12,6 +12,16 @@ from proto_tools.tools.gene_annotation.cctyper import (
     run_cctyper_loci,
 )
 
+# Common Mechanism tools
+from proto_tools.tools.gene_annotation.commec import (
+    CommecHit,
+    CommecScreenConfig,
+    CommecScreenInput,
+    CommecScreenOutput,
+    CommecSequenceResult,
+    run_commec_screen,
+)
+
 # CRISPR guide tools
 from proto_tools.tools.gene_annotation.crispr_guides import (
     CRISPRGuideCandidate,
@@ -184,6 +194,13 @@ __all__ = [
     "CCTyperLocus",
     "CCTyperSequenceResult",
     "run_cctyper_loci",
+    # Common Mechanism
+    "CommecHit",
+    "CommecScreenConfig",
+    "CommecScreenInput",
+    "CommecScreenOutput",
+    "CommecSequenceResult",
+    "run_commec_screen",
     # CRISPR tools
     "CRISPRGuideCandidate",
     "CRISPRGuideEnumerationConfig",

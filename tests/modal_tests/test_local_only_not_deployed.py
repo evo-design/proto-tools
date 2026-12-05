@@ -43,6 +43,7 @@ EXCEPTIONS: dict[str, str] = {
     "chrombpnet-accessibility": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "chrombpnet-bpnet": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "clean-predict": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "commec-screen": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "crispron-score": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "deepfri-sequence": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "deepsilencer-score": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
