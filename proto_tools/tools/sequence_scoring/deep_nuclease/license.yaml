@@ -1,0 +1,13 @@
+code:
+  spdx: MIT
+  url: https://github.com/evo-design/proto-tools
+weights:
+  spdx: Custom (DeepSpCas9 MIT; Seq-deepCpf1 no license declared)
+  url: https://github.com/MyungjaeSong/Paired-Library/tree/DeepCRISPR.info/DeepCpf1
+  text: The DeepSpCas9 checkpoint is downloaded from Goosang-Yu/genet-models, whose package metadata declares the MIT license. The Seq-deepCpf1 weights are downloaded from the authors' MyungjaeSong/Paired-Library repository, which has no LICENSE file, and also ship as Supplementary Software with Kim et al. 2018 (Nature Biotechnology) without stated terms. No license is granted for them, so all rights stay with the authors.
+commercial_use: restricted
+redistribution: false
+attribution_required: true
+proto_tools_original: true
+notes: The inference code is proto-tools original (numpy forward passes over the published weights, checked against genet 0.17.2 and the upstream DeepCpf1 example). Seq-deepCpf1 weights carry no declared license; ask the authors before commercial use or redistribution.
+last_updated: '2026-12-04'
