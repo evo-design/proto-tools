@@ -1,0 +1,11 @@
+code:
+  spdx: MIT
+  url: https://github.com/Jingyu-Fan/GRACE/blob/3e44cd75beaa58758e2e8ea5d1b77326860dfa0e/LICENSE
+weights:
+  spdx: MIT
+  url: https://github.com/Jingyu-Fan/GRACE/blob/3e44cd75beaa58758e2e8ea5d1b77326860dfa0e/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: GRACE's code and its trained K562 and GM12878 checkpoints are distributed together in Jingyu-Fan/GRACE under the MIT License (Copyright 2024 Jingyu Fan), whose notice must be kept. The MPRA tables bundled in the same repository (assets/data) are the Fan et al. 2026 supplementary data, licensed CC-BY-NC-ND-4.0 with the paper; this toolkit does not download them.
+last_updated: '2026-12-05'
