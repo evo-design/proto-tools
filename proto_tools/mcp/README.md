@@ -25,7 +25,7 @@ deploying a tool.
 The server depends on `fastmcp`, which is not part of the base install:
 
 ```bash
-pip install "proto-tools[mcp] @ git+https://github.com/evo-design/proto-tools.git"
+pip install "proto-bio[mcp]"
 ```
 
 This installs a `proto-tools-mcp` command. Check it resolves:

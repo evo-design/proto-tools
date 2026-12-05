@@ -1,0 +1,73 @@
+name: Publish to PyPI
+
+# Publishes proto-bio after Unit Tests pass on a push to main. The version is the major.minor in
+# proto_tools/__init__.py with this workflow's run number as the patch, so every release is newer
+# than the last. Raise major.minor there by hand.
+
+on:
+  workflow_run:
+    workflows: [Unit Tests]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: publish-pypi
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'evo-design/proto-tools' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.stamp.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Stamp version
+        id: stamp
+        run: |
+          version=$(python - <<'PY'
+          import pathlib, re
+          path = pathlib.Path("proto_tools/__init__.py")
+          source = path.read_text()
+          major, minor = re.search(r'^__version__ = "(\d+)\.(\d+)\.\d+"$', source, re.M).groups()
+          version = f"{major}.{minor}.${{ github.run_number }}"
+          path.write_text(re.sub(r'^__version__ = ".*"$', f'__version__ = "{version}"', source, count=1, flags=re.M))
+          print(version)
+          PY
+          )
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: pip install build
+      - run: python -m build
+      - name: Check the wheel carries the stamped version
+        run: |
+          pip install --no-deps dist/*.whl
+          cd /tmp && python -c "import importlib.metadata as m; assert m.version('proto-bio') == '${{ steps.stamp.outputs.version }}'"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/proto-bio/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write  # PyPI Trusted Publishing (OIDC)
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true  # a re-run of a published run keeps its run number
