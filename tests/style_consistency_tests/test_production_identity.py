@@ -3,7 +3,6 @@
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_OFFICIAL_REPOSITORY = "https://github.com/evo-design/proto-tools"
 _TEXT_SUFFIXES = {".bib", ".ipynb", ".json", ".md", ".py", ".sh", ".toml", ".txt", ".yaml", ".yml"}
 _FORBIDDEN_MARKERS = {
     "proto-tools-dev": "private development repository",
@@ -34,7 +33,8 @@ def test_production_sources_exclude_development_wiring() -> None:
     assert not violations, "Production-facing files contain development wiring:\n" + "\n".join(violations)
 
 
-def test_documented_installation_uses_official_repository() -> None:
-    """The installation example must work from official source."""
+def test_documented_installation_uses_the_pypi_package() -> None:
+    """The installation example must install the published PyPI package."""
     readme = (_REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert f"pip install git+{_OFFICIAL_REPOSITORY}.git" in readme
+    assert "pip install proto-bio
+" in readme

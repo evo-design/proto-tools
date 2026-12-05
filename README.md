@@ -38,17 +38,16 @@ Proto-tools is open source under an MIT license. Contributions are welcome!
 Proto-tools requires Python 3.10+:
 
 ```bash
-pip install git+https://github.com/evo-design/proto-tools.git
+pip install proto-bio
 ```
+
+The package installs as `proto-bio` and imports as `proto_tools`. Every merge to `main` publishes a new release.
 
 Proto-tools requires Pydantic 2.12 or newer. Registered calls revalidate input
 and configuration models while excluding computed fields, so environments pinned
 to an older Pydantic release must upgrade before installing this version.
 
 To use these tools from Claude, ChatGPT, or another AI assistant, connect our MCP server. See the [MCP installation guide](https://proto.evodesign.org/docs/mcp/installation).
-
-> [!NOTE]
-> A direct PyPI install (`pip install proto-tools`) will be available soon.
 
 > [!NOTE]
 > If you are developing or contributing to this project, follow the setup instructions in [CONTRIBUTING.md](CONTRIBUTING.md) instead.

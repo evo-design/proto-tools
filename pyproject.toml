@@ -3,8 +3,8 @@ requires = ["setuptools>=64", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "proto-tools"
-version = "0.1.0"
+name = "proto-bio"
+dynamic = ["version"]
 description = "A unified library of computational and AI tools for biology"
 readme = "README.md"
 license = {text = "MIT"}
@@ -392,6 +392,9 @@ ban-relative-imports = "all"
 
 [tool.ruff.format]
 docstring-code-format = true
+
+[tool.setuptools.dynamic]
+version = {attr = "proto_tools.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["."]
