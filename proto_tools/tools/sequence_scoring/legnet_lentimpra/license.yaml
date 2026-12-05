@@ -1,0 +1,11 @@
+code:
+  spdx: MIT
+  url: https://github.com/autosome-ru/human_legnet/blob/main/LICENSE
+weights:
+  spdx: CC-BY-4.0
+  url: https://zenodo.org/records/10558183
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: The MPRA-LegNet architecture is re-implemented from autosome-ru/human_legnet (MIT, Dmitry Penzar). The trained HepG2, K562 and WTC11 checkpoints are downloaded from Zenodo record 10558183, released under CC-BY-4.0, which requires attribution to Agarwal et al. 2025.
+last_updated: '2026-12-04'

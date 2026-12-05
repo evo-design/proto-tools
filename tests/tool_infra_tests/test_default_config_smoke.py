@@ -40,6 +40,10 @@ _COVERED_ELSEWHERE: dict[str, tuple[str, str]] = {
     "evo2": ("tests.causal_models_tests.test_evo2", "test_evo2_sample_tool"),
     "iglm": ("tests.causal_models_tests.test_iglm", "test_iglm_infill_designs_feed_straight_into_scoring"),
     "jores_cnn": ("tests.sequence_scoring_tests.test_jores_cnn", "test_jores_cnn_matches_upstream_eugene"),
+    "legnet_lentimpra": (
+        "tests.sequence_scoring_tests.test_legnet_lentimpra",
+        "test_legnet_lentimpra_matches_upstream_human_legnet",
+    ),
     "mol1": ("tests.structure_prediction_tests.test_mol1_prediction", "test_mol1_prediction_default_sampling"),
     "rfd4": ("tests.structure_design_tests.test_rfd4", "test_rfd4_design_scaffolds_a_motif"),
 }

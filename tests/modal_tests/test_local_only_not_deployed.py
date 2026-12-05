@@ -54,6 +54,7 @@ EXCEPTIONS: dict[str, str] = {
     "infernal-cmsearch": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "ipknot-prediction": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "jores_cnn-score": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "legnet_lentimpra-score": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "metapredict-disorder": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "nanobodybuilder2-prediction": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "optimus-5prime-mrl": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
