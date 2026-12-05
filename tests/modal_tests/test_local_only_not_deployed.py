@@ -49,6 +49,7 @@ EXCEPTIONS: dict[str, str] = {
     "deepstarr-score": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "deeptmhmm-topology": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "defensefinder-systems": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "dream-legnet-yeast": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "eternafold-prediction": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "infernal-cmscan": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "infernal-cmsearch": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",

@@ -172,6 +172,18 @@ from proto_tools.tools.sequence_scoring.deepstarr import (
     run_deepstarr_embryo_score,
     run_deepstarr_score,
 )
+from proto_tools.tools.sequence_scoring.dream_models import (
+    DREAM_LEGNET_BUNDLED,
+    DREAM_YEAST_3P_ADAPTER,
+    DREAM_YEAST_5P_ADAPTER,
+    DREAM_YEAST_REGION_LENGTH,
+    DreamLegNetYeastConfig,
+    DreamLegNetYeastInput,
+    DreamLegNetYeastMetrics,
+    DreamLegNetYeastOutput,
+    DreamLegNetYeastResult,
+    run_dream_legnet_yeast,
+)
 from proto_tools.tools.sequence_scoring.enformer import (
     ENFORMER_CONTEXT,
     ENFORMER_OUTPUT,
@@ -661,6 +673,17 @@ __all__ = [
     "ChromBPNetVariant",
     "run_chrombpnet_accessibility",
     "run_chrombpnet_bpnet",
+    # DREAM models
+    "DREAM_LEGNET_BUNDLED",
+    "DREAM_YEAST_3P_ADAPTER",
+    "DREAM_YEAST_5P_ADAPTER",
+    "DREAM_YEAST_REGION_LENGTH",
+    "DreamLegNetYeastConfig",
+    "DreamLegNetYeastInput",
+    "DreamLegNetYeastMetrics",
+    "DreamLegNetYeastOutput",
+    "DreamLegNetYeastResult",
+    "run_dream_legnet_yeast",
     # Enformer
     "EnformerInput",
     "EnformerGradientCandidate",
