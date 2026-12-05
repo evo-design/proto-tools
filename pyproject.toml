@@ -80,16 +80,10 @@ Issues = "https://github.com/evo-design/proto-tools/issues"
 
 [project.scripts]
 proto-tools = "proto_tools.cli:main"
-proto-tools-mcp = "proto_tools.mcp.server:main"
 
 [project.optional-dependencies]
 
-mcp = [
-    "fastmcp>=3.0",
-]
-
 dev = [
-    "fastmcp>=3.0",
     "tomli>=2.0; python_version < '3.11'",
 
     "pytest>=7.3.0",

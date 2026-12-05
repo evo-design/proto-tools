@@ -1,4 +1,4 @@
-"""Selection of the backend an MCP server talks to, resolved once at startup."""
+"""Selection of the backend a call runs on: a Modal deployment or this machine."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ class DeviceUnavailableError(RuntimeError):
 
 
 def resolve_device(requested: str | None = None) -> Device:
-    """Return the backend this server will use.
+    """Return the backend calls will use.
 
     Args:
         requested (str | None): An explicit choice, from ``--device`` or

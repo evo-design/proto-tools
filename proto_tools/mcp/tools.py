@@ -1,4 +1,4 @@
-"""Tool implementations behind the MCP server, kept free of MCP decorators."""
+"""Tool implementations behind the hosted MCP server and the CLI, kept free of MCP decorators."""
 
 from __future__ import annotations
 
@@ -720,8 +720,8 @@ def _dispatch(
     ``local_device`` is the torch device for a call answered in this process (see
     ``_local_device``); a ``device="local"`` call arrives with it already in ``cfg``.
 
-    The server is a stdio process on the caller's own machine, so "run it here" is always an
-    option and is sometimes the only correct one. Which tools that covers is a property of the
+    This process can always answer a call itself, and for some tools that is the only correct
+    answer. Which tools that covers is a property of the
     tool rather than a choice for the caller, so the answer comes from the registry and the config,
     the same three questions the tool wrapper asks for a direct call.
 
@@ -742,13 +742,13 @@ def _dispatch(
         ran_on: Device = "local" if runs_in_process(tool_key) else device
         return spec.function(payload, cfg), ran_on
     # A search mode whose implementation is an HTTP call is answered from here. Otherwise the
-    # server would look for a deployment that such a tool has no reason to have.
+    # call would look for a deployment that such a tool has no reason to have.
     if (reason := cfg.local_execution_reason(device)) is not None:
         logger.info("Tool %s: %s Running in this process instead.", tool_key, reason)
         cfg.device = local_device
         return spec.function(payload, cfg), "local"
-    # Declared undeployable. Its inputs live on this machine, which is where the server is, so
-    # running it here answers the call instead of naming a deployment that will never exist.
+    # Declared undeployable. Its inputs live on this machine, so running it here answers the
+    # call instead of naming a deployment that will never exist.
     if spec.local_only is not None:
         logger.info("Tool %s: %s Running in this process instead.", tool_key, spec.local_only)
         cfg.device = local_device

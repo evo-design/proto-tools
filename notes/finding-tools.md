@@ -12,7 +12,7 @@ Returned values are Pydantic v2 `BaseModel` instances or plain JSON-serializable
 
 ## CLI and MCP
 
-The CLI verbs `list`, `search`, `schema`, `example`, `info`, `run` and `workspace` mirror the MCP tools `list_tools`, `search_tools`, `get_tool_schema`, `get_tool_example`, `get_tool_info`, `run_tool` and `workspace_info`. The CLI, the local MCP server, and the hosted MCP server all call the same functions in `proto_tools/mcp/tools.py`, so they return the same results.
+The CLI verbs `list`, `search`, `schema`, `example`, `info`, `run` and `workspace` mirror the MCP tools `list_tools`, `search_tools`, `get_tool_schema`, `get_tool_example`, `get_tool_info`, `run_tool` and `workspace_info`. The CLI and the hosted MCP server call the same functions in `proto_tools/mcp/tools.py`, so they return the same results.
 
 ```bash
 proto-tools search "predict a protein structure"
@@ -189,7 +189,7 @@ Tool calls dispatch into isolated environments by default when a toolkit has a `
 
 GPU tools default to `device="cuda"` when their config supports device selection. Before dispatch, inspect `ToolSpec.uses_gpu`, list CPU/GPU subsets through the registry, and check storage and access requirements.
 
-The CLI and MCP server use the same device selection for calls on this machine
+The CLI uses this device selection for calls on this machine
 (`proto-tools run`, `device="local"`, or a tool that must run here). An explicit
 `device` in the config takes precedence. Otherwise the tool keeps its default
 (`cuda` for GPU tools) when a GPU is visible and uses `cpu` when none is. A tool that cannot run on CPU (such as `progen3-*`) then fails with an error saying it needs a GPU.

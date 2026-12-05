@@ -79,7 +79,7 @@ def resolve_proto_tools() -> Path:
 def _announce(message: str) -> None:
     """Report the source location once so developers can see which tree a build uses.
 
-    Write to stderr because stdout carries the MCP server's protocol.
+    Write to stderr because stdout carries the CLI's JSON output.
     """
     if getattr(_announce, "_said", None) == message:
         return

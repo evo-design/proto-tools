@@ -204,7 +204,7 @@ def test_remote_devices_are_refused() -> None:
     """The bundle lands on the running machine's disk, so a hosted run would return unreachable paths."""
     reason = NCBIReferenceBundleConfig().remote_unsupported_reason("modal")
 
-    assert reason is not None and "local proto-tools MCP server or CLI" in reason
+    assert reason is not None and "proto-tools CLI or Python" in reason
 
 
 @pytest.mark.network

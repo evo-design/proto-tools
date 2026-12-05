@@ -12,7 +12,6 @@ switch works, and -- just as important -- that it stays off for everyone who did
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from proto_tools.utils.base_config import BaseConfig
@@ -119,76 +118,3 @@ def test_without_a_consumer_nothing_changes(monkeypatch):
 
     assert stamped is None, "a caller that asked for nothing had its config stamped"
     assert calls == [], "a caller that asked for nothing started a tailer"
-
-
-async def test_run_tool_forwards_records_as_mcp_progress(monkeypatch):
-    """End of the chain: records produced mid-call arrive as progress notifications.
-
-    They are emitted from a plain thread on purpose. The tailer is one, and a task scheduled onto
-    the loop from a thread is created outside this request's context -- where the progress token
-    lives -- so reporting from there reaches nobody while still reporting success. Emitting from
-    the test's own thread is what keeps that from coming back unnoticed.
-    """
-    import threading
-
-    from proto_tools.mcp import server as server_module
-
-    sent: list[tuple[float, str | None]] = []
-
-    class _Ctx:
-        async def report_progress(self, progress: float, message: str | None = None) -> None:
-            sent.append((progress, message))
-
-    def fake_run_tool(*_args: Any, on_record=None, **_kwargs: Any) -> dict[str, Any]:
-        def tail() -> None:
-            on_record({"m": "loading weights", "l": logging.INFO})
-            on_record({"m": "generating", "l": logging.INFO})
-            on_record({"l": logging.INFO})  # no message: nothing to show, so nothing is sent
-
-        thread = threading.Thread(target=tail)
-        thread.start()
-        thread.join()
-        return {"ok": True, "tool": "evo2-sample"}
-
-    monkeypatch.setattr(server_module.impl, "run_tool", fake_run_tool)
-
-    mcp = server_module.build_server("modal")
-    run_tool = (await mcp.get_tool("run_tool")).fn
-    answer = await run_tool(_Ctx(), "evo2-sample", inputs={"prompts": ["ATG"]})
-
-    assert answer["ok"] is True
-    assert [message for _progress, message in sent] == [
-        "Running evo2-sample",
-        "loading weights",
-        "generating",
-    ]
-    # Counted rather than fractional: records say what is happening, never how much is left.
-    assert [progress for progress, _message in sent] == [1, 2, 3]
-
-
-async def test_the_tool_is_named_before_it_starts(monkeypatch):
-    """The first thing a client can show should say which tool is running.
-
-    A client displays the latest progress message as the state of the call, so with nothing sent
-    up front the label is whatever the client invents. It also has to come from here rather than
-    from a worker's records: a tool answered in this process produces none at all.
-    """
-    from proto_tools.mcp import server as server_module
-
-    sent: list[str | None] = []
-
-    class _Ctx:
-        async def report_progress(self, progress: float, message: str | None = None) -> None:
-            sent.append(message)
-
-    monkeypatch.setattr(
-        server_module.impl,
-        "run_tool",
-        lambda *_a, on_record=None, **_k: {"ok": True},
-    )
-
-    mcp = server_module.build_server("local")
-    run_tool = (await mcp.get_tool("run_tool")).fn
-    await run_tool(_Ctx(), "viennarna-prediction", inputs={"sequences": ["GCGC"]})
-
-    assert sent == ["Running viennarna-prediction"], "a silent tool never named itself"
