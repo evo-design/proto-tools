@@ -39,4 +39,5 @@ Use this to check that a designed locus is typed as intended (for example a type
 - **Runs on CPU only.** CRISPRCasTyper is installed from PyPI with its bundled database; there is no separate download. `num_threads=0` uses every CPU the process may run on.
 - **Patched for inputs without Cas genes.** cctyper 1.9.0 crashes when no protein hits a Cas HMM, before it looks for CRISPR arrays. `setup.sh` applies the two code hunks of upstream [PR #75](https://github.com/Russel88/CRISPRCasTyper/pull/75), so such sequences return no operons and still get array detection.
 - **Repeat matching near operons uses the bundled myers-batch search,** pinned so a BLAST+ on `PATH` cannot change results.
+- **cctyper runs with `PYTHONHASHSEED=0`.** Upstream's array IDs otherwise depend on Python hash randomization, so the same input could give `seq_0-16_3` on one run and `seq_0-16_4` on the next.
 - **Sequences are labeled `seq_0`, `seq_1`, ... in input order**; operon IDs are `<sequence_id>@<n>`.

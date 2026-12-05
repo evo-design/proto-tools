@@ -1,10 +1,15 @@
 """Tests for CRISPRCasTyper locus detection."""
 
+from pathlib import Path
+
 import pytest
 
 from proto_tools.tools.gene_annotation.cctyper import CCTyperLociConfig, CCTyperLociInput, run_cctyper_loci
 from proto_tools.tools.gene_annotation.cctyper.cctyper_loci import example_input
+from proto_tools.utils.tool_cache import clear_tool_cache
 from tests.tool_infra_tests.test_export_functionality import validate_output
+
+ECOLI_REGION = Path(__file__).resolve().parent.parent / "data" / "cctyper" / "NC_000913.3_2860000_2920000.fasta"
 
 # ── Validation ────────────────────────────────────────────────────────────────
 
@@ -105,6 +110,25 @@ def test_cctyper_finds_an_array_without_cas_genes():
     assert seq.cas_operons == [] and seq.loci == []
     assert [a.consensus_repeat for a in seq.crispr_arrays] == ["CGGTTTATCCCCGCTGGCGCGGGGAACTC"]
     assert seq.crispr_arrays[0].subtype == "I-E"
+
+
+@pytest.mark.uses_env
+def test_cctyper_orphan_array_ids_are_stable_across_runs():
+    """E. coli K-12 2,860,001-2,920,000: the orphan array's ID follows hash randomization upstream (``_3`` or ``_4``).
+
+    With PYTHONHASHSEED unset, seeds 0 and 5 gave ``seq_0-2_4`` and seeds 1-4 gave ``seq_0-2_3`` on this region; the
+    wrapper pins seed 0, so two uncached runs give the same IDs, and the seed-0 ones.
+    """
+    sequence = "".join(line.strip() for line in ECOLI_REGION.read_text().splitlines() if not line.startswith(">"))
+    inputs = CCTyperLociInput(sequences=[sequence])
+    config = CCTyperLociConfig(prodigal_mode="single")
+
+    runs = []
+    for _ in range(2):
+        clear_tool_cache("cctyper-loci")
+        (seq,) = run_cctyper_loci(inputs, config).results
+        runs.append([array.crispr_id for array in seq.crispr_arrays])
+    assert runs[0] == runs[1] == ["seq_0_1", "seq_0_2", "seq_0-2_4"]
 
 
 @pytest.mark.benchmark("cctyper-loci")

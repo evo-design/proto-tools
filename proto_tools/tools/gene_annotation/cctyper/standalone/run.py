@@ -184,7 +184,10 @@ def _run_one(sequence: str, sequence_id: str, input_data: dict[str, Any], tmp: P
     fasta = work / f"{sequence_id}.fna"
     fasta.write_text(f">{sequence_id}\n{sequence}\n")
     out = work / "out"
-    proc = subprocess.run(_command(fasta, out, input_data), capture_output=True, text=True, cwd=work)
+    # cctyper numbers arrays with a global counter while iterating a set of contig-name strings, so orphan-array
+    # IDs (e.g. ``seq_0-16_3`` vs ``seq_0-16_4``) follow Python's hash randomization; a fixed seed makes them stable.
+    env = {**os.environ, "PYTHONHASHSEED": "0"}
+    proc = subprocess.run(_command(fasta, out, input_data), capture_output=True, text=True, cwd=work, env=env)
     log = (proc.stderr + proc.stdout).splitlines()
     errors = [line for line in log if "ERROR:" in line or "CRITICAL:" in line]
     no_genes = any(_NO_GENES in line for line in errors)
