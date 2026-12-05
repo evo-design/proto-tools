@@ -1,0 +1,11 @@
+code:
+  spdx: MIT
+  url: https://github.com/Kuhlman-Lab/ThermoMPNN/blob/main/LICENSE
+weights:
+  spdx: MIT
+  url: https://github.com/Kuhlman-Lab/ThermoMPNN/blob/main/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: false
+notes: ThermoMPNN's code and the thermoMPNN_default.pt checkpoint in its repository are MIT-licensed (Kuhlman Lab); the vanilla ProteinMPNN v_48_020 encoder weights shipped there are MIT-licensed by ProteinMPNN.
+last_updated: '2026-12-04'

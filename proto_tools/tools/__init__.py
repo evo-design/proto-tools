@@ -652,6 +652,16 @@ from proto_tools.tools.orf_prediction import (
     run_prodigal_prediction,
 )
 
+# Protein property tools
+from proto_tools.tools.protein_property import (
+    ThermoMPNNDdgConfig,
+    ThermoMPNNDdgInput,
+    ThermoMPNNDdgOutput,
+    ThermoMPNNMutation,
+    ThermoMPNNResult,
+    run_thermompnn_ddg,
+)
+
 # RNA splicing tools
 from proto_tools.tools.rna_splicing import (
     CONTEXT_LENGTH,
@@ -1650,6 +1660,13 @@ __all__ = [
     "TRANSLATION_TABLE_MAP",
     "TranslationTable",
     "run_prodigal_prediction",
+    # Protein property - ThermoMPNN
+    "ThermoMPNNDdgConfig",
+    "ThermoMPNNDdgInput",
+    "ThermoMPNNDdgOutput",
+    "ThermoMPNNMutation",
+    "ThermoMPNNResult",
+    "run_thermompnn_ddg",
     # Inverse folding - ESM-IF1 / ProteinDPO
     "ESMIF1SampleConfig",
     "ESMIF1SampleInput",
