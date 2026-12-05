@@ -77,14 +77,15 @@ def test_unprovisioned_registry_database_raises(tmp_path, monkeypatch):
 
 
 def test_dataset_entry_pins_every_archive_and_unpacks_it():
-    """Each archive is checksummed, and one build step moves it to the folder antiSMASH reads."""
+    """Each archive is checksummed and unpacked into the folder antiSMASH reads, then removed last."""
     assert [d.filename for d in ENTRY.downloads] == list(ARCHIVES)
     assert all(d.sha256 and d.expected_bytes for d in ENTRY.downloads)
     assert ENTRY.total_download_bytes == sum(size for _, size, _, _ in ARCHIVES.values())
-    unpack = [" ".join(step.command) for step in ENTRY.build.steps if "mv " in " ".join(step.command)]
+    unpack = [" ".join(step.command) for step in ENTRY.build.steps if step.description.startswith("Unpack")]
     for (filename, (_, _, _, directory)), script in zip(ARCHIVES.items(), unpack, strict=True):
-        assert f"mv {filename} {directory}/" in script
-    assert "--prepare-data" in " ".join(ENTRY.build.steps[-1].command)
+        assert f"mkdir -p {directory} &&" in script and f" {filename} " in script
+    assert "--prepare-data" in " ".join(ENTRY.build.steps[-2].command)
+    assert ENTRY.build.steps[-1].command == ["rm", "-f", *ARCHIVES]
 
 
 def test_example_input_is_the_two_streptomyces_clusters():

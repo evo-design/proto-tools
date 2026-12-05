@@ -1,8 +1,8 @@
 """antiSMASH 8.0 databases: Pfam 35.0, ClusterBlast 4.0, KnownClusterBlast/MIBiG 4.0 and module data.
 
 The files ``download-antismash-databases`` from antiSMASH 8.0.4 fetches, pinned to the URLs and
-SHA-256 checksums in its ``download_databases.py``. Each archive is moved to the directory that
-script uses and unpacked the same way, then the HMM libraries are pressed and
+SHA-256 checksums in its ``download_databases.py``. Each archive is unpacked into the directory that
+script uses, then the HMM libraries are pressed and
 ``antismash --prepare-data`` builds the DIAMOND and BLAST indexes, so ``antismash --databases``
 reads the directory exactly as if the upstream script had built it. The antiSMASH JavaScript
 viewer is left out: the wrapper writes no HTML.
@@ -103,14 +103,16 @@ _PRESSED = ("pfam/35.0/Pfam-A.hmm", "resfam/Resfams.hmm", "tigrfam/TIGRFam.hmm")
 
 
 def _unpack_step(filename: str, directory: str) -> BuildStep:
+    # Archives are left in place until the last step, so a failed build can be re-run without downloading again.
     if filename.endswith(".tar.xz"):
-        unpack = f"xz -dc {filename} | tar -xf - && rm {filename}"
+        unpack = f"xz -dc {filename} | tar -xf - -C {directory}"
     elif filename.endswith(".gz"):
-        unpack = f"gzip -d {filename}"
+        unpack = f"gzip -dc {filename} > {directory}/{filename.removesuffix('.gz')}"
     else:
-        unpack = f"xz -d {filename}"
-    script = f"mkdir -p {directory} && mv {filename} {directory}/ && cd {directory} && {unpack}"
-    return BuildStep(command=["sh", "-c", script], description=f"Unpack {filename} into {directory}")
+        unpack = f"xz -dc {filename} > {directory}/{filename.removesuffix('.xz')}"
+    return BuildStep(
+        command=["sh", "-c", f"mkdir -p {directory} && {unpack}"], description=f"Unpack {filename} into {directory}"
+    )
 
 
 ENTRY = DatasetEntry(
@@ -130,9 +132,15 @@ ENTRY = DatasetEntry(
             *(_unpack_step(filename, directory) for filename, (_, _, _, directory) in ARCHIVES.items()),
             *(BuildStep(command=["hmmpress", "-f", hmm], description=f"Press {hmm}") for hmm in _PRESSED),
             BuildStep(
-                command=["sh", "-c", 'antismash --prepare-data --databases "$PWD" -c "$(nproc)"'],
+                # nproc honors OMP_NUM_THREADS, which launchers often pin to 1; unset it to count usable CPUs.
+                command=[
+                    "sh",
+                    "-c",
+                    'antismash --prepare-data --databases "$PWD" -c "$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc)"',
+                ],
                 description="Build the DIAMOND and BLAST indexes with antismash --prepare-data",
             ),
+            BuildStep(command=["rm", "-f", *ARCHIVES], description="Remove the unpacked archives"),
         ],
         output_files=[
             *(f"{hmm}.h3m" for hmm in _PRESSED),
