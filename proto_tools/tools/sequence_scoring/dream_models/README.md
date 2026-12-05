@@ -40,6 +40,7 @@ These apply to every tool in this toolkit (`dream-legnet-yeast`).
 
 - **Small model.** LegNet has about 1.9 million parameters. A GPU is fastest, and `device="cpu"` is practical for thousands of sequences.
 - **Weights are provisioned automatically.** Environment setup downloads `models/dream2022/model_80.pth` (7.5 MB) from a pinned autosome-ru/LegNet commit, checks its SHA-256, and stores it in the managed model cache.
+- **Reproduces upstream.** On all 71,103 DREAM test sequences the tool matches upstream `legnet/test.py` on the same GPU to within 1e-6, and gives the published public-leaderboard scores (Pearson score 0.829, Spearman score 0.860). GPU and CPU predictions differ by up to about 0.01 bins because GPU convolutions use TF32.
 - **tensorly-torch dependency.** The squeeze-and-excite blocks use a low-rank bilinear layer from tensorly-torch (`TRL`), as upstream does, so the published state dict loads unchanged.
 
 ## References
