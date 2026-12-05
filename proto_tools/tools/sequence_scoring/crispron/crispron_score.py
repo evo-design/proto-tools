@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import BaseConfig, BaseToolInput, BaseToolOutput, InputField
+from proto_tools.utils.sequence import check_spcas9_contexts
 from proto_tools.utils.tool_instance import ToolInstance
 from proto_tools.utils.tool_io import Metrics, MetricSpec
 
@@ -51,18 +52,7 @@ class CRISPRonScoreInput(BaseToolInput):
     @classmethod
     def _validate_sequences(cls, sequences: list[str]) -> list[str]:
         """Uppercase, read U as T, and check the 30-nt layout and the NGG PAM at positions 25-27."""
-        normalized = []
-        for index, sequence in enumerate(sequences):
-            context = sequence.upper().replace("U", "T")
-            if len(context) != 30:
-                raise ValueError(f"sequences[{index}] must be exactly 30 nt; got {len(context)}")
-            invalid = sorted(set(context) - set("ACGT"))
-            if invalid:
-                raise ValueError(f"sequences[{index}] contains non-canonical bases: {invalid}")
-            if context[25:27] != "GG":
-                raise ValueError(f"sequences[{index}] must contain an NGG PAM at positions 25-27")
-            normalized.append(context)
-        return normalized
+        return check_spcas9_contexts(sequences)
 
 
 # Config:

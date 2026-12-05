@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import BaseConfig, BaseToolInput, BaseToolOutput, ConfigField, InputField, ToolInstance
+from proto_tools.utils.sequence import check_spcas9_contexts
 from proto_tools.utils.tool_io import Metrics, MetricSpec
 
 RS3_VERSION = "0.0.18"
@@ -44,18 +45,7 @@ class RS3ScoreInput(BaseToolInput):
     @classmethod
     def validate_sequences(cls, sequences: list[str]) -> list[str]:
         """Normalize and validate the model's exact context contract."""
-        normalized = []
-        for index, sequence in enumerate(sequences):
-            context = sequence.upper().replace("U", "T")
-            if len(context) != 30:
-                raise ValueError(f"sequences[{index}] must be exactly 30 nt; got {len(context)}")
-            invalid = sorted(set(context) - set("ACGT"))
-            if invalid:
-                raise ValueError(f"sequences[{index}] contains non-canonical bases: {invalid}")
-            if context[25:27] != "GG":
-                raise ValueError(f"sequences[{index}] must contain an NGG PAM at positions 25-27")
-            normalized.append(context)
-        return normalized
+        return check_spcas9_contexts(sequences)
 
     def __len__(self) -> int:
         return len(self.sequences)

@@ -9,11 +9,11 @@ from proto_tools.tools.sequence_scoring.deep_nuclease.shared_data_models import 
     GuideActivityMetrics,
     GuideActivityOutput,
     build_output,
-    check_context,
     normalize_contexts,
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import BaseConfig, BaseToolInput, InputField
+from proto_tools.utils.sequence import check_spcas9_contexts
 from proto_tools.utils.tool_instance import ToolInstance
 
 logger = logging.getLogger(__name__)
@@ -49,13 +49,7 @@ class DeepNucleaseSpCas9Input(BaseToolInput):
     @classmethod
     def _validate_sequences(cls, sequences: list[str]) -> list[str]:
         """Check the 30-nt layout and the NGG PAM at positions 25-27."""
-        normalized = []
-        for index, sequence in enumerate(sequences):
-            context = check_context(index, sequence, 30)
-            if context[25:27] != "GG":
-                raise ValueError(f"sequences[{index}] must contain an NGG PAM at positions 25-27")
-            normalized.append(context)
-        return normalized
+        return check_spcas9_contexts(sequences)
 
 
 # Config:

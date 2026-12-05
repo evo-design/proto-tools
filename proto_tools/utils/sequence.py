@@ -289,6 +289,53 @@ def return_invalid_protein_chars(
     return _return_invalid_chars(sequence, set(valid_chars))
 
 
+def check_guide_context(index: int, sequence: str, length: int) -> str:
+    """Uppercase a guide target context, read U as T, and check its length and alphabet.
+
+    Args:
+        index (int): Position of the context in the batch, for error messages.
+        sequence (str): Raw context.
+        length (int): Required context length.
+
+    Returns:
+        str: The normalized context.
+
+    Raises:
+        ValueError: If the context has the wrong length or a non-ACGT base.
+    """
+    context = sequence.upper().replace("U", "T")
+    if len(context) != length:
+        raise ValueError(f"sequences[{index}] must be exactly {length} nt; got {len(context)}")
+    invalid = sorted(set(context) - set(DNA_NUCLEOTIDES))
+    if invalid:
+        raise ValueError(f"sequences[{index}] contains non-canonical bases: {invalid}")
+    return context
+
+
+def check_spcas9_contexts(sequences: list[str]) -> list[str]:
+    """Normalize and check 30-nt SpCas9 target contexts.
+
+    Each context is a 4-nt upstream flank, a 20-nt protospacer, an NGG PAM and a
+    3-nt downstream flank, the layout Rule Set 3, DeepSpCas9 and CRISPRon take.
+
+    Args:
+        sequences (list[str]): Raw contexts.
+
+    Returns:
+        list[str]: Uppercase DNA contexts, in input order.
+
+    Raises:
+        ValueError: If a context is not 30 nt of ACGT with GG at positions 25-27.
+    """
+    normalized = []
+    for index, sequence in enumerate(sequences):
+        context = check_guide_context(index, sequence, 30)
+        if context[25:27] != "GG":
+            raise ValueError(f"sequences[{index}] must contain an NGG PAM at positions 25-27")
+        normalized.append(context)
+    return normalized
+
+
 def detect_sequence_type(sequence: str, allowed_types: Collection[str] | None = None) -> str:
     """Determine the sequence type from its characters.
 

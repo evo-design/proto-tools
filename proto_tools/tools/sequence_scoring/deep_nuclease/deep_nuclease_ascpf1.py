@@ -9,11 +9,11 @@ from proto_tools.tools.sequence_scoring.deep_nuclease.shared_data_models import 
     GuideActivityMetrics,
     GuideActivityOutput,
     build_output,
-    check_context,
     normalize_contexts,
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import BaseConfig, BaseToolInput, InputField
+from proto_tools.utils.sequence import check_guide_context
 from proto_tools.utils.tool_instance import ToolInstance
 
 logger = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ class DeepNucleaseAsCpf1Input(BaseToolInput):
         """Check the 34-nt layout and the TTT of the PAM at positions 5-7."""
         normalized = []
         for index, sequence in enumerate(sequences):
-            context = check_context(index, sequence, 34)
+            context = check_guide_context(index, sequence, 34)
             if context[4:7] != "TTT":
                 raise ValueError(f"sequences[{index}] must contain a TTTV PAM at positions 5-8")
             normalized.append(context)

@@ -21,26 +21,6 @@ def normalize_contexts(value: Any) -> list[Any]:
     raise ValueError("sequences must be a context or a list of contexts")
 
 
-def check_context(index: int, sequence: str, length: int) -> str:
-    """Uppercase a context, read U as T, and check its length and alphabet.
-
-    Args:
-        index (int): Position of the context in the batch, for error messages.
-        sequence (str): Raw context.
-        length (int): Required context length.
-
-    Returns:
-        str: The normalized context.
-    """
-    context = sequence.upper().replace("U", "T")
-    if len(context) != length:
-        raise ValueError(f"sequences[{index}] must be exactly {length} nt; got {len(context)}")
-    invalid = sorted(set(context) - set("ACGT"))
-    if invalid:
-        raise ValueError(f"sequences[{index}] contains non-canonical bases: {invalid}")
-    return context
-
-
 class GuideActivityMetrics(Metrics):
     """Predicted guide activity."""
 
