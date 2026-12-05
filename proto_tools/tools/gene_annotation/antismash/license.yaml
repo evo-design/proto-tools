@@ -1,0 +1,8 @@
+code:
+  spdx: AGPL-3.0
+  url: https://github.com/antismash/antismash/blob/master/LICENSE.txt
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: antiSMASH is AGPL-3.0 (installed from bioconda), so serving it over a network obliges offering its source. The databases are the registered antismash-databases dataset, fetched from EMBL-EBI and dl.secondarymetabolites.org under their own terms. TIGRFAMs is CC BY-SA 4.0 (NCBI license_and_availability.txt, checked 2026-12-04) and Pfam is CC0. The MIBiG-derived KnownClusterBlast, ClusterCompare and CompaRiPPson data follow MIBiG (CC BY 4.0, not re-checked). ClusterBlast 4.0, Resfams, MITE, the Stachelhaus table, NRPS SVM models and transATor profiles state no license beside the archives, so check before redistributing the database directory.
+last_updated: '2026-12-04'

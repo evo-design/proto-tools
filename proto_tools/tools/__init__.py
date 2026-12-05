@@ -303,6 +303,14 @@ from proto_tools.tools.epitope_prediction import (
 
 # Gene annotation tools
 from proto_tools.tools.gene_annotation import (
+    AntismashCoreGene,
+    AntismashKnownClusterHit,
+    AntismashProtocluster,
+    AntismashRegion,
+    AntismashRegionsConfig,
+    AntismashRegionsInput,
+    AntismashRegionsOutput,
+    AntismashSequenceResult,
     CCTyperCasGene,
     CCTyperCasOperon,
     CCTyperCrisprArray,
@@ -398,6 +406,7 @@ from proto_tools.tools.gene_annotation import (
     TrnascanSEScanInput,
     TrnascanSEScanOutput,
     TrnascanSESequenceResult,
+    run_antismash_regions,
     run_cctyper_loci,
     run_commec_screen,
     run_crispr_guides_enumerate,
@@ -1992,6 +2001,16 @@ __all__ = [
     "CommecScreenOutput",
     "CommecSequenceResult",
     "run_commec_screen",
+    # antiSMASH
+    "AntismashCoreGene",
+    "AntismashKnownClusterHit",
+    "AntismashProtocluster",
+    "AntismashRegion",
+    "AntismashRegionsConfig",
+    "AntismashRegionsInput",
+    "AntismashRegionsOutput",
+    "AntismashSequenceResult",
+    "run_antismash_regions",
     # CRISPRGuides
     "CRISPRGuideCandidate",
     "CRISPRGuideEnumerationConfig",

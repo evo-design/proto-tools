@@ -1,5 +1,17 @@
 """Gene annotation and sequence search tools."""
 
+# antiSMASH tools
+from proto_tools.tools.gene_annotation.antismash import (
+    AntismashCoreGene,
+    AntismashKnownClusterHit,
+    AntismashProtocluster,
+    AntismashRegion,
+    AntismashRegionsConfig,
+    AntismashRegionsInput,
+    AntismashRegionsOutput,
+    AntismashSequenceResult,
+    run_antismash_regions,
+)
 from proto_tools.tools.gene_annotation.cctyper import (
     CCTyperCasGene,
     CCTyperCasOperon,
@@ -201,6 +213,15 @@ __all__ = [
     "CommecScreenOutput",
     "CommecSequenceResult",
     "run_commec_screen",
+    "AntismashCoreGene",
+    "AntismashKnownClusterHit",
+    "AntismashProtocluster",
+    "AntismashRegion",
+    "AntismashRegionsConfig",
+    "AntismashRegionsInput",
+    "AntismashRegionsOutput",
+    "AntismashSequenceResult",
+    "run_antismash_regions",
     # CRISPR tools
     "CRISPRGuideCandidate",
     "CRISPRGuideEnumerationConfig",

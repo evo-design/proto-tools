@@ -37,6 +37,7 @@ def real_tools() -> list[ToolSpec]:
 EXCEPTIONS: dict[str, str] = {
     "abodybuilder2-prediction": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "akitav2-predict": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "antismash-regions": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "biophi-oasis-humanness": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "biophi-sapiens-humanize": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "cctyper-loci": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
