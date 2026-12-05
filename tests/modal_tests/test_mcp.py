@@ -425,22 +425,19 @@ def test_run_tool_requires_inputs_or_use_example():
 # --- device switch ----------------------------------------------------------
 
 
-def test_default_is_modal(monkeypatch):
-    """With nothing chosen, the server talks to the caller's own Modal workspace."""
+def test_default_is_modal():
+    """With nothing chosen, calls go to the caller's own Modal workspace."""
     from proto_tools.mcp.device import resolve_device
-
-    monkeypatch.delenv("PROTO_MCP_DEVICE", raising=False)
 
     assert resolve_device() == "modal"
 
 
-def test_unknown_device_is_rejected(monkeypatch):
+def test_unknown_device_is_rejected():
     """A typo must not silently fall back to a working backend."""
     import pytest as _pytest
 
     from proto_tools.mcp.device import DeviceUnavailableError, resolve_device
 
-    monkeypatch.delenv("PROTO_MCP_DEVICE", raising=False)
     with _pytest.raises(DeviceUnavailableError, match="unknown device"):
         resolve_device("cloud")
 

@@ -207,8 +207,8 @@ Rules that affect behavior:
 `ToolRegistry` is the discovery and runtime surface for tools, schemas, docs,
 citations, links, licenses, example inputs, and access requirements. The agent
 surface (list, search, schema, example, info, run, workspace) lives once in
-`proto_tools/mcp/tools.py`; the MCP server, the `proto-tools` CLI, and the
-hosted MCP server are thin adapters over it, so change behavior there.
+`proto_tools/mcp/tools.py`; the `proto-tools` CLI and the hosted MCP server
+are thin adapters over it, so change behavior there.
 
 Read `notes/finding-tools.md` for identifier resolution, registry methods,
 README/doc extraction, schemas, JSON surfaces, gated weights, and calling

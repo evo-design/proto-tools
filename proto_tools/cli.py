@@ -617,7 +617,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="proto-tools",
         description="Discover, inspect and run proto-tools registered tools. "
-        "list, search, schema, example, info, run and workspace mirror the MCP "
+        "list, search, schema, example, info, run and workspace mirror the hosted MCP "
         "server's tools and print the same payloads.",
         epilog="Coding agents: run `proto-tools agent-context` first for a usage primer.",
         formatter_class=argparse.RawDescriptionHelpFormatter,

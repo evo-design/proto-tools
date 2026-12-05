@@ -189,7 +189,7 @@ Tool calls dispatch into isolated environments by default when a toolkit has a `
 
 GPU tools default to `device="cuda"` when their config supports device selection. Before dispatch, inspect `ToolSpec.uses_gpu`, list CPU/GPU subsets through the registry, and check storage and access requirements.
 
-The CLI uses this device selection for calls on this machine
+The CLI and the hosted MCP server use this device selection for calls answered in-process
 (`proto-tools run`, `device="local"`, or a tool that must run here). An explicit
 `device` in the config takes precedence. Otherwise the tool keeps its default
 (`cuda` for GPU tools) when a GPU is visible and uses `cpu` when none is. A tool that cannot run on CPU (such as `progen3-*`) then fails with an error saying it needs a GPU.

@@ -1,9 +1,9 @@
 """A caller with no terminal still gets the worker's progress.
 
 Modal workers publish progress records the whole time a tool runs, and a local session replays
-them into its spinner. An MCP server has no spinner, so the same records went to a logger and out
-to stderr, which no MCP client renders: every call was silent until it returned, including the
-cold starts and multi-minute runs the tool descriptions warn about.
+them into its spinner. A process with no terminal has no spinner, so the same records went to a
+logger and out to stderr, which nobody watching the call sees: every call was silent until it
+returned, including the cold starts and multi-minute runs the tool descriptions warn about.
 
 Supplying a consumer both redirects the records and turns streaming on, because none of the
 conditions that enable it can be true in a process nobody is watching. These cover that the
@@ -18,7 +18,7 @@ from proto_tools.utils.base_config import BaseConfig
 
 
 def _headless(monkeypatch) -> None:
-    """Make the process look like an MCP server: no spinner, no verbosity, no queue."""
+    """Make the process look headless: no spinner, no verbosity, no queue."""
     from proto_tools.modal import client
 
     monkeypatch.setattr(client, "has_active_progress_bar", lambda: False)

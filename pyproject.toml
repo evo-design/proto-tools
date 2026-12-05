@@ -361,7 +361,6 @@ ignore = [
 "proto_tools/modal/deploy.py" = ["T20", "S603", "S607", "PERF203"]
 "proto_tools/modal/smoke.py" = ["T20", "S603", "S607"]
 "proto_tools/utils/modal_status.py" = ["PERF203"]
-"proto_tools/mcp/server.py" = ["T20"]
 "proto_tools/__main__.py" = ["T20"]
 "proto_tools/tools/sequence_alignment/mmseqs2/setup_databases.py" = ["T20", "PERF203"]
 "proto_tools/databases/provision.py" = ["S603", "S607"]
