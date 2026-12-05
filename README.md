@@ -230,6 +230,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/structure_prediction/immunebuilder/">immunebuilder/</a>
 ├── <a href="proto_tools/tools/structure_prediction/ipknot/">ipknot/</a>
 ├── <a href="proto_tools/tools/structure_prediction/mol1/">mol1/</a>
+├── <a href="proto_tools/tools/structure_prediction/nucleo/">nucleo/</a>
 ├── <a href="proto_tools/tools/structure_prediction/opendde/">opendde/</a>
 ├── <a href="proto_tools/tools/structure_prediction/opendde_v2/">opendde_v2/</a>
 ├── <a href="proto_tools/tools/structure_prediction/protenix/">protenix/</a>

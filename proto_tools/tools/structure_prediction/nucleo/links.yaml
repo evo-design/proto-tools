@@ -1,0 +1,7 @@
+github: https://github.com/RNA-Structure-AI-HHMI/nucleo
+huggingface: https://huggingface.co/RNA-Structure-AI-HHMI/nucleo
+paper: https://daslab.stanford.edu/assets/pdfs/Nucleo.pdf
+organizations:
+  - Stanford University
+  - Howard Hughes Medical Institute
+  - NVIDIA

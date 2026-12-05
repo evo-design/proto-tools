@@ -1,0 +1,16 @@
+code:
+  spdx: Apache-2.0
+  url: https://github.com/RNA-Structure-AI-HHMI/nucleo/blob/main/LICENSE
+weights:
+  spdx: Apache-2.0
+  url: https://github.com/RNA-Structure-AI-HHMI/nucleo/blob/main/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: false
+notes: >-
+  The repository README releases the code and the model
+  checkpoints under Apache-2.0. Nucleo derives from Protenix; the Protenix
+  copyright and Apache-2.0 notices are kept in the upstream NOTICE,
+  LICENSE-PROTENIX, and THIRD_PARTY.md files. The NVIDIA cuEquivariance wheels
+  installed into the environment carry NVIDIA's own license terms.
+last_updated: '2026-12-04'

@@ -62,6 +62,7 @@ EXCEPTIONS: dict[str, str] = {
     "legnet_lentimpra-score": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "metapredict-disorder": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "nanobodybuilder2-prediction": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "nucleo-prediction": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "optimus-5prime-mrl": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "ostir": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "probound-affinity": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
