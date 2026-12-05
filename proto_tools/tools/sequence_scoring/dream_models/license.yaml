@@ -1,0 +1,11 @@
+code:
+  spdx: MIT
+  url: https://github.com/autosome-ru/LegNet/blob/main/LICENCE.md
+weights:
+  spdx: MIT
+  url: https://github.com/autosome-ru/LegNet/blob/main/LICENCE.md
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: The DREAM 2022 LegNet network is re-implemented from autosome-ru/LegNet (MIT, Copyright 2022 autosome-ru), and its weights (models/dream2022/model_80.pth) are downloaded from the same MIT-licensed repository. The training data (Random Promoter DREAM Challenge 2022, Zenodo 10633252) are CC-BY-4.0.
+last_updated: '2026-12-04'
