@@ -63,6 +63,7 @@ EXCEPTIONS: dict[str, str] = {
     "ribonanzanet2-reactivity": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "ribonanzanet2-secondary-structure": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "s4pred-secondary-structure": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "saluki-half-life": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "sapiens-rbs-score": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "tap-developability": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "temstapro-predict": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",

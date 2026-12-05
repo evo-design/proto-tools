@@ -403,6 +403,14 @@ from proto_tools.tools.sequence_scoring.rs3 import (
     RS3ScoreResult,
     run_rs3_score,
 )
+from proto_tools.tools.sequence_scoring.saluki import (
+    SalukiHalfLifeConfig,
+    SalukiHalfLifeInput,
+    SalukiHalfLifeOutput,
+    SalukiPrediction,
+    SalukiTranscript,
+    run_saluki_half_life,
+)
 
 # SAPIENs RBS tools
 from proto_tools.tools.sequence_scoring.sapiens_rbs import (
@@ -866,4 +874,11 @@ __all__ = [
     "TigerOnTargetOutput",
     "TigerTranscriptGuides",
     "run_tiger_on_target",
+    # Saluki
+    "SalukiHalfLifeConfig",
+    "SalukiHalfLifeInput",
+    "SalukiHalfLifeOutput",
+    "SalukiPrediction",
+    "SalukiTranscript",
+    "run_saluki_half_life",
 ]

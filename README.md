@@ -194,6 +194,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/sequence_scoring/puffin/">puffin/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/reglm/">reglm/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/rs3/">rs3/</a>
+├── <a href="proto_tools/tools/sequence_scoring/saluki/">saluki/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/sapiens_rbs/">sapiens_rbs/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/segmasker/">segmasker/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/tiger/">tiger/</a>

@@ -1,0 +1,3 @@
+# TensorFlow 2.15 still ships tensorflow.python.keras, which basenji's metrics module imports;
+# its wheels support Python 3.9-3.11 only.
+default: 3.11
