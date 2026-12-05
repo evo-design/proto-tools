@@ -483,7 +483,7 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     except ImportError as exc:
         # fastmcp ships in the 'mcp' extra, so a plain install reaches here.
         print(f"error: the MCP server needs the 'mcp' extra ({exc}).", file=sys.stderr)
-        print('Install it with: pip install "proto-tools[mcp]"', file=sys.stderr)
+        print('Install it with: pip install "proto-bio[mcp]"', file=sys.stderr)
         return 2
 
     mcp_main(args.rest)
@@ -584,7 +584,7 @@ def _mcp_extra_check() -> tuple[str, str | None]:
 
         return f"installed (fastmcp {version('fastmcp')})", None
     except (ImportError, PackageNotFoundError):
-        return 'not installed — `pip install "proto-tools[mcp]"` to run the MCP server', None
+        return 'not installed — `pip install "proto-bio[mcp]"` to run the MCP server', None
 
 
 def _workspace_lines() -> dict[str, str]:

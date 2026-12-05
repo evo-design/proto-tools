@@ -13,7 +13,6 @@ reading of error bodies before a retry are still limited only per socket read.
 import random
 import time
 from collections.abc import Callable, Iterator, Mapping
-from importlib.metadata import PackageNotFoundError, version
 from types import TracebackType
 from typing import Any, TypeVar
 
@@ -26,6 +25,7 @@ from urllib3.response import BaseHTTPResponse
 from urllib3.util.retry import Retry
 from urllib3.util.timeout import Timeout
 
+from proto_tools import __version__
 from proto_tools.utils.base_config import client_identity
 from proto_tools.utils.deadlines import DeadlineExceededError, expired, remaining, sleep_within_deadline
 
@@ -236,19 +236,6 @@ class DeadlineAdapter(HTTPAdapter):
         return response
 
 
-def _proto_tools_version() -> str:
-    """Return the installed proto-tools version, or ``unknown`` where there is no distribution.
-
-    A Modal container puts proto-tools on the path by mounting the source tree rather than
-    installing it, so it carries no dist-info and ``version()`` raises. The version is used only in
-    the ``User-Agent`` header, so missing package metadata should not fail a request.
-    """
-    try:
-        return version("proto-tools")
-    except PackageNotFoundError:
-        return "unknown"
-
-
 def user_agent_for(identity: str | None = None) -> str:
     """Build a ``User-Agent`` naming proto-tools and the caller, so each caller is identifiable.
 
@@ -259,7 +246,7 @@ def user_agent_for(identity: str | None = None) -> str:
     Returns:
         str: A user agent naming proto-tools and the caller.
     """
-    return f"proto-tools/{_proto_tools_version()} ({identity or client_identity()})"
+    return f"proto-tools/{__version__} ({identity or client_identity()})"
 
 
 def build_http_session(
