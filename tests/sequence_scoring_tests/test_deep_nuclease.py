@@ -122,3 +122,41 @@ def test_deep_nuclease_ascpf1_matches_upstream_example():
     for row in result.results:
         assert row.metrics.score == pytest.approx(_ASCPF1_EXPECTED[row.sequence], abs=1e-4)
     assert result.results[0].pam == "TTTG"
+
+
+@pytest.mark.benchmark("deep-nuclease-spcas9")
+@pytest.mark.slow
+@pytest.mark.uses_env
+def test_deep_nuclease_spcas9_benchmark(request):
+    """Benchmark DeepSpCas9 on 1,000 valid, distinct 30-nt SpCas9 contexts (cold + warm)."""
+    from tests.conftest import benchmark_twice
+
+    bases = "ACGT"
+    contexts = [
+        "A" * 19 + "".join(bases[(index >> shift) & 3] for shift in (8, 6, 4, 2, 0)) + "TGGGCA"
+        for index in range(1_000)
+    ]
+    inputs = DeepNucleaseSpCas9Input(sequences=contexts)
+    result = benchmark_twice(
+        request, "deep_nuclease", lambda: run_deep_nuclease_spcas9(inputs, DeepNucleaseSpCas9Config())
+    )
+    assert result.success and len(result.results) == len(contexts)
+
+
+@pytest.mark.benchmark("deep-nuclease-ascpf1")
+@pytest.mark.slow
+@pytest.mark.uses_env
+def test_deep_nuclease_ascpf1_benchmark(request):
+    """Benchmark Seq-deepCpf1 on 1,000 valid, distinct 34-nt AsCpf1 contexts (cold + warm)."""
+    from tests.conftest import benchmark_twice
+
+    bases = "ACGT"
+    contexts = [
+        "TGACTTTG" + "A" * 18 + "".join(bases[(index >> shift) & 3] for shift in (8, 6, 4, 2, 0)) + "GCT"
+        for index in range(1_000)
+    ]
+    inputs = DeepNucleaseAsCpf1Input(sequences=contexts)
+    result = benchmark_twice(
+        request, "deep_nuclease", lambda: run_deep_nuclease_ascpf1(inputs, DeepNucleaseAsCpf1Config())
+    )
+    assert result.success and len(result.results) == len(contexts)

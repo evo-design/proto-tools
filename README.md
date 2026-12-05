@@ -125,6 +125,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/gene_annotation/minced/">minced/</a>
 ├── <a href="proto_tools/tools/gene_annotation/miranda/">miranda/</a>
 ├── <a href="proto_tools/tools/gene_annotation/ostir/">ostir/</a>
+├── <a href="proto_tools/tools/gene_annotation/plannotate/">plannotate/</a>
 ├── <a href="proto_tools/tools/gene_annotation/promoter_calculator/">promoter_calculator/</a>
 ├── <a href="proto_tools/tools/gene_annotation/pyhmmer/">pyhmmer/</a>
 ├── <a href="proto_tools/tools/gene_annotation/transtermhp/">transtermhp/</a>
@@ -184,6 +185,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/sequence_scoring/cherimoya/">cherimoya/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/chrombpnet/">chrombpnet/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/crispron/">crispron/</a>
+├── <a href="proto_tools/tools/sequence_scoring/deep_nuclease/">deep_nuclease/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/deeppbs_specificity/">deeppbs_specificity/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/deepsilencer/">deepsilencer/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/deepstarr/">deepstarr/</a>

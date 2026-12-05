@@ -105,3 +105,17 @@ def test_plannotate_annotate_recovers_origin_spanning_feature():
     amp = next(f for f in result.results[0].features if f.name == "AmpR")
     assert amp.start > amp.end
     assert (len(rotated) - amp.start + 1) + amp.end == 861
+
+
+@pytest.mark.benchmark("plannotate-annotate")
+@pytest.mark.slow
+@pytest.mark.uses_env
+def test_plannotate_annotate_benchmark(request):
+    """Benchmark plannotate-annotate on pUC19 plus three 5 kb random backgrounds (cold + warm)."""
+    from tests.conftest import benchmark_twice, random_dna_sequences
+
+    sequences = [_PUC19, *random_dna_sequences(n=3, length=5_000, seed=0)]
+    inputs = PlannotateAnnotateInput(sequences=sequences)
+    result = benchmark_twice(request, "plannotate", lambda: run_plannotate_annotate(inputs, PlannotateAnnotateConfig()))
+    assert result.success and len(result.results) == 4
+    assert "AmpR" in result.results[0].feature_names
