@@ -1,0 +1,8 @@
+code:
+  spdx: BSD-3-Clause
+  url: https://github.com/EddyRivasLab/infernal/blob/master/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: false
+notes: Infernal (with its bundled HMMER and Easel) is BSD-3-Clause; the binary is installed from bioconda. The Rfam 15.1 covariance models that setup.sh downloads as the default database are CC0-1.0 (https://ftp.ebi.ac.uk/pub/databases/Rfam/15.1/COPYING).
+last_updated: '2026-12-04'

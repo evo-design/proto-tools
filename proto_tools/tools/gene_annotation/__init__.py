@@ -32,6 +32,20 @@ from proto_tools.tools.gene_annotation.defensefinder import (
     run_defensefinder_systems,
 )
 
+# Infernal tools
+from proto_tools.tools.gene_annotation.infernal import (
+    InfernalCmscanConfig,
+    InfernalCmscanInput,
+    InfernalCmscanOutput,
+    InfernalCmsearchConfig,
+    InfernalCmsearchInput,
+    InfernalCmsearchOutput,
+    InfernalHit,
+    InfernalSequenceResult,
+    run_infernal_cmscan,
+    run_infernal_cmsearch,
+)
+
 # MEME tools
 from proto_tools.tools.gene_annotation.meme import (
     FimoMatch,
@@ -185,6 +199,17 @@ __all__ = [
     "DefenseGene",
     "DefenseSystem",
     "run_defensefinder_systems",
+    # Infernal
+    "InfernalCmscanConfig",
+    "InfernalCmscanInput",
+    "InfernalCmscanOutput",
+    "InfernalCmsearchConfig",
+    "InfernalCmsearchInput",
+    "InfernalCmsearchOutput",
+    "InfernalHit",
+    "InfernalSequenceResult",
+    "run_infernal_cmscan",
+    "run_infernal_cmsearch",
     # MEME
     "FimoMatch",
     "FimoSequenceMatches",
