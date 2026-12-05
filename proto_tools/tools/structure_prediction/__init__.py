@@ -116,6 +116,15 @@ from proto_tools.tools.structure_prediction.esmfold2 import (
     run_esmfold2_inversion_binder_gradient,
     run_esmfold2_inversion_gradient,
 )
+from proto_tools.tools.structure_prediction.eternafold import (
+    ETERNAFOLD_VERSION,
+    EternaFoldPairProbability,
+    EternaFoldPredictionConfig,
+    EternaFoldPredictionInput,
+    EternaFoldPredictionOutput,
+    EternaFoldResult,
+    run_eternafold_prediction,
+)
 from proto_tools.tools.structure_prediction.immunebuilder import (
     ABodyBuilder2Config,
     ABodyBuilder2Input,
@@ -345,6 +354,14 @@ __all__ = [
     "IPknotPredictionConfig",
     "IPknotPredictionOutput",
     "IPknotResult",
+    # EternaFold
+    "run_eternafold_prediction",
+    "ETERNAFOLD_VERSION",
+    "EternaFoldPairProbability",
+    "EternaFoldPredictionInput",
+    "EternaFoldPredictionConfig",
+    "EternaFoldPredictionOutput",
+    "EternaFoldResult",
     # Mol-1
     "Mol1Config",
     "Mol1Input",

@@ -217,6 +217,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/structure_prediction/chai1/">chai1/</a>
 ├── <a href="proto_tools/tools/structure_prediction/esmfold/">esmfold/</a>
 ├── <a href="proto_tools/tools/structure_prediction/esmfold2/">esmfold2/</a>
+├── <a href="proto_tools/tools/structure_prediction/eternafold/">eternafold/</a>
 ├── <a href="proto_tools/tools/structure_prediction/immunebuilder/">immunebuilder/</a>
 ├── <a href="proto_tools/tools/structure_prediction/ipknot/">ipknot/</a>
 ├── <a href="proto_tools/tools/structure_prediction/mol1/">mol1/</a>

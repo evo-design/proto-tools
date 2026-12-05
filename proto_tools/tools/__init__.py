@@ -1368,6 +1368,7 @@ from proto_tools.tools.structure_dynamics import BioEmuConfig, BioEmuInput, BioE
 # Structure prediction tools
 from proto_tools.tools.structure_prediction import (
     BINDER_CHAIN_ID,
+    ETERNAFOLD_VERSION,
     IPKNOT_VERSION,
     RIBONANZANET2_REACTIVITY_CHECKPOINTS,
     RIBONANZANET2_SS_CHECKPOINTS,
@@ -1471,6 +1472,11 @@ from proto_tools.tools.structure_prediction import (
     ESMFoldPLDDTTerm,
     ESMFoldPTMTerm,
     ESMFoldTermGradient,
+    EternaFoldPairProbability,
+    EternaFoldPredictionConfig,
+    EternaFoldPredictionInput,
+    EternaFoldPredictionOutput,
+    EternaFoldResult,
     ImmuneBuilderConfig,
     ImmuneBuilderMetrics,
     IPknotPredictionConfig,
@@ -1534,6 +1540,7 @@ from proto_tools.tools.structure_prediction import (
     run_esmfold2_inversion_binder_gradient,
     run_esmfold2_inversion_gradient,
     run_esmfold_gradient,
+    run_eternafold_prediction,
     run_ipknot_prediction,
     run_mol1_prediction,
     run_nanobodybuilder2_prediction,
@@ -2242,6 +2249,14 @@ __all__ = [
     "IPknotPredictionConfig",
     "IPknotPredictionOutput",
     "IPknotResult",
+    # Structure prediction - EternaFold
+    "run_eternafold_prediction",
+    "ETERNAFOLD_VERSION",
+    "EternaFoldPairProbability",
+    "EternaFoldPredictionInput",
+    "EternaFoldPredictionConfig",
+    "EternaFoldPredictionOutput",
+    "EternaFoldResult",
     # Structure prediction - Mol-1
     "Mol1Config",
     "Mol1Input",
