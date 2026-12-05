@@ -1,0 +1,14 @@
+code:
+  spdx: BSD-3-Clause
+  url: https://services.healthtech.dtu.dk/services/NetSolP-1.0/
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+weights:
+  spdx: BSD-3-Clause
+  url: https://services.healthtech.dtu.dk/services/NetSolP-1.0/
+notes: 'DTU Health Tech states on the NetSolP-1.0 download section that the code and trained models
+  (the ONNX networks bundled in the same archive) are under the 3-Clause BSD License. BSD-3 requires keeping the copyright notice and disclaimer
+  in redistributions. setup.sh downloads the archive from DTU and extracts only models/; nothing is
+  vendored into this repository. Cite Thumuluri et al. (2022).'
+last_updated: '2026-12-04'

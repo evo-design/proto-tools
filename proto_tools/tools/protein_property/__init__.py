@@ -57,6 +57,13 @@ from proto_tools.tools.protein_property.metapredict import (
     MetapredictRegion,
     run_metapredict_disorder,
 )
+from proto_tools.tools.protein_property.netsolp import (
+    NetSolPMetrics,
+    NetSolPPredictConfig,
+    NetSolPPredictInput,
+    NetSolPPredictOutput,
+    run_netsolp_predict,
+)
 from proto_tools.tools.protein_property.s4pred import (
     S4PREDPrediction,
     S4PREDSecondaryStructureConfig,
@@ -116,6 +123,10 @@ __all__ = [
     "MetapredictDisorderOutput",
     "MetapredictDisorderResult",
     "MetapredictRegion",
+    "NetSolPMetrics",
+    "NetSolPPredictConfig",
+    "NetSolPPredictInput",
+    "NetSolPPredictOutput",
     "S4PREDPrediction",
     "S4PREDSecondaryStructureConfig",
     "S4PREDSecondaryStructureInput",
@@ -135,6 +146,7 @@ __all__ = [
     "run_deepstabp_predict",
     "run_deeptmhmm_topology",
     "run_metapredict_disorder",
+    "run_netsolp_predict",
     "run_s4pred_secondary_structure",
     "run_signalp6_predict",
     "run_temstapro_predict",

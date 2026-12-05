@@ -156,6 +156,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/protein_property/deepstabp/">deepstabp/</a>
 ├── <a href="proto_tools/tools/protein_property/deeptmhmm/">deeptmhmm/</a>
 ├── <a href="proto_tools/tools/protein_property/metapredict/">metapredict/</a>
+├── <a href="proto_tools/tools/protein_property/netsolp/">netsolp/</a>
 ├── <a href="proto_tools/tools/protein_property/s4pred/">s4pred/</a>
 ├── <a href="proto_tools/tools/protein_property/signalp6/">signalp6/</a>
 └── <a href="proto_tools/tools/protein_property/temstapro/">temstapro/</a>

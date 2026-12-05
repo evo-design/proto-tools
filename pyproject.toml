@@ -248,6 +248,7 @@ module = [
     "hydra.*",
     "rfproteina.*",
     "zstandard.*",
+    "onnxruntime.*",
     "tensorflow.*",
     "keras.*",
     "h5py.*",
