@@ -74,6 +74,7 @@ EXCEPTIONS: dict[str, str] = {
     "spurs-ddg": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "tap-developability": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "temstapro-predict": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "thermompnn-ddg": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "toehold-angenentmari": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "toehold-valeri": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "transtermhp": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",

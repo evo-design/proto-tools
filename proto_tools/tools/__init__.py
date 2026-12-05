@@ -788,6 +788,11 @@ from proto_tools.tools.protein_property import (
     TemStaProPredictInput,
     TemStaProPrediction,
     TemStaProPredictOutput,
+    ThermoMPNNDdgConfig,
+    ThermoMPNNDdgInput,
+    ThermoMPNNDdgOutput,
+    ThermoMPNNMutation,
+    ThermoMPNNResult,
     run_aiupred_predict,
     run_clean_predict,
     run_deepfri_sequence,
@@ -800,6 +805,7 @@ from proto_tools.tools.protein_property import (
     run_signalp6_predict,
     run_spurs_ddg,
     run_temstapro_predict,
+    run_thermompnn_ddg,
 )
 
 # RNA splicing tools
@@ -2152,6 +2158,13 @@ __all__ = [
     "SPURSMutation",
     "SPURSResult",
     "run_spurs_ddg",
+    # Protein property - ThermoMPNN
+    "ThermoMPNNDdgConfig",
+    "ThermoMPNNDdgInput",
+    "ThermoMPNNDdgOutput",
+    "ThermoMPNNMutation",
+    "ThermoMPNNResult",
+    "run_thermompnn_ddg",
     # Inverse folding - ESM-IF1 / ProteinDPO
     "ESMIF1SampleConfig",
     "ESMIF1SampleInput",

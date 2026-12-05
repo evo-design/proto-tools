@@ -1,0 +1,2 @@
+numpy==2.2.6
+omegaconf==2.3.1

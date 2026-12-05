@@ -93,6 +93,14 @@ from proto_tools.tools.protein_property.temstapro import (
     TemStaProPredictOutput,
     run_temstapro_predict,
 )
+from proto_tools.tools.protein_property.thermompnn import (
+    ThermoMPNNDdgConfig,
+    ThermoMPNNDdgInput,
+    ThermoMPNNDdgOutput,
+    ThermoMPNNMutation,
+    ThermoMPNNResult,
+    run_thermompnn_ddg,
+)
 
 __all__ = [
     "AIUPredPredictConfig",
@@ -152,6 +160,11 @@ __all__ = [
     "TemStaProPredictInput",
     "TemStaProPredictOutput",
     "TemStaProPrediction",
+    "ThermoMPNNDdgConfig",
+    "ThermoMPNNDdgInput",
+    "ThermoMPNNDdgOutput",
+    "ThermoMPNNMutation",
+    "ThermoMPNNResult",
     "run_aiupred_predict",
     "run_clean_predict",
     "run_deepfri_sequence",
@@ -164,4 +177,5 @@ __all__ = [
     "run_signalp6_predict",
     "run_spurs_ddg",
     "run_temstapro_predict",
+    "run_thermompnn_ddg",
 ]

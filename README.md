@@ -163,7 +163,8 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/protein_property/s4pred/">s4pred/</a>
 ├── <a href="proto_tools/tools/protein_property/signalp6/">signalp6/</a>
 ├── <a href="proto_tools/tools/protein_property/spurs/">spurs/</a>
-└── <a href="proto_tools/tools/protein_property/temstapro/">temstapro/</a>
+├── <a href="proto_tools/tools/protein_property/temstapro/">temstapro/</a>
+└── <a href="proto_tools/tools/protein_property/thermompnn/">thermompnn/</a>
 <a href="proto_tools/tools/rna_splicing/">rna_splicing/</a>                   # RNA splice site prediction
 ├── <a href="proto_tools/tools/rna_splicing/pangolin/">pangolin/</a>
 ├── <a href="proto_tools/tools/rna_splicing/splice_transformer/">splice_transformer/</a>
