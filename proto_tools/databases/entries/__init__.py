@@ -8,6 +8,7 @@ triggers registration of every entry.
 # All entries below are import-for-side-effect: each module registers itself
 # with DatasetRegistry at import time.
 from proto_tools.databases.entries import (
+    antismash_databases,  # noqa: F401
     colabfold_envdb_202108,  # noqa: F401
     grch37_ensembl_112,  # noqa: F401
     grch38_ensembl_112,  # noqa: F401
