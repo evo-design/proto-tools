@@ -3,11 +3,13 @@
 # GRACE
 
 > [!NOTE]
-> **License:** GRACE uses MIT for both code and model weights. Please refer to the [license](https://github.com/Jingyu-Fan/GRACE/blob/3e44cd75beaa58758e2e8ea5d1b77326860dfa0e/LICENSE) for full terms. The MPRA tables in the same repository are the paper's supplementary data (CC-BY-NC-ND-4.0); this toolkit does not download them.
+> **License:** GRACE is open source and free for academic and commercial use under an MIT license and may require explicit attribution when utilized. Please refer to [the license](https://github.com/Jingyu-Fan/GRACE/blob/3e44cd75beaa58758e2e8ea5d1b77326860dfa0e/LICENSE) for full terms.
+>
+> The MPRA tables in the same repository are the paper's supplementary data (CC-BY-NC-ND-4.0); this toolkit does not download them.
 
 ## Overview
 
-GRACE (genome regulatory analysis of simple and composite transcriptional elements) predicts the transcriptional activity of 30 bp DNA elements carrying transcription factor (TF) motifs and motif pairs, as measured by a massively parallel reporter assay (MPRA) in the human cell lines K562 and GM12878. It was trained on the TF-motif MPRA of Fan et al. ([2026](https://doi.org/10.1038/s41586-026-11356-z)), which tested composite elements (two motifs at a fixed spacing and orientation), single motifs, and their mutants. Use it to score designed or natural 30-mers for activity, compare motif arrangements, or estimate the effect of single-base changes on a short element.
+GRACE predicts the transcriptional activity of 30 bp DNA elements carrying transcription factor (TF) motifs and motif pairs, as measured by a massively parallel reporter assay (MPRA) in K562 and GM12878 cells. It was trained on the TF-motif MPRA of Fan et al. ([2026](https://doi.org/10.1038/s41586-026-11356-z)): composite elements, single motifs and their mutants. Use it to score designed or natural 30-mers, compare motif arrangements, or estimate single-base effects.
 
 ## Background
 
