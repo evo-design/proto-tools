@@ -87,6 +87,16 @@ from proto_tools.tools.gene_annotation.ostir import (
     run_ostir,
 )
 
+# pLannotate tools
+from proto_tools.tools.gene_annotation.plannotate import (
+    PlannotateAnnotateConfig,
+    PlannotateAnnotateInput,
+    PlannotateAnnotateOutput,
+    PlannotateSequenceResult,
+    PlasmidFeature,
+    run_plannotate_annotate,
+)
+
 # Promoter Calculator tools
 from proto_tools.tools.gene_annotation.promoter_calculator import (
     PromoterCalculatorConfig,
@@ -232,6 +242,13 @@ __all__ = [
     "MirandaOutput",
     "MirandaSequenceResult",
     "MirandaTargetSite",
+    # pLannotate
+    "PlannotateAnnotateConfig",
+    "PlannotateAnnotateInput",
+    "PlannotateAnnotateOutput",
+    "PlannotateSequenceResult",
+    "PlasmidFeature",
+    "run_plannotate_annotate",
     # Promoter Calculator
     "run_promoter_calculator",
     "PromoterCalculatorInput",

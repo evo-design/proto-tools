@@ -1,0 +1,8 @@
+code:
+  spdx: GPL-3.0
+  url: https://github.com/mmcguffi/pLannotate/blob/v2.0.0/LICENSE
+commercial_use: restricted
+redistribution: true
+attribution_required: true
+notes: pLannotate is GPL-3.0, installed from bioconda with BLAST+, DIAMOND and Infernal. setup.sh downloads the pLannotate v2 database bundle (https://github.com/mmcguffi/pLannotate/releases/tag/v2.0.0), whose sources carry their own terms - Swiss-Prot CC-BY-4.0, Rfam CC0-1.0, FPbase data, and the SnapGene common-feature set redistributed by pLannotate - so commercial use is marked restricted pending review of those terms.
+last_updated: '2026-12-04'
