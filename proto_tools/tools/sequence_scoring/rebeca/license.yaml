@@ -1,0 +1,15 @@
+code:
+  spdx: MIT
+  url: https://gitlab.com/Pierre-Aurelien/rebeca
+weights:
+  spdx: CC-BY-4.0
+  url: https://doi.org/10.5281/zenodo.11081336
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: |
+  The rebeca package (LICENSE in the Zenodo snapshot: MIT, Copyright (c) 2021 Pierre-Aurelien
+  Gilliot) defines the model; the inference runner restates its CONVBILSTM class. The two
+  checkpoints are members of rebeca.zip in Zenodo record 11081336, which is CC BY 4.0, so
+  use requires attribution (cite Gilliot and Gorochowski 2024).
+last_updated: '2026-12-04'

@@ -383,6 +383,15 @@ from proto_tools.tools.sequence_scoring.puffin import (
     run_puffin_interpretation,
     run_puffin_prediction,
 )
+
+# REBECA tools
+from proto_tools.tools.sequence_scoring.rebeca import (
+    RebecaPrediction,
+    RebecaScoreConfig,
+    RebecaScoreInput,
+    RebecaScoreOutput,
+    run_rebeca_score,
+)
 from proto_tools.tools.sequence_scoring.reglm import (
     REGLM_BUNDLED_CHECKPOINTS,
     REGLM_SEQUENCE_LENGTH,
@@ -881,4 +890,10 @@ __all__ = [
     "SalukiPrediction",
     "SalukiTranscript",
     "run_saluki_half_life",
+    # REBECA
+    "run_rebeca_score",
+    "RebecaPrediction",
+    "RebecaScoreConfig",
+    "RebecaScoreInput",
+    "RebecaScoreOutput",
 ]

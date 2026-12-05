@@ -1,0 +1,2 @@
+# The model is a small CNN-LSTM in plain PyTorch.
+default: 3.12
