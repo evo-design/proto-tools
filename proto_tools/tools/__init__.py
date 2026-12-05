@@ -779,6 +779,11 @@ from proto_tools.tools.protein_property import (
     SignalP6Input,
     SignalP6Output,
     SignalP6Prediction,
+    SPURSDdgConfig,
+    SPURSDdgInput,
+    SPURSDdgOutput,
+    SPURSMutation,
+    SPURSResult,
     TemStaProPredictConfig,
     TemStaProPredictInput,
     TemStaProPrediction,
@@ -793,6 +798,7 @@ from proto_tools.tools.protein_property import (
     run_netsolp_predict,
     run_s4pred_secondary_structure,
     run_signalp6_predict,
+    run_spurs_ddg,
     run_temstapro_predict,
 )
 
@@ -2139,6 +2145,13 @@ __all__ = [
     "DeepSTABpPredictInput",
     "DeepSTABpPredictOutput",
     "run_deepstabp_predict",
+    # Protein property - SPURS
+    "SPURSDdgConfig",
+    "SPURSDdgInput",
+    "SPURSDdgOutput",
+    "SPURSMutation",
+    "SPURSResult",
+    "run_spurs_ddg",
     # Inverse folding - ESM-IF1 / ProteinDPO
     "ESMIF1SampleConfig",
     "ESMIF1SampleInput",

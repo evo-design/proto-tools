@@ -71,6 +71,7 @@ EXCEPTIONS: dict[str, str] = {
     "s4pred-secondary-structure": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "saluki-half-life": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "sapiens-rbs-score": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "spurs-ddg": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "tap-developability": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "temstapro-predict": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "toehold-angenentmari": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",

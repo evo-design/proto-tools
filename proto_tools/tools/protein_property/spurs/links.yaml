@@ -1,0 +1,7 @@
+github: https://github.com/luo-group/SPURS
+website: https://spurs.readthedocs.io/en/latest/
+paper: https://doi.org/10.1038/s41467-025-67609-4
+preprint: https://doi.org/10.1101/2025.02.13.638154
+huggingface: https://huggingface.co/cyclization9/SPURS
+organizations:
+  - Luo Lab, Georgia Institute of Technology

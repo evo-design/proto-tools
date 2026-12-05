@@ -78,6 +78,14 @@ from proto_tools.tools.protein_property.signalp6 import (
     SignalP6Prediction,
     run_signalp6_predict,
 )
+from proto_tools.tools.protein_property.spurs import (
+    SPURSDdgConfig,
+    SPURSDdgInput,
+    SPURSDdgOutput,
+    SPURSMutation,
+    SPURSResult,
+    run_spurs_ddg,
+)
 from proto_tools.tools.protein_property.temstapro import (
     TemStaProPredictConfig,
     TemStaProPredictInput,
@@ -131,6 +139,11 @@ __all__ = [
     "S4PREDSecondaryStructureConfig",
     "S4PREDSecondaryStructureInput",
     "S4PREDSecondaryStructureOutput",
+    "SPURSDdgConfig",
+    "SPURSDdgInput",
+    "SPURSDdgOutput",
+    "SPURSMutation",
+    "SPURSResult",
     "SignalP6Config",
     "SignalP6Input",
     "SignalP6Output",
@@ -149,5 +162,6 @@ __all__ = [
     "run_netsolp_predict",
     "run_s4pred_secondary_structure",
     "run_signalp6_predict",
+    "run_spurs_ddg",
     "run_temstapro_predict",
 ]
