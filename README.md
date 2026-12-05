@@ -192,6 +192,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/sequence_scoring/dream_models/">dream_models/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/enformer/">enformer/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/genomic_intelligence/">genomic_intelligence/</a>
+├── <a href="proto_tools/tools/sequence_scoring/grace/">grace/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/jores_cnn/">jores_cnn/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/legnet_lentimpra/">legnet_lentimpra/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/malinois/">malinois/</a>

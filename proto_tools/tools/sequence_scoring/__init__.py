@@ -275,6 +275,18 @@ from proto_tools.tools.sequence_scoring.genomic_intelligence import (
     run_gi_promoter,
     run_gi_splice,
 )
+from proto_tools.tools.sequence_scoring.grace import (
+    GRACE_BUNDLED,
+    GRACE_CELL_TYPES,
+    GRACE_ELEMENT_LENGTH,
+    GraceActivityMetrics,
+    GraceCellType,
+    GraceScoreConfig,
+    GraceScoreInput,
+    GraceScoreOutput,
+    GraceScoreResult,
+    run_grace_score,
+)
 from proto_tools.tools.sequence_scoring.jores_cnn import (
     JORES_CNN_SEQUENCE_LENGTH,
     JORES_CNN_SYSTEMS,
@@ -721,6 +733,17 @@ __all__ = [
     "ENFORMER_OUTPUT_RESOLUTION",
     "ENFORMER_OUTPUT_LENGTH",
     "ENFORMER_OUTPUT_FLANK",
+    # GRACE
+    "GRACE_BUNDLED",
+    "GRACE_CELL_TYPES",
+    "GRACE_ELEMENT_LENGTH",
+    "GraceActivityMetrics",
+    "GraceCellType",
+    "GraceScoreConfig",
+    "GraceScoreInput",
+    "GraceScoreOutput",
+    "GraceScoreResult",
+    "run_grace_score",
     # Jores CNN
     "JORES_CNN_SEQUENCE_LENGTH",
     "JORES_CNN_SYSTEMS",
