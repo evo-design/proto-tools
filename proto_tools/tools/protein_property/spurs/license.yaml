@@ -1,0 +1,11 @@
+code:
+  spdx: MIT
+  url: https://github.com/luo-group/SPURS/blob/main/LICENSE
+weights:
+  spdx: MIT
+  url: https://huggingface.co/cyclization9/SPURS
+commercial_use: 'yes'
+redistribution: true
+attribution_required: false
+notes: SPURS's code is MIT-licensed (Ziang Li and Yunan Luo) and its Hugging Face checkpoints are tagged MIT and ungated; the ESM2-650M backbone (fair-esm) is MIT-licensed by Meta.
+last_updated: '2026-12-04'

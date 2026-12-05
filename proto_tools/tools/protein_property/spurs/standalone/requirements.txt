@@ -1,0 +1,13 @@
+# SPURS inference stack (upstream requirements.inference.txt, pinned to the versions validated here).
+spurs @ git+https://github.com/luo-group/SPURS.git@70cbb99af5cdf1f6da392389aaf93fd245610efb
+fair-esm==2.0.0
+omegaconf==2.4.0
+huggingface_hub==2.6.0
+biopython==1.88
+einops==0.8.2
+e3nn==0.6.0
+fairscale==0.4.13
+numpy==2.4.6
+# spurs.datamodules.datasets.utils (holding parse_pdb's PDB parser) imports these at module level.
+lmdb==3.0.0
+atom3d==0.2.6

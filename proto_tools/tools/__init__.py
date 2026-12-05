@@ -652,6 +652,16 @@ from proto_tools.tools.orf_prediction import (
     run_prodigal_prediction,
 )
 
+# Protein property tools
+from proto_tools.tools.protein_property import (
+    SPURSDdgConfig,
+    SPURSDdgInput,
+    SPURSDdgOutput,
+    SPURSMutation,
+    SPURSResult,
+    run_spurs_ddg,
+)
+
 # RNA splicing tools
 from proto_tools.tools.rna_splicing import (
     CONTEXT_LENGTH,
@@ -1650,6 +1660,13 @@ __all__ = [
     "TRANSLATION_TABLE_MAP",
     "TranslationTable",
     "run_prodigal_prediction",
+    # Protein property - SPURS
+    "SPURSDdgConfig",
+    "SPURSDdgInput",
+    "SPURSDdgOutput",
+    "SPURSMutation",
+    "SPURSResult",
+    "run_spurs_ddg",
     # Inverse folding - ESM-IF1 / ProteinDPO
     "ESMIF1SampleConfig",
     "ESMIF1SampleInput",
