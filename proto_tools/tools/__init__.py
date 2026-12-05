@@ -297,6 +297,14 @@ from proto_tools.tools.epitope_prediction import (
 
 # Gene annotation tools
 from proto_tools.tools.gene_annotation import (
+    AntismashCoreGene,
+    AntismashKnownClusterHit,
+    AntismashProtocluster,
+    AntismashRegion,
+    AntismashRegionsConfig,
+    AntismashRegionsInput,
+    AntismashRegionsOutput,
+    AntismashSequenceResult,
     CrisprArray,
     CRISPRGuideCandidate,
     CRISPRGuideEnumerationConfig,
@@ -345,6 +353,7 @@ from proto_tools.tools.gene_annotation import (
     PyPhmmerConfig,
     PyPhmmerInput,
     PyPhmmerOutput,
+    run_antismash_regions,
     run_crispr_guides_enumerate,
     run_crispr_tracr_rna,
     run_meme_fimo_scan,
@@ -1589,6 +1598,16 @@ __all__ = [
     "normalize_alleles",
     "run_netmhcpan_peptides",
     "run_netmhcpan_protein",
+    # antiSMASH
+    "AntismashCoreGene",
+    "AntismashKnownClusterHit",
+    "AntismashProtocluster",
+    "AntismashRegion",
+    "AntismashRegionsConfig",
+    "AntismashRegionsInput",
+    "AntismashRegionsOutput",
+    "AntismashSequenceResult",
+    "run_antismash_regions",
     # CRISPRGuides
     "CRISPRGuideCandidate",
     "CRISPRGuideEnumerationConfig",

@@ -1,5 +1,18 @@
 """Gene annotation and sequence search tools."""
 
+# antiSMASH tools
+from proto_tools.tools.gene_annotation.antismash import (
+    AntismashCoreGene,
+    AntismashKnownClusterHit,
+    AntismashProtocluster,
+    AntismashRegion,
+    AntismashRegionsConfig,
+    AntismashRegionsInput,
+    AntismashRegionsOutput,
+    AntismashSequenceResult,
+    run_antismash_regions,
+)
+
 # CRISPR guide tools
 from proto_tools.tools.gene_annotation.crispr_guides import (
     CRISPRGuideCandidate,
@@ -90,6 +103,15 @@ from proto_tools.tools.gene_annotation.pyhmmer import (
 )
 
 __all__ = [
+    "AntismashCoreGene",
+    "AntismashKnownClusterHit",
+    "AntismashProtocluster",
+    "AntismashRegion",
+    "AntismashRegionsConfig",
+    "AntismashRegionsInput",
+    "AntismashRegionsOutput",
+    "AntismashSequenceResult",
+    "run_antismash_regions",
     # CRISPR tools
     "CRISPRGuideCandidate",
     "CRISPRGuideEnumerationConfig",
