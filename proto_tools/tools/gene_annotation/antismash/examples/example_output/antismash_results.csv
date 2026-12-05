@@ -1,0 +1,3 @@
+sequence_id,region_number,start,end,products,contig_edge,core_genes,best_known_cluster,best_known_cluster_description,best_known_cluster_similarity
+seq_0,1,1,10878,terpene,True,seq_0_2;seq_0_4;seq_0_8,BGC0000649.3,carotenoid,100
+seq_1,1,1,21283,T2PKS,True,seq_1_18;seq_1_19,BGC0000194.5,actinorhodin,100
