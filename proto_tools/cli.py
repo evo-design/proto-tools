@@ -5,7 +5,7 @@ Reachable as the ``proto-tools`` shell command after ``pip install``, or as
 
 The ``list``, ``search``, ``schema``, ``example``, ``info``, ``run``, and
 ``workspace`` commands call the same functions in :mod:`proto_tools.mcp.tools`
-as the MCP server. Their JSON output is the MCP payload, and the CLI exits with
+as the hosted MCP server. Their JSON output is the MCP payload, and the CLI exits with
 status 1 when ``ok`` is false. The remaining commands show developer
 documentation from ``ToolRegistry``. They default to readable text and accept
 ``--json`` when they return structured data.
@@ -476,20 +476,6 @@ def _cmd_deploy(args: argparse.Namespace) -> int:
     return deploy_main(args.rest, prog="proto-tools deploy")
 
 
-def _cmd_mcp(args: argparse.Namespace) -> int:
-    """Run the MCP server over stdio."""
-    try:
-        from proto_tools.mcp import main as mcp_main
-    except ImportError as exc:
-        # fastmcp ships in the 'mcp' extra, so a plain install reaches here.
-        print(f"error: the MCP server needs the 'mcp' extra ({exc}).", file=sys.stderr)
-        print('Install it with: pip install "proto-tools[mcp]"', file=sys.stderr)
-        return 2
-
-    mcp_main(args.rest)
-    return 0
-
-
 _CREDENTIAL_REMEDY = (
     "Set MODAL_TOKEN_ID and MODAL_TOKEN_SECRET (these work in a container, CI job, or agent "
     "sandbox), point MODAL_CONFIG_PATH at a token file, or run `modal token new` on a machine "
@@ -575,18 +561,6 @@ def _temp_space_check() -> tuple[str, str | None]:
     return f"OK ({tempfile.gettempdir()})", None
 
 
-def _mcp_extra_check() -> tuple[str, str | None]:
-    """Return the MCP extra line. Its absence is reported, not treated as a fault."""
-    from importlib.metadata import PackageNotFoundError, version
-
-    try:
-        import fastmcp  # noqa: F401
-
-        return f"installed (fastmcp {version('fastmcp')})", None
-    except (ImportError, PackageNotFoundError):
-        return 'not installed — `pip install "proto-tools[mcp]"` to run the MCP server', None
-
-
 def _workspace_lines() -> dict[str, str]:
     """Describe the workspace calls land in. Only meaningful once Modal has authenticated."""
     import modal
@@ -615,7 +589,6 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         ("modal auth", _modal_auth_check),
         ("PROTO_HOME", _proto_home_check),
         ("temp space", _temp_space_check),
-        ("mcp extra", _mcp_extra_check),
     ):
         lines[label], remedy = check()
         if remedy:
@@ -630,7 +603,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         print(_dump_json({"checks": lines, "remedies": remedies}))
         return 1 if remedies else 0
 
-    order = ["modal auth", "workspace", "environment", "apps deployed", "PROTO_HOME", "temp space", "mcp extra"]
+    order = ["modal auth", "workspace", "environment", "apps deployed", "PROTO_HOME", "temp space"]
     for label in order:
         if label in lines:
             print(f"{label:<16}: {lines[label]}")
@@ -644,7 +617,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="proto-tools",
         description="Discover, inspect and run proto-tools registered tools. "
-        "list, search, schema, example, info, run and workspace mirror the MCP "
+        "list, search, schema, example, info, run and workspace mirror the hosted MCP "
         "server's tools and print the same payloads.",
         epilog="Coding agents: run `proto-tools agent-context` first for a usage primer.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -791,9 +764,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_deploy.set_defaults(func=_cmd_deploy)
 
-    p_mcp = sub.add_parser("mcp", help="Run the MCP server over stdio (needs the 'mcp' extra).")
-    p_mcp.set_defaults(func=_cmd_mcp)
-
     p_doctor = sub.add_parser(
         "doctor",
         help="Check this environment can reach Modal and build tools; exits non-zero with a remedy.",
@@ -804,7 +774,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-_PASSTHROUGH = {"deploy": _cmd_deploy, "mcp": _cmd_mcp}
+_PASSTHROUGH = {"deploy": _cmd_deploy}
 
 
 def main(argv: list[str] | None = None) -> int:

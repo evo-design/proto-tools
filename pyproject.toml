@@ -80,16 +80,10 @@ Issues = "https://github.com/evo-design/proto-tools/issues"
 
 [project.scripts]
 proto-tools = "proto_tools.cli:main"
-proto-tools-mcp = "proto_tools.mcp.server:main"
 
 [project.optional-dependencies]
 
-mcp = [
-    "fastmcp>=3.0",
-]
-
 dev = [
-    "fastmcp>=3.0",
     "tomli>=2.0; python_version < '3.11'",
 
     "pytest>=7.3.0",
@@ -367,7 +361,6 @@ ignore = [
 "proto_tools/modal/deploy.py" = ["T20", "S603", "S607", "PERF203"]
 "proto_tools/modal/smoke.py" = ["T20", "S603", "S607"]
 "proto_tools/utils/modal_status.py" = ["PERF203"]
-"proto_tools/mcp/server.py" = ["T20"]
 "proto_tools/__main__.py" = ["T20"]
 "proto_tools/tools/sequence_alignment/mmseqs2/setup_databases.py" = ["T20", "PERF203"]
 "proto_tools/databases/provision.py" = ["S603", "S607"]

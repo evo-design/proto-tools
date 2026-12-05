@@ -33,9 +33,8 @@ result = run_esm2_embeddings(
 
 ## Find, inspect and run tools: CLI or MCP
 
-The `proto-tools` command works on a clean `pip install` with no repo checkout,
-and the MCP server (`proto-tools mcp`) exposes the same operations to agents
-that are not writing Python.
+The `proto-tools` command works on a clean `pip install` with no repo checkout.
+Its verbs mirror the tools of our hosted MCP server.
 
 | MCP tool | CLI verb | Use it for |
 |---|---|---|

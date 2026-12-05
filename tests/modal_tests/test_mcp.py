@@ -1,76 +1,15 @@
-"""MCP server surface.
+"""Tool operations behind the hosted MCP server and the CLI.
 
 Offline only — anything needing a live deployment is covered by the deploy
 smoke tests, not here.
 """
 
-import asyncio
 import json
 import os
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
-
-_READ_ONLY_SURFACE = {
-    "workspace_info",
-    "list_tools",
-    "search_tools",
-    "get_tool_schema",
-    "get_tool_example",
-    "get_tool_info",
-    "run_tool",
-}
-
-
-def test_server_registers_the_expected_surface():
-    """The tool set is the agent-facing contract; changing it is a deliberate act."""
-    from proto_tools.mcp import build_server
-
-    assert {t.name for t in asyncio.run(build_server("modal").list_tools())} == _READ_ONLY_SURFACE | {"deploy_tool"}
-    assert {t.name for t in asyncio.run(build_server("local").list_tools())} == _READ_ONLY_SURFACE
-
-
-# The hosted MCP server is the canonical surface. Each shared tool's title, annotations (read-only,
-# destructive, idempotent, open-world) and parameters match it; ``run_tool``'s ``output_dir`` and
-# ``run_on`` are the local-only extras on top.
-_HOSTED_SURFACE = {
-    "workspace_info": ("Workspace and credentials", (True, False, True, False), set()),
-    "list_tools": ("List tools", (True, False, True, False), {"deployed_only", "category"}),
-    "search_tools": ("Search tools", (True, False, True, False), {"query", "deployed_only", "limit"}),
-    "get_tool_schema": ("Tool schema", (True, False, True, False), {"tool_key"}),
-    "get_tool_example": ("Tool example input", (True, False, True, False), {"tool_key"}),
-    "get_tool_info": ("Tool provenance", (True, False, True, False), {"tool_key"}),
-    "run_tool": ("Run a tool", (False, False, False, True), {"tool_key", "inputs", "config", "use_example"}),
-    "deploy_tool": ("Deploy a tool", (False, True, True, True), {"tool_key"}),
-}
-_LOCAL_EXTRAS = {"run_tool": {"output_dir", "run_on"}, "deploy_tool": {"environment"}}
-
-
-@pytest.mark.parametrize("name", sorted(_HOSTED_SURFACE))
-def test_each_tool_matches_the_hosted_server(name: str):
-    """An agent moving between the local and hosted servers sees the same tools, described the same way."""
-    from proto_tools.mcp import build_server
-
-    tool = next(t for t in asyncio.run(build_server("modal").list_tools()) if t.name == name)
-    title, hints, params = _HOSTED_SURFACE[name]
-    a = tool.annotations
-    assert tool.title == a.title == title
-    assert (a.readOnlyHint, a.destructiveHint, a.idempotentHint, a.openWorldHint) == hints
-    assert set(tool.parameters["properties"]) == params | _LOCAL_EXTRAS.get(name, set())
-    assert set(tool.parameters.get("required", [])) == ({"query"} if name == "search_tools" else params & {"tool_key"})
-
-
-def test_deploying_is_the_only_state_changing_tool():
-    """Deployment incurs cost, and is the one such action exposed; nothing else mutates a workspace."""
-    from proto_tools.mcp import build_server
-
-    names = {t.name for t in asyncio.run(build_server("modal").list_tools())}
-    unexpected = [n for n in names if any(w in n for w in ("stop", "delete", "destroy", "teardown"))]
-
-    assert "deploy_tool" in names
-    assert not unexpected, f"the MCP must not expose destructive actions: {unexpected}"
-
 
 # ── Unknown tool keys ───────────────────────────────────────────────────────
 
@@ -82,15 +21,9 @@ def test_an_unknown_key_is_a_result_rather_than_a_protocol_error(verb: str):
     The key is the one argument an agent has to invent, so guessing it wrong has to be as
     recoverable as passing bad arguments already is.
     """
-    import fastmcp
+    from proto_tools.mcp import tools as impl
 
-    from proto_tools.mcp import build_server
-
-    async def call():
-        async with fastmcp.Client(build_server("local")) as client:
-            return await client.call_tool(verb, {"tool_key": "esmfold"})
-
-    result = asyncio.run(call()).data
+    result = getattr(impl, verb)("esmfold")
     assert result["ok"] is False
     assert "esmfold-prediction" in result["did_you_mean"]
     assert "<model>-<action>" in result["hint"]
@@ -278,14 +211,6 @@ def test_an_unreadable_config_is_distinguished_from_an_absent_one(monkeypatch, t
     state = _unauthenticated(monkeypatch, present)["credentials_checked"]["config_file_state"]
     present.chmod(0o644)
     assert state == "unreadable"
-
-
-def test_every_tool_has_a_description():
-    """Descriptions are how an agent decides what to call, including what it costs."""
-    from proto_tools.mcp import build_server
-
-    missing = [t.name for t in asyncio.run(build_server().list_tools()) if not (t.description or "").strip()]
-    assert not missing, f"tools without descriptions: {missing}"
 
 
 def test_get_tool_schema_returns_all_three_schemas():
@@ -497,54 +422,22 @@ def test_run_tool_requires_inputs_or_use_example():
     assert out["ok"] is False and "use_example" in out["error"]
 
 
-@pytest.mark.parametrize("flag", ["--help", "-h"])
-def test_mcp_help_prints_and_never_starts_the_server(flag, capsys, monkeypatch):
-    """`--help` must print guidance and return, not launch a server that blocks on stdin."""
-    from proto_tools.mcp import server
-
-    def _must_not_run():
-        raise AssertionError("--help must not build or run the stdio server")
-
-    monkeypatch.setattr(server, "build_server", _must_not_run)
-    server.main([flag])  # returns instead of blocking
-    assert "proto-tools-mcp" in capsys.readouterr().out
-
-
-def test_mcp_no_args_would_start_the_server(monkeypatch):
-    """With no flags, main proceeds to build and run the server (the normal path)."""
-    from proto_tools.mcp import server
-
-    started = {"ran": False}
-
-    class _FakeServer:
-        def run(self, show_banner):
-            started["ran"] = True
-
-    monkeypatch.setattr(server, "build_server", lambda device: started.update(device=device) or _FakeServer())
-    server.main([])
-    assert started["ran"] is True
-    assert started["device"] == "modal", "the default backend must be modal"
-
-
 # --- device switch ----------------------------------------------------------
 
 
-def test_default_is_modal(monkeypatch):
-    """With nothing chosen, the server talks to the caller's own Modal workspace."""
+def test_default_is_modal():
+    """With nothing chosen, calls go to the caller's own Modal workspace."""
     from proto_tools.mcp.device import resolve_device
-
-    monkeypatch.delenv("PROTO_MCP_DEVICE", raising=False)
 
     assert resolve_device() == "modal"
 
 
-def test_unknown_device_is_rejected(monkeypatch):
+def test_unknown_device_is_rejected():
     """A typo must not silently fall back to a working backend."""
     import pytest as _pytest
 
     from proto_tools.mcp.device import DeviceUnavailableError, resolve_device
 
-    monkeypatch.delenv("PROTO_MCP_DEVICE", raising=False)
     with _pytest.raises(DeviceUnavailableError, match="unknown device"):
         resolve_device("cloud")
 
@@ -719,101 +612,3 @@ def test_every_deploy_route_records_fingerprints():
     from proto_tools.modal.deploy import deploy_app
 
     assert "record_fingerprints(" in inspect.getsource(deploy_app)
-
-
-def test_the_mcp_console_script_resolves():
-    """An agent config names ``proto-tools-mcp``; a broken target fails at install, not in CI.
-
-    Checks the declaration and the target separately: a typo in either is invisible until a
-    user's client tries to start a server and gets nothing.
-    """
-    from importlib.metadata import entry_points
-    from pathlib import Path
-
-    declaration = 'proto-tools-mcp = "proto_tools.mcp.server:main"'
-
-    # The source declaration and the installed metadata are checked apart. Installed metadata
-    # is what a user actually gets, but it goes stale against an edited pyproject until the
-    # next install -- so on its own it would pass in a working tree that had removed the line.
-    pyproject = (Path(__file__).resolve().parents[2] / "pyproject.toml").read_text()
-    assert declaration in pyproject, "console script not declared in pyproject.toml"
-
-    scripts = {e.name: e.value for e in entry_points(group="console_scripts")}
-    assert scripts.get("proto-tools-mcp") == "proto_tools.mcp.server:main", (
-        f"declared but not installed; found {scripts.get('proto-tools-mcp')!r}. Reinstall."
-    )
-
-    from proto_tools.mcp.server import main
-
-    assert callable(main)
-
-
-def test_the_help_text_names_the_console_script():
-    """The docs and this text are the two places a user copies an invocation from.
-
-    They disagreed once already: the docs said ``python -m proto_tools.mcp`` while the entry
-    point had moved on.
-    """
-    from proto_tools.mcp.server import HELP
-
-    assert "claude mcp add proto-tools --scope user -- proto-tools-mcp" in HELP
-    assert '"command": "proto-tools-mcp"' in HELP.replace("'", '"')
-
-
-def test_run_on_overrides_the_session_backend_for_one_call():
-    """A session is bound to one backend, which is wrong for a mixed catalogue.
-
-    Sending a cheap CPU tool to this machine should not require registering a second server,
-    and neither should sending one GPU tool to a deployment from a local session.
-    """
-    import asyncio as _asyncio
-
-    from proto_tools.mcp import tools as impl
-
-    seen: list[str] = []
-
-    def _record(tool_key, inputs=None, config=None, output_dir=None, use_example=False, **kwargs):
-        seen.append(kwargs.get("device"))
-        return {"ok": True, "ran_on": kwargs.get("device")}
-
-    import fastmcp
-
-    from proto_tools.mcp import build_server
-
-    async def call(args):
-        async with fastmcp.Client(build_server("modal")) as client:
-            return (await client.call_tool("run_tool", args)).data
-
-    original = impl.run_tool
-    impl.run_tool = _record
-    try:
-        base = {"tool_key": "tmalign-alignment", "use_example": True}
-        _asyncio.run(call(base))
-        _asyncio.run(call({**base, "run_on": "local"}))
-    finally:
-        impl.run_tool = original
-
-    assert seen == ["modal", "local"], "run_on did not redirect the call"
-
-
-def test_an_unknown_run_on_is_a_result_not_a_protocol_error():
-    """The backend name is a value an agent invents, so getting it wrong must be recoverable."""
-    import asyncio as _asyncio
-
-    import fastmcp
-
-    from proto_tools.mcp import build_server
-
-    async def call():
-        async with fastmcp.Client(build_server("modal")) as client:
-            return (
-                await client.call_tool(
-                    "run_tool",
-                    {"tool_key": "tmalign-alignment", "use_example": True, "run_on": "gpu-cluster"},
-                )
-            ).data
-
-    result = _asyncio.run(call())
-    assert result["ok"] is False
-    assert "gpu-cluster" in result["error"]
-    assert result["valid_run_on"] == ["local", "modal"]

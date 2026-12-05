@@ -99,10 +99,10 @@ You are now set up to use tools on Modal!
 
 ### Using an MCP agent
 
-`proto-tools` also packages an MCP server that exposes the same deployed tools
-to agents like Claude or ChatGPT, allowing you to deploy to and run tools on
-Modal. See [MCP Server Set Up](../mcp/README.md) to install it and register it
-with an agent, or our
+Our hosted MCP server lets agents like Claude or ChatGPT deploy and run tools on
+your Modal account. See the
+[MCP installation guide](https://proto.evodesign.org/docs/mcp/installation) to
+connect it, or our
 [documentation website](https://proto.evodesign.org/docs/tools/introduction) for
 the full tool reference.
 

@@ -13,7 +13,7 @@ _LOCAL_ONLY_TOOL = "pyhmmer-hmmscan"
 
 
 def test_local_is_resolved_and_is_not_remote() -> None:
-    """The server can be pointed at this machine, and the rest of the code can tell."""
+    """Calls can be pointed at this machine, and the rest of the code can tell."""
     assert resolve_device("local") == "local"
     assert not is_remote("local")
     assert is_remote("modal")
@@ -47,8 +47,8 @@ def test_workspace_info_reports_no_account_and_no_deploys() -> None:
 def test_a_local_only_tool_runs_here_rather_than_asking_for_a_deployment(monkeypatch) -> None:
     """A remote session still answers a tool whose inputs live on this machine.
 
-    The server is a stdio process on the caller's own machine, so "not available on a remote
-    worker" is not a refusal — it names where the tool has to run, and that is here.
+    This process runs on the caller's own machine, so "not available on a remote worker" is
+    not a refusal — it names where the tool has to run, and that is here.
     """
     from proto_tools.mcp import tools as impl
 

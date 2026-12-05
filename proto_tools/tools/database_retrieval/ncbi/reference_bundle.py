@@ -143,8 +143,8 @@ class NCBIReferenceBundleConfig(BaseConfig):
         """The bundle is written to the disk of whatever machine runs the tool."""
         return (
             f"ncbi-reference-bundle downloads reference files to local disk and returns their paths, "
-            f"which a caller cannot reach on device='{device}'. Run it with the local proto-tools MCP "
-            f"server or CLI instead."
+            f"which a caller cannot reach on device='{device}'. Run it locally with the proto-tools CLI "
+            f"or Python instead."
         )
 
 

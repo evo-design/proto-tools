@@ -1,15 +1,12 @@
-"""Selection of the backend an MCP server talks to, resolved once at startup."""
+"""Selection of the backend a call runs on: a Modal deployment or this machine."""
 
 from __future__ import annotations
 
-import os
 from typing import Literal
 
 from proto_tools.utils.device import is_remote_device
 
 Device = Literal["modal", "local"]
-
-DEVICE_ENV = "PROTO_MCP_DEVICE"
 
 # The registry's own guard, which derives its set from ``RemoteDevice`` so the type and the
 # runtime check cannot drift. ``local`` is the one Device it rejects, which is the question here.
@@ -21,11 +18,11 @@ class DeviceUnavailableError(RuntimeError):
 
 
 def resolve_device(requested: str | None = None) -> Device:
-    """Return the backend this server will use.
+    """Return the backend calls will use.
 
     Args:
-        requested (str | None): An explicit choice, from ``--device`` or
-            :data:`DEVICE_ENV`. ``None`` takes the default.
+        requested (str | None): An explicit choice, from ``--device``. ``None`` takes the
+            default.
 
     Returns:
         Device: ``"modal"`` or ``"local"``.
@@ -33,7 +30,7 @@ def resolve_device(requested: str | None = None) -> Device:
     Raises:
         DeviceUnavailableError: If the name is not a known device.
     """
-    choice = requested or os.environ.get(DEVICE_ENV)
+    choice = requested
     if not choice:
         return "modal"
 
