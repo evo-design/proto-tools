@@ -38,9 +38,9 @@ Use this tool to score designed or natural human regulatory elements for activit
 
 These apply to every MPRA-LegNet tool in this toolkit (`legnet_lentimpra-score`).
 
-- **Small models, many of them.** Each checkpoint has about 1.3 million parameters; a call with all three cell types runs 270 models on both strands. A GPU is fastest, and `device="cpu"` is practical for hundreds of sequences.
+- **Small models, many of them.** Each checkpoint has about 1.3 million parameters (0.9 million for WTC11); a call with all three cell types runs 270 models on both strands. A GPU is fastest, and `device="cpu"` is practical for hundreds of sequences.
 - **Weights are provisioned automatically.** Environment setup downloads the authors' 3.5 GB `final_dump.zip` from Zenodo once, checks its SHA-256, extracts the 270 checkpoints and three `config.json` files (WTC11 uses smaller kernels than HepG2 and K562) into the managed model cache, and deletes the zip.
-- **Full-precision inference.** Upstream's prediction scripts run under 16-bit mixed precision on a GPU; this toolkit runs in float32, which changes predictions by about 1e-3 at most.
+- **Full-precision inference.** Upstream's prediction scripts run under 16-bit mixed precision on a GPU; this toolkit runs in float32. On the reference elements the two differ by at most 3e-4.
 
 ## References
 
