@@ -109,6 +109,18 @@ from proto_tools.tools.sequence_scoring.deeppbs_specificity import (
     DeepPBSSpecificityResult,
     run_deeppbs_specificity,
 )
+from proto_tools.tools.sequence_scoring.dream_models import (
+    DREAM_LEGNET_BUNDLED,
+    DREAM_YEAST_3P_ADAPTER,
+    DREAM_YEAST_5P_ADAPTER,
+    DREAM_YEAST_REGION_LENGTH,
+    DreamLegNetYeastConfig,
+    DreamLegNetYeastInput,
+    DreamLegNetYeastMetrics,
+    DreamLegNetYeastOutput,
+    DreamLegNetYeastResult,
+    run_dream_legnet_yeast,
+)
 from proto_tools.tools.sequence_scoring.enformer import (
     ENFORMER_CONTEXT,
     ENFORMER_OUTPUT,
@@ -464,6 +476,17 @@ __all__ = [
     "run_cherimoya_gradient",
     "run_cherimoya_predict",
     "run_cherimoya_score",
+    # DREAM models
+    "DREAM_LEGNET_BUNDLED",
+    "DREAM_YEAST_3P_ADAPTER",
+    "DREAM_YEAST_5P_ADAPTER",
+    "DREAM_YEAST_REGION_LENGTH",
+    "DreamLegNetYeastConfig",
+    "DreamLegNetYeastInput",
+    "DreamLegNetYeastMetrics",
+    "DreamLegNetYeastOutput",
+    "DreamLegNetYeastResult",
+    "run_dream_legnet_yeast",
     # Enformer
     "EnformerInput",
     "EnformerGradientCandidate",
