@@ -297,6 +297,14 @@ from proto_tools.tools.epitope_prediction import (
 
 # Gene annotation tools
 from proto_tools.tools.gene_annotation import (
+    CCTyperCasGene,
+    CCTyperCasOperon,
+    CCTyperCrisprArray,
+    CCTyperLociConfig,
+    CCTyperLociInput,
+    CCTyperLociOutput,
+    CCTyperLocus,
+    CCTyperSequenceResult,
     CrisprArray,
     CRISPRGuideCandidate,
     CRISPRGuideEnumerationConfig,
@@ -345,6 +353,7 @@ from proto_tools.tools.gene_annotation import (
     PyPhmmerConfig,
     PyPhmmerInput,
     PyPhmmerOutput,
+    run_cctyper_loci,
     run_crispr_guides_enumerate,
     run_crispr_tracr_rna,
     run_meme_fimo_scan,
@@ -1611,6 +1620,16 @@ __all__ = [
     "MEMEFimoScanInput",
     "MEMEFimoScanOutput",
     "run_meme_fimo_scan",
+    # CRISPRCasTyper
+    "CCTyperCasGene",
+    "CCTyperCasOperon",
+    "CCTyperCrisprArray",
+    "CCTyperLociConfig",
+    "CCTyperLociInput",
+    "CCTyperLociOutput",
+    "CCTyperLocus",
+    "CCTyperSequenceResult",
+    "run_cctyper_loci",
     # MinCED
     "run_minced",
     "MincedInput",
