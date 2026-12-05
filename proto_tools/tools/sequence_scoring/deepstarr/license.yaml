@@ -1,0 +1,11 @@
+code:
+  spdx: MIT
+  url: https://github.com/bernardo-de-almeida/DeepSTARR/blob/main/LICENSE
+weights:
+  spdx: CC-BY-4.0
+  url: https://doi.org/10.5281/zenodo.5502060
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: 'The DeepSTARR code (bernardo-de-almeida/DeepSTARR) is MIT. The DeepSTARR model (Zenodo 5502060) and the DeepSTARR-embryo enhancer-activity and accessibility models (Zenodo 8011697, https://doi.org/10.5281/zenodo.8011697) are CC-BY-4.0, which requires attribution. The DeepSTARR_embryo GitHub repository has no license file; proto-tools does not vendor its code, only reproduces its documented preprocessing (A/C/G/T one-hot, N as zeros) and fold averaging.'
+last_updated: '2026-12-04'

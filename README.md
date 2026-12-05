@@ -179,6 +179,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/sequence_scoring/chrombpnet/">chrombpnet/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/deeppbs_specificity/">deeppbs_specificity/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/deepsilencer/">deepsilencer/</a>
+├── <a href="proto_tools/tools/sequence_scoring/deepstarr/">deepstarr/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/enformer/">enformer/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/genomic_intelligence/">genomic_intelligence/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/jores_cnn/">jores_cnn/</a>

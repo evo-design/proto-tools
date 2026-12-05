@@ -1,0 +1,12 @@
+github:
+  - https://github.com/bernardo-de-almeida/DeepSTARR
+  - https://github.com/bernardo-de-almeida/DeepSTARR_embryo
+paper:
+  - https://doi.org/10.1038/s41588-022-01048-5
+  - https://doi.org/10.1038/s41586-023-06905-9
+zenodo:
+  - https://doi.org/10.5281/zenodo.5502060
+  - https://doi.org/10.5281/zenodo.8011697
+organizations:
+  - Research Institute of Molecular Pathology (IMP)
+  - European Molecular Biology Laboratory (EMBL)

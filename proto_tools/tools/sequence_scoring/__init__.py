@@ -160,6 +160,18 @@ from proto_tools.tools.sequence_scoring.deepsilencer import (
     DeepSilencerScoreResult,
     run_deepsilencer_score,
 )
+from proto_tools.tools.sequence_scoring.deepstarr import (
+    DeepSTARREmbryoScoreConfig,
+    DeepSTARREmbryoScoreInput,
+    DeepSTARREmbryoScoreOutput,
+    DeepSTARREmbryoScoreResult,
+    DeepSTARRScoreConfig,
+    DeepSTARRScoreInput,
+    DeepSTARRScoreOutput,
+    DeepSTARRScoreResult,
+    run_deepstarr_embryo_score,
+    run_deepstarr_score,
+)
 from proto_tools.tools.sequence_scoring.enformer import (
     ENFORMER_CONTEXT,
     ENFORMER_OUTPUT,
@@ -824,4 +836,15 @@ __all__ = [
     "ToeholdValeriResult",
     "run_toehold_angenentmari",
     "run_toehold_valeri",
+    # DeepSTARR
+    "DeepSTARREmbryoScoreConfig",
+    "DeepSTARREmbryoScoreInput",
+    "DeepSTARREmbryoScoreOutput",
+    "DeepSTARREmbryoScoreResult",
+    "DeepSTARRScoreConfig",
+    "DeepSTARRScoreInput",
+    "DeepSTARRScoreOutput",
+    "DeepSTARRScoreResult",
+    "run_deepstarr_embryo_score",
+    "run_deepstarr_score",
 ]
