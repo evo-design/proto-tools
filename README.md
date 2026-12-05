@@ -114,6 +114,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 ├── <a href="proto_tools/tools/epitope_prediction/absolut/">absolut/</a>
 └── <a href="proto_tools/tools/epitope_prediction/netmhcpan/">netmhcpan/</a>
 <a href="proto_tools/tools/gene_annotation/">gene_annotation/</a>                # Sequence annotation
+├── <a href="proto_tools/tools/gene_annotation/cctyper/">cctyper/</a>
 ├── <a href="proto_tools/tools/gene_annotation/crispr_guides/">crispr_guides/</a>
 ├── <a href="proto_tools/tools/gene_annotation/crispr_tracr_rna/">crispr_tracr_rna/</a>
 ├── <a href="proto_tools/tools/gene_annotation/defensefinder/">defensefinder/</a>

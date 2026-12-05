@@ -39,6 +39,7 @@ EXCEPTIONS: dict[str, str] = {
     "akitav2-predict": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "biophi-oasis-humanness": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "biophi-sapiens-humanize": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
+    "cctyper-loci": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "chrombpnet-accessibility": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "chrombpnet-bpnet": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",
     "clean-predict": "Modal deployment not yet added (2026-12 oracle batch; local Sherlock use only so far).",

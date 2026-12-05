@@ -1,0 +1,8 @@
+code:
+  spdx: MIT
+  url: https://github.com/Russel88/CRISPRCasTyper/blob/master/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: CRISPRCasTyper is MIT-licensed. The Cas HMM database, subtype scoring tables and repeat-typing XGBoost model ship inside the cctyper 1.9.0 wheel under the same LICENSE; setup.sh installs it from PyPI.
+last_updated: '2026-12-04'

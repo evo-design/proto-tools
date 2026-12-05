@@ -1,5 +1,17 @@
 """Gene annotation and sequence search tools."""
 
+from proto_tools.tools.gene_annotation.cctyper import (
+    CCTyperCasGene,
+    CCTyperCasOperon,
+    CCTyperCrisprArray,
+    CCTyperLociConfig,
+    CCTyperLociInput,
+    CCTyperLociOutput,
+    CCTyperLocus,
+    CCTyperSequenceResult,
+    run_cctyper_loci,
+)
+
 # CRISPR guide tools
 from proto_tools.tools.gene_annotation.crispr_guides import (
     CRISPRGuideCandidate,
@@ -162,6 +174,16 @@ __all__ = [
     "TrnascanSEScanOutput",
     "TrnascanSESequenceResult",
     "run_trnascan_se_scan",
+    # CRISPRCasTyper
+    "CCTyperCasGene",
+    "CCTyperCasOperon",
+    "CCTyperCrisprArray",
+    "CCTyperLociConfig",
+    "CCTyperLociInput",
+    "CCTyperLociOutput",
+    "CCTyperLocus",
+    "CCTyperSequenceResult",
+    "run_cctyper_loci",
     # CRISPR tools
     "CRISPRGuideCandidate",
     "CRISPRGuideEnumerationConfig",
