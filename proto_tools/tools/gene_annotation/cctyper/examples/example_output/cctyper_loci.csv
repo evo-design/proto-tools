@@ -1,0 +1,3 @@
+sequence_id,feature,id,start,end,prediction,putative,genes,consensus_repeat,num_repeats
+seq_0,cas_operon,seq_0@1,569,10000,I-E,False,Cas2_1_CAS-I-II-III-IV-V-VI;Cas1_0_IE;Cas6_0_IE;Cas5_0_IE;Cas7_0_CAS-I-E;Cse2gr11_0_CAS-I-E;Cse1_0_IE;Cas3_1_CAS-I;CysH_0_IVB,,
+seq_0,crispr_array,seq_0_1,6,463,I-E,False,,CGGTTTATCCCCGCTGGCGCGGGGAACTC,8.0
