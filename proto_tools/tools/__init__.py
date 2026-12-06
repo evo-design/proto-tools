@@ -301,6 +301,15 @@ from proto_tools.tools.epitope_prediction import (
     run_netmhcpan_protein,
 )
 
+# Evaluation tools
+from proto_tools.tools.evaluation import (
+    AnswerCheckConfig,
+    AnswerCheckInput,
+    AnswerCheckMode,
+    AnswerCheckOutput,
+    run_answer_check,
+)
+
 # Gene annotation tools
 from proto_tools.tools.gene_annotation import (
     AntismashCoreGene,
@@ -3384,6 +3393,12 @@ __all__ = [
     "SpliceAI2Transcript",
     "SpliceAI2Variant",
     "SpliceAI2VariantResult",
+    # Evaluation - Answer Check
+    "run_answer_check",
+    "AnswerCheckInput",
+    "AnswerCheckConfig",
+    "AnswerCheckOutput",
+    "AnswerCheckMode",
     # Mutagenesis - Random Protein Sampling
     "run_random_protein_sample",
     "RandomProteinSampleInput",

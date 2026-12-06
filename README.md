@@ -113,6 +113,8 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 <a href="proto_tools/tools/epitope_prediction/">epitope_prediction/</a>             # MHC binding and T-cell epitope prediction
 ├── <a href="proto_tools/tools/epitope_prediction/absolut/">absolut/</a>
 └── <a href="proto_tools/tools/epitope_prediction/netmhcpan/">netmhcpan/</a>
+<a href="proto_tools/tools/evaluation/">evaluation/</a>                     # Answer scoring against known labels
+└── <a href="proto_tools/tools/evaluation/answer/">answer/</a>
 <a href="proto_tools/tools/gene_annotation/">gene_annotation/</a>                # Sequence annotation
 ├── <a href="proto_tools/tools/gene_annotation/antismash/">antismash/</a>
 ├── <a href="proto_tools/tools/gene_annotation/cctyper/">cctyper/</a>
