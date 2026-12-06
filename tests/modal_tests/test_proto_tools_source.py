@@ -7,10 +7,6 @@ packages looks fine until someone tries to deploy.
 
 from __future__ import annotations
 
-import subprocess
-import sys
-import zipfile
-
 import pytest
 
 from tests.modal_tests.helpers import REPO
@@ -23,37 +19,6 @@ def test_explicit_path_override_rejects_non_checkout(tmp_path, monkeypatch):
     monkeypatch.setenv(PATH_ENV, str(tmp_path))
     with pytest.raises(ProtoToolsUnavailableError, match="holds no proto_tools package"):
         resolve_proto_tools()
-
-
-@pytest.fixture(scope="module")
-def wheel_contents(tmp_path_factory):
-    """Build the wheel once and return the names it contains.
-
-    The dev extra declares setuptools, which builds wheels itself from 70.1 on,
-    so disabling isolation exercises the checkout without resolving packages
-    from PyPI.
-    """
-    out = tmp_path_factory.mktemp("wheel")
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pip",
-            "wheel",
-            "--no-deps",
-            "--no-build-isolation",
-            "--wheel-dir",
-            str(out),
-            str(REPO),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
-        # pip's own diagnosis, rather than a bare non-zero exit code.
-        pytest.fail(f"wheel build failed ({result.returncode}):\n{result.stdout[-1500:]}\n{result.stderr[-1500:]}")
-    return set(zipfile.ZipFile(next(out.glob("*.whl"))).namelist())
 
 
 def test_wheel_ships_every_service_module(wheel_contents):

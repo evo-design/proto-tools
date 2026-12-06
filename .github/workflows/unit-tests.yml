@@ -60,6 +60,32 @@ jobs:
         tests/tool_infra_tests/test_tool_registry.py::test_exact_model_revalidation_excludes_computed_fields
         tests/tool_infra_tests/test_tool_registry.py::test_under_floor_pydantic_names_itself_instead_of_raising_typeerror
 
+  installed-wheel:
+    if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
+      !(github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'skip-tests'))
+    name: Installed Wheel Smoke
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: astral-sh/setup-uv@v5
+      with:
+        version: "0.12.19"
+        enable-cache: true
+        cache-dependency-glob: "pyproject.toml"
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Build the wheel and install it with its dependencies into a clean venv
+      run: |
+        uv build --wheel -o "$RUNNER_TEMP/dist"
+        uv venv --python 3.12 "$RUNNER_TEMP/venv"
+        wheel=$(ls "$RUNNER_TEMP"/dist/*.whl)
+        uv pip install --python "$RUNNER_TEMP/venv/bin/python" "proto-bio @ file://$wheel"
+    - name: Smoke test the install from outside the checkout
+      working-directory: ${{ runner.temp }}
+      run: '"$RUNNER_TEMP/venv/bin/python" -I "$GITHUB_WORKSPACE/scripts/smoke_installed_package.py"'
+
   test-macos:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: Run Unit Tests (macOS)

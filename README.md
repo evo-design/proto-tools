@@ -41,8 +41,6 @@ Proto-tools requires Python 3.10+:
 pip install proto-bio
 ```
 
-The package installs as `proto-bio` and imports as `proto_tools`. Every merge to `main` publishes a new release.
-
 Proto-tools requires Pydantic 2.12 or newer. Registered calls revalidate input
 and configuration models while excluding computed fields, so environments pinned
 to an older Pydantic release must upgrade before installing this version.

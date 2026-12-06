@@ -4,10 +4,15 @@ This package provides a collection of bioinformatics tools and entity definition
 for working with biological sequences, structures, and computational biology tasks.
 """
 
-__version__ = "0.1.0"
-
 import sys as _sys
+from importlib.metadata import PackageNotFoundError as _PackageNotFoundError
+from importlib.metadata import version as _version
 from pathlib import Path as _Path
+
+try:
+    __version__ = _version("proto-bio")
+except _PackageNotFoundError:  # source on the path without an install, as in a Modal container
+    __version__ = "unknown"
 
 # Put source-tree standalone_helpers/ on sys.path so parent-side imports of standalone modules can resolve `from standalone_helpers import X` (subprocess inserts the per-tool copy ahead of this).
 _sys.path.append(str(_Path(__file__).parent / "utils" / "standalone_helpers_source"))

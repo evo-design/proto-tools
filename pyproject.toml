@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "proto-bio"
-dynamic = ["version"]
+version = "0.1.0"
 description = "A unified library of computational and AI tools for biology"
 readme = "README.md"
 license = {text = "MIT"}
@@ -392,9 +392,6 @@ ban-relative-imports = "all"
 
 [tool.ruff.format]
 docstring-code-format = true
-
-[tool.setuptools.dynamic]
-version = {attr = "proto_tools.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["."]

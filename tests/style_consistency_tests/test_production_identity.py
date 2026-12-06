@@ -36,5 +36,4 @@ def test_production_sources_exclude_development_wiring() -> None:
 def test_documented_installation_uses_the_pypi_package() -> None:
     """The installation example must install the published PyPI package."""
     readme = (_REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert "pip install proto-bio
-" in readme
+    assert "pip install proto-bio\n" in readme
