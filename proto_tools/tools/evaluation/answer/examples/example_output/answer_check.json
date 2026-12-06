@@ -1,0 +1,27 @@
+{
+  "tool_id": "answer-check",
+  "tool_version": "1.0.0",
+  "execution_time": 0.0001380443572998047,
+  "timestamp": "2026-12-06T12:20:31.020727",
+  "success": true,
+  "warnings": [],
+  "errors": [],
+  "metadata": {
+    "mode": "dot_bracket"
+  },
+  "correct": true,
+  "score": 1.0,
+  "details": {
+    "valid": true,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "true_positives": 3,
+    "n_answer_pairs": 3,
+    "n_label_pairs": 3,
+    "noncanonical_dropped": {
+      "answer": 1,
+      "label": 0
+    }
+  }
+}
