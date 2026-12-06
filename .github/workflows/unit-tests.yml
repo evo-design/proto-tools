@@ -9,6 +9,11 @@ on:
     - cron: '0 7 * * 0'  # Weekly Sunday 7am UTC
   workflow_dispatch:
 
+env:
+  # A repository variable, set only where versions are bumped at release rather than per change; unset, the
+  # versions.yaml hash check runs (see notes/versioning.md).
+  PROTO_TOOLS_SKIP_VERSION_HASH_CHECK: ${{ vars.SKIP_VERSION_HASH_CHECK }}
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true

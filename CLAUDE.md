@@ -183,8 +183,9 @@ Rules that affect behavior:
   DataFrames, numpy arrays, or arbitrary objects as output fields.
 - Biological coordinates are 1-indexed and inclusive.
 - Any change to a toolkit's hashed source needs a new top entry in its
-  `versions.yaml`; the style tests print the line to add. See
-  `notes/versioning.md`.
+  `versions.yaml`; the style tests print the line to add. Where
+  `PROTO_TOOLS_SKIP_VERSION_HASH_CHECK=1` is set, add it when releasing
+  instead. See `notes/versioning.md`.
 - Use `logging.getLogger(__name__)`, never `print()`. See `notes/logging.md`.
 - Keep heavy ML and optional dependencies lazy unless a Pydantic field type
   requires a module-level import.

@@ -3,13 +3,15 @@
 Every packaged toolkit pins its current version to its source hash in ``versions.yaml``.
 
 Any change to the hashed source needs a new top entry, so a version always names one
-exact source. See ``notes/versioning.md``.
+exact source. A development copy sets ``PROTO_TOOLS_SKIP_VERSION_HASH_CHECK=1`` to skip that check and
+bumps when it releases. See ``notes/versioning.md``.
 """
 
 from __future__ import annotations
 
 import ast
 import fnmatch
+import os
 import re
 from pathlib import Path
 
@@ -37,6 +39,9 @@ _SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 _HASH = re.compile(rf"^[0-9a-f]{{{HASH_LENGTH}}}$")
 
 _TOOLKIT_DIRS = packaged_toolkit_dirs()
+
+# Set to "1" in a development copy, which bumps versions only when it releases (see notes/versioning.md).
+_SKIP_HASH_CHECK = "PROTO_TOOLS_SKIP_VERSION_HASH_CHECK"
 
 
 def _rel(path: Path) -> str:
@@ -67,6 +72,8 @@ def test_versions_file_is_well_formed(toolkit_dir: Path) -> None:
 @pytest.mark.parametrize("toolkit_dir", _TOOLKIT_DIRS, ids=lambda d: d.name)
 def test_current_version_matches_source(toolkit_dir: Path) -> None:
     """The newest entry's hash is the toolkit's current source hash."""
+    if os.environ.get(_SKIP_HASH_CHECK) == "1":
+        pytest.skip(f"{_SKIP_HASH_CHECK}=1: versions are bumped when this copy releases")
     versions = load_versions(toolkit_dir)
     if not versions:
         pytest.skip(f"no {VERSIONS_FILE}; reported by test_versions_file_is_well_formed")
