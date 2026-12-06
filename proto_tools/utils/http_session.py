@@ -244,7 +244,7 @@ def _proto_tools_version() -> str:
     the ``User-Agent`` header, so missing package metadata should not fail a request.
     """
     try:
-        return version("proto-tools")
+        return version("proto-bio")
     except PackageNotFoundError:
         return "unknown"
 

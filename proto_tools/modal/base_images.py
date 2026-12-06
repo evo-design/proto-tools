@@ -49,7 +49,7 @@ def container_package_root() -> str:
 def _runtime_requirements() -> list[str]:
     """Return the installed distribution's dependencies, excluding optional extras."""
     try:
-        requires = importlib.metadata.requires("proto-tools") or []
+        requires = importlib.metadata.requires("proto-bio") or []
     except importlib.metadata.PackageNotFoundError:
         return []
     return [r for r in requires if "extra ==" not in r]

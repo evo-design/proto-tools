@@ -802,9 +802,8 @@ class GerminalOutput(BaseToolOutput):
 # ============================================================================
 def example_input() -> GerminalInput:
     """Minimal valid input: PD-L1 target with three published epitope hotspots."""
-    repo_root = Path(__file__).resolve().parents[4]  # germinal -> binder_design -> tools -> proto_tools -> repo
     return GerminalInput(
-        target_pdb=Structure.from_file(repo_root / "tests" / "dummy_data" / "pdl1.pdb"),
+        target_pdb=Structure.from_file(Path(__file__).parent / "example_target_pdl1.pdb"),
         target_chain="A",
         binder_chain="B",
         hotspots=["A56", "A66", "A115"],

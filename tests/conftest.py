@@ -25,6 +25,7 @@ import shlex
 import subprocess
 import sys
 import time
+import zipfile
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -2001,3 +2002,25 @@ def random_dna_sequences(n: int, length: int, seed: int = 0) -> list[str]:
     """
     rng = random.Random(seed)
     return ["".join(rng.choices(DNA_NUCLEOTIDES, k=length)) for _ in range(n)]
+
+
+@pytest.fixture(scope="session")
+def wheel_contents(tmp_path_factory: pytest.TempPathFactory) -> set[str]:
+    """Build the wheel once per session and return the names it contains.
+
+    The dev extra declares setuptools, which builds wheels itself from 70.1 on,
+    so disabling isolation exercises the checkout without resolving packages
+    from PyPI.
+    """
+    out = tmp_path_factory.mktemp("wheel")
+    repo = Path(__file__).resolve().parent.parent
+    result = subprocess.run(
+        [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "--wheel-dir", str(out), str(repo)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        # pip's own diagnosis, rather than a bare non-zero exit code.
+        pytest.fail(f"wheel build failed ({result.returncode}):\n{result.stdout[-1500:]}\n{result.stderr[-1500:]}")
+    return set(zipfile.ZipFile(next(out.glob("*.whl"))).namelist())
