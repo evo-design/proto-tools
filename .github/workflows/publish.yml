@@ -1,10 +1,7 @@
 name: Publish to PyPI
 
-# Publishes proto-bio after Unit Tests pass on a push to main, when something that ships changed
-# since the last release (scripts/pypi_paths.py decides). The version is the major.minor in
-# pyproject.toml with this workflow's run number as the patch, so every release is newer than the
-# last. Raise major.minor there by hand. Each release gets a GitHub Release, which tags the commit,
-# and a comment on the pull request it came from.
+# Publishes proto-bio to PyPI when a merge to main changes shipped files.
+# Version is <major.minor from pyproject.toml>.<run number>.
 
 on:
   workflow_run:
