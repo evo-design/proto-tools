@@ -423,32 +423,6 @@ class MSAStructurePredictionConfig(StructurePredictionConfig):
         kwargs.setdefault("use_msa", False)
         return super().minimal(**kwargs)  # type: ignore[return-value]
 
-    def for_hosted_env(self) -> "MSAStructurePredictionConfig":
-        """Force the MSA search onto the remote API when this process hosts the tool.
-
-        A local search reads a provisioned database — ``uniref30-2302`` is hundreds of gigabytes —
-        which a hosted environment cannot stage on demand, and a deployment rules a tool needing a
-        staged corpus out of scope outright. The remote API needs no database and no GPU, so it is
-        the only search a hosted process can actually run.
-
-        The substitution is real and worth knowing about: a different database gives a different
-        MSA depth and therefore a different structure, so a hosted result will not match one
-        produced locally against the user's own database.
-
-        Returns:
-            MSAStructurePredictionConfig: This config, or a copy searching remotely.
-        """
-        if self.msa_search_config is None or self.msa_search_config.search_mode == "remote":
-            return self
-        logger.warning(
-            "%s: searching MSAs remotely instead of against %r. A hosted environment cannot stage "
-            "a local database, so results will differ from a local search.",
-            type(self).__name__,
-            self.msa_search_config.dataset,
-        )
-        remote = self.msa_search_config.model_copy(update={"search_mode": "remote"})
-        return self.model_copy(update={"msa_search_config": remote})
-
     def preprocess(  # type: ignore[override]
         self, inputs: StructurePredictionInput
     ) -> StructurePredictionInput | tuple[StructurePredictionInput, "MSAStructurePredictionConfig"]:
@@ -481,6 +455,7 @@ class MSAStructurePredictionConfig(StructurePredictionConfig):
             self.msa_search_config,
             self.verbose,
             pair_heterocomplex_msas=self.pair_heterocomplex_msas,
+            client_identity=self._client_identity,
         )
 
 
@@ -603,6 +578,7 @@ def _preprocess_structure_prediction_msas(
     verbose: int = 0,
     *,
     pair_heterocomplex_msas: bool = True,
+    client_identity: str | None = None,
 ) -> StructurePredictionInput:
     """Generate per-complex MSAs and attach them as ``list[ComplexMSAs]``.
 
@@ -618,6 +594,8 @@ def _preprocess_structure_prediction_msas(
         pair_heterocomplex_msas (bool): If ``True``, heterocomplex protein chains
             are submitted as taxonomy-paired groups. If ``False``, all protein
             chains use independent unpaired MSAs, deduplicated by sequence.
+        client_identity (str | None): Who asked, from the predictor's config. The search sends it
+            to the MSA server, and reads it from its own config, which never carries it otherwise.
 
     Returns:
         StructurePredictionInput: Updated inputs with ``msas`` set to a list of
@@ -643,6 +621,9 @@ def _preprocess_structure_prediction_msas(
 
     # Predictor configs default msa_search_config to None, meaning the search tool's defaults.
     msa_search_config = msa_search_config or Mmseqs2HomologySearchConfig()
+    if client_identity and msa_search_config._client_identity is None:
+        msa_search_config = msa_search_config.model_copy()
+        msa_search_config._client_identity = client_identity
 
     # Build query groups + per-complex reassembly plan: heterocomplex chains → one paired group;
     # single-chain / homo-multimer → unpaired queries deduped by sequence. Every query carries a

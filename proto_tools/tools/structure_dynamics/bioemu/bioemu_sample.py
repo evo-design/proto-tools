@@ -259,7 +259,9 @@ class BioEmuConfig(StructurePredictionConfig):
         Returns:
             StructurePredictionInput: Updated inputs with ``msas`` field populated.
         """
-        return _preprocess_structure_prediction_msas(inputs, self.msa_search_config, self.verbose)
+        return _preprocess_structure_prediction_msas(
+            inputs, self.msa_search_config, self.verbose, client_identity=self._client_identity
+        )
 
     def remote_unsupported_reason(self, device: RemoteDevice) -> str | None:
         """A custom local denoiser YAML (``denoiser_config``) isn't present on a hosted worker."""

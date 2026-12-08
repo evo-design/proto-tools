@@ -16,8 +16,8 @@ concurrency:
 
 permissions:
   contents: read
-  issues: write  # labels live on the issue side of a pull request
-  pull-requests: read
+  issues: write  # creates the repository label
+  pull-requests: write  # labelling a pull request checks this, not issues
 
 env:
   LABEL: auto:pypi-release

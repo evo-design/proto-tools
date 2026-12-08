@@ -300,11 +300,12 @@ site-packages, so a directory sharing a name with an installed package shadows i
 user's own machine. `dispatch_tool_call` sets it per call rather than at import, because
 the value has to be visible wherever the call actually executes.
 
-A config adjusts itself for that case by overriding `BaseConfig.for_hosted_env`, which
-`run_preprocess` calls when the flag is set. The live consumer is
-`MSAStructurePredictionConfig`, which rewrites a local MSA search to the remote API
-because a hosted container cannot stage `uniref30-2302`. The substitution changes results
-and therefore logs a warning rather than passing silently.
+When the flag is set, `run_preprocess` adjusts the config before running `preprocess`.
+Today the only adjustment is to MSA searches: any config with an `msa_search_config` field
+has a local search rewritten to the remote API, because a hosted container cannot stage
+`uniref30-2302`. The rule lives in `proto_tools/utils/base_config.py`, not in tool files,
+and keys on the field, so a new MSA-searching tool is covered without an override. The
+substitution changes results and therefore logs a warning rather than passing silently.
 
 ## Credentials
 
