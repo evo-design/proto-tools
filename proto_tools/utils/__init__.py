@@ -8,12 +8,15 @@ from proto_tools.utils.base_config import BaseConfig, ConfigField, run_preproces
 from proto_tools.utils.chemistry import validate_smiles
 from proto_tools.utils.deadlines import (
     DeadlineExceededError,
+    RunStopped,
     check_deadline,
     deadline,
     expired,
     propagate,
     remaining,
     sleep_within_deadline,
+    stop_scope,
+    stopped,
 )
 from proto_tools.utils.device import (
     determine_visible_devices,
@@ -255,12 +258,15 @@ __all__ = [
     "StatusExtractor",
     # Deadlines
     "DeadlineExceededError",
+    "RunStopped",
     "check_deadline",
     "deadline",
     "expired",
     "propagate",
     "remaining",
     "sleep_within_deadline",
+    "stop_scope",
+    "stopped",
     # Logging
     "get_logger",
     "setup_logging",

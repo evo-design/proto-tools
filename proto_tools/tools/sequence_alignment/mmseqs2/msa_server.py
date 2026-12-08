@@ -9,6 +9,8 @@ Based on ColabFold's MSA search implementation
 MIT licensed. Runs in the main process.
 """
 
+import hashlib
+import json
 import logging
 import random
 import tarfile
@@ -18,7 +20,9 @@ from typing import Any
 
 import requests
 
+from proto_tools.utils.deadlines import sleep_within_deadline
 from proto_tools.utils.http_session import user_agent_for
+from proto_tools.utils.resumable import recall, remember
 
 logger = logging.getLogger(__name__)
 
@@ -38,10 +42,21 @@ _MAX_JITTER_SECONDS = 5.0
 # Network faults only; a status the server reported is handled by the poll loop.
 _MAX_REQUEST_ATTEMPTS = 3
 
+# Our own status for a reply we could not read: the server was down, or answered with an error page.
+# The search waits it out, since ColabFold outages are usually brief, but not past the limit.
+_UNREACHABLE = "UNREACHABLE"
+_UNREACHABLE_LIMIT_SECONDS = 1800.0
+# A search the server has been running this long is stuck rather than slow.
+_RUNNING_LIMIT_SECONDS = 7200.0
+# A recorded ticket worth polling again, rather than submitting the search afresh.
+_RESUMABLE_STATUSES = frozenset({"PENDING", "RUNNING", "COMPLETE"})
+_STATUS_LINE_INTERVAL_SECONDS = 300.0
+
 
 def _sleep_with_jitter(seconds: float) -> None:
     """Wait, spreading concurrent searches so they do not resubmit in lockstep."""
-    time.sleep(seconds + random.uniform(0, _MAX_JITTER_SECONDS))  # noqa: S311 -- not for cryptographic use
+    jitter = random.uniform(0, _MAX_JITTER_SECONDS)  # noqa: S311 -- not for cryptographic use
+    sleep_within_deadline(seconds + jitter, "waiting on the MSA server")
 
 
 def _request(method: str, url: str, user_agent: str, **kwargs: Any) -> requests.Response:
@@ -131,21 +146,39 @@ def _submit(sequences: list[str], mode: str, use_pairing: bool, user_agent: str)
     # The server expects a FASTA body whose identifiers are the arbitrary counter it echoes back.
     query = "".join(f">{index}\n{sequence}\n" for index, sequence in enumerate(unique_sequences(sequences), start=101))
     endpoint = "ticket/pair" if use_pairing else "ticket/msa"
-    response = _request("POST", f"{MSA_SERVER_URL}/{endpoint}", user_agent, data={"q": query, "mode": mode})
-    return _as_status(response)
+    return _status_of("POST", f"{MSA_SERVER_URL}/{endpoint}", user_agent, data={"q": query, "mode": mode})
 
 
 def _poll(ticket_id: str, user_agent: str) -> dict[str, Any]:
     """Ask after a ticket already taken."""
-    return _as_status(_request("GET", f"{MSA_SERVER_URL}/ticket/{ticket_id}", user_agent))
+    return _status_of("GET", f"{MSA_SERVER_URL}/ticket/{ticket_id}", user_agent)
 
 
-def _as_status(response: requests.Response) -> dict[str, Any]:
-    """Read a reply as a status, treating an unreadable one as an error rather than raising."""
+def _status_of(method: str, url: str, user_agent: str, **kwargs: Any) -> dict[str, Any]:
+    """Make a request and read its reply as a status, reporting an unreadable one as unreachable."""
+    try:
+        response = _request(method, url, user_agent, **kwargs)
+    except RuntimeError as exc:
+        return {"status": _UNREACHABLE, "detail": str(exc)}
     try:
         return dict(response.json())
     except ValueError:
-        return {"status": "ERROR", "detail": response.text[:200]}
+        return {"status": _UNREACHABLE, "detail": f"HTTP {response.status_code}: {response.text[:200]}"}
+
+
+def _resume_key(sequences: list[str], mode: str, use_pairing: bool) -> str:
+    """Name a search by exactly what is submitted, so a rerun finds the ticket for the same work."""
+    digest = hashlib.sha256(json.dumps([mode, use_pairing, unique_sequences(sequences)]).encode()).hexdigest()
+    return f"colabfold:{digest}"
+
+
+def _duration(seconds: float) -> str:
+    """Render elapsed seconds as ``1h12m``, ``4m`` or ``30s``."""
+    minutes, secs = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}h{minutes:02d}m"
+    return f"{minutes}m" if minutes else f"{secs}s"
 
 
 def _download(ticket_id: str, destination: Path, user_agent: str) -> None:
@@ -175,7 +208,13 @@ def run_remote_msa_search(
     """Search the ColabFold server for alignments and return the directory holding them.
 
     Waits while the server reports a transient condition (queued, running, rate limited, under
-    maintenance) and fails immediately on any other.
+    maintenance) and fails immediately on any other. A server that cannot be reached, or answers
+    with something other than a status, is waited out for up to 30 minutes. A search running for 2
+    hours is treated as stuck.
+
+    When the host bound a resume store (:mod:`proto_tools.utils.resumable`), the ticket is recorded
+    as soon as it is issued, and a rerun of the same search polls that ticket instead of
+    submitting again.
 
     Args:
         sequences (list[str]): Query sequences.
@@ -190,26 +229,59 @@ def run_remote_msa_search(
         Path: Directory holding the alignments.
 
     Raises:
-        RuntimeError: If the server reported an error, or did not finish within ``timeout``.
+        RuntimeError: If the server reported an error, stayed unreachable for 30 minutes, ran the
+            search for 2 hours, or did not finish within ``timeout``.
     """
     mode = search_mode(use_env, use_pairing, pairing_strategy)
     destination = Path(f"{prefix}_{mode}")
     agent = user_agent_for(client_identity)
+    key = _resume_key(sequences, mode, use_pairing)
 
-    logger.update_status("Submitting MSA search")  # type: ignore[attr-defined]
-    status = _submit(sequences, mode, use_pairing, agent)
-    started = time.monotonic()
-    ticket_id: str | None = status.get("id")
+    def submit() -> tuple[dict[str, Any], str | None]:
+        reply = _submit(sequences, mode, use_pairing, agent)
+        issued: str | None = reply.get("id")
+        if issued:
+            remember(key, issued)
+        return reply, issued
 
-    logger.update_status("Waiting for MSA search results")  # type: ignore[attr-defined]
-    while (state := str(status.get("status", "ERROR"))) in _TRANSIENT_STATUSES:
-        if timeout is not None and time.monotonic() - started > timeout:
+    ticket_id = recall(key)
+    status = _poll(ticket_id, agent) if ticket_id else None
+    if status is not None and status.get("status") not in _RESUMABLE_STATUSES | {_UNREACHABLE}:
+        # The server no longer knows the recorded ticket (it expired or was lost), so search afresh.
+        logger.info("Recorded MSA ticket %s answered %s; submitting the search again", ticket_id, status.get("status"))
+        status = None
+    if status is None:
+        logger.update_status("Submitting MSA search")  # type: ignore[attr-defined]
+        status, ticket_id = submit()
+
+    started = last_readable = time.monotonic()
+    running_since: float | None = None
+    reported: tuple[str, float] | None = None
+    while (state := str(status.get("status", "ERROR"))) in _TRANSIENT_STATUSES | {_UNREACHABLE}:
+        now = time.monotonic()
+        if state == _UNREACHABLE:
+            if now - last_readable > _UNREACHABLE_LIMIT_SECONDS:
+                raise RuntimeError(
+                    f"MSA server unreachable for {_duration(_UNREACHABLE_LIMIT_SECONDS)}: {status.get('detail', '')}"
+                )
+        else:
+            last_readable = now
+        if state == "RUNNING":
+            running_since = running_since if running_since is not None else now
+            if now - running_since > _RUNNING_LIMIT_SECONDS:
+                raise RuntimeError(
+                    f"MSA server ran a {mode} search for {_duration(now - running_since)} without finishing"
+                )
+        if timeout is not None and now - started > timeout:
             raise RuntimeError(f"MSA server did not finish within {timeout:.0f}s (last status {state})")
+        if reported is None or reported[0] != state or now - reported[1] >= _STATUS_LINE_INTERVAL_SECONDS:
+            logger.update_status(f"MSA search {state.lower()} at ColabFold, {_duration(now - started)}")  # type: ignore[attr-defined]
+            reported = (state, now)
         _sleep_with_jitter(_RATE_LIMIT_INTERVAL_SECONDS if state in _RATE_LIMITED_STATUSES else _POLL_INTERVAL_SECONDS)
         # Rate limiting and maintenance refuse the work outright, so the search is resubmitted.
         if state in _RATE_LIMITED_STATUSES or ticket_id is None:
-            status = _submit(sequences, mode, use_pairing, agent)
-            ticket_id = status.get("id")
+            status, ticket_id = submit()
+            running_since = None
         else:
             status = _poll(ticket_id, agent)
 

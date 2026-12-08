@@ -438,16 +438,24 @@ class MSAStructurePredictionConfig(StructurePredictionConfig):
         Returns:
             MSAStructurePredictionConfig: This config, or a copy searching remotely.
         """
-        if self.msa_search_config is None or self.msa_search_config.search_mode == "remote":
-            return self
-        logger.warning(
-            "%s: searching MSAs remotely instead of against %r. A hosted environment cannot stage "
-            "a local database, so results will differ from a local search.",
-            type(self).__name__,
-            self.msa_search_config.dataset,
-        )
-        remote = self.msa_search_config.model_copy(update={"search_mode": "remote"})
-        return self.model_copy(update={"msa_search_config": remote})
+        remote = hosted_msa_search_config(type(self).__name__, self.msa_search_config)
+        return self if remote is None else self.model_copy(update={"msa_search_config": remote})
+
+    def preprocess_offload_reason(self, inputs: StructurePredictionInput) -> str | None:  # type: ignore[override]
+        """Name the remote MSA search a hosted run would wait on, or ``None`` when it runs none.
+
+        Mirrors :meth:`preprocess`: supplied MSAs, ``use_msa=False`` and protein-free inputs search
+        nothing. A hosted search is always remote (:meth:`for_hosted_env`).
+
+        Args:
+            inputs (StructurePredictionInput): Complexes and optional pre-computed MSAs.
+
+        Returns:
+            str | None: Why preprocessing is worth running off the GPU, or ``None``.
+        """
+        if inputs.msas is not None or not self.use_msa or not has_protein_chain(inputs):
+            return None
+        return "remote MSA search"
 
     def preprocess(  # type: ignore[override]
         self, inputs: StructurePredictionInput
@@ -481,6 +489,7 @@ class MSAStructurePredictionConfig(StructurePredictionConfig):
             self.msa_search_config,
             self.verbose,
             pair_heterocomplex_msas=self.pair_heterocomplex_msas,
+            client_identity=self._client_identity,
         )
 
 
@@ -597,12 +606,45 @@ def _validate_complex_msas_match_chains(complexes: list[Complex], msas: list[Com
                 )
 
 
+def hosted_msa_search_config(owner: str, msa_search_config: Any) -> Any:
+    """Return a remote-mode copy of a local MSA search config, or ``None`` when no change is needed.
+
+    Shared by every config that searches MSAs, so each forces a hosted search remote the same way.
+
+    Args:
+        owner (str): Name of the config asking, for the warning.
+        msa_search_config (Any): The nested ``Mmseqs2HomologySearchConfig``, or ``None``.
+
+    Returns:
+        Any: A copy with ``search_mode="remote"``, or ``None`` when the search is already remote.
+    """
+    if msa_search_config is None or msa_search_config.search_mode == "remote":
+        return None
+    logger.warning(
+        "%s: searching MSAs remotely instead of against %r. A hosted environment cannot stage "
+        "a local database, so results will differ from a local search.",
+        owner,
+        msa_search_config.dataset,
+    )
+    return msa_search_config.model_copy(update={"search_mode": "remote"})
+
+
+def has_protein_chain(inputs: StructurePredictionInput) -> bool:
+    """Return True when any complex has a protein chain, the only chains an MSA search covers."""
+    return any(
+        isinstance(chain, Chain) and chain.entity_type == "protein"
+        for comp in inputs.complexes
+        for chain in comp.chains
+    )
+
+
 def _preprocess_structure_prediction_msas(
     inputs: StructurePredictionInput,
     msa_search_config: Any,
     verbose: int = 0,
     *,
     pair_heterocomplex_msas: bool = True,
+    client_identity: str | None = None,
 ) -> StructurePredictionInput:
     """Generate per-complex MSAs and attach them as ``list[ComplexMSAs]``.
 
@@ -618,6 +660,8 @@ def _preprocess_structure_prediction_msas(
         pair_heterocomplex_msas (bool): If ``True``, heterocomplex protein chains
             are submitted as taxonomy-paired groups. If ``False``, all protein
             chains use independent unpaired MSAs, deduplicated by sequence.
+        client_identity (str | None): Who asked, from the predictor's config. The search sends it
+            to the MSA server, and reads it from its own config, which never carries it otherwise.
 
     Returns:
         StructurePredictionInput: Updated inputs with ``msas`` set to a list of
@@ -643,6 +687,9 @@ def _preprocess_structure_prediction_msas(
 
     # Predictor configs default msa_search_config to None, meaning the search tool's defaults.
     msa_search_config = msa_search_config or Mmseqs2HomologySearchConfig()
+    if client_identity and msa_search_config._client_identity is None:
+        msa_search_config = msa_search_config.model_copy()
+        msa_search_config._client_identity = client_identity
 
     # Build query groups + per-complex reassembly plan: heterocomplex chains → one paired group;
     # single-chain / homo-multimer → unpaired queries deduped by sequence. Every query carries a

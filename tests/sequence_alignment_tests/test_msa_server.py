@@ -176,12 +176,188 @@ def test_bad_input_fails_at_once_rather_than_being_retried(transport, tmp_path):
     assert len(transport["calls"]) == 1, "one round trip, not several"
 
 
-def test_an_unreadable_reply_is_treated_as_an_error(transport, tmp_path):
-    """A gateway page instead of JSON should surface, not raise a parse error from inside."""
-    transport["replies"].append(_Reply(payload=None))
+def test_an_unreadable_reply_is_waited_out_not_failed(transport, tmp_path):
+    """A gateway page instead of JSON means the server is briefly down, not that the search failed."""
+    transport["replies"].extend(
+        [_Reply(payload=None), _Reply({"status": "COMPLETE", "id": "t"}), _Reply(body=_tar_bytes())]
+    )
 
-    with pytest.raises(RuntimeError, match="ERROR"):
+    msa_server.run_remote_msa_search(["MKT"], tmp_path / "q")
+
+    submits = [url for method, url, _k in transport["calls"] if method == "POST"]
+    assert len(submits) == 2, "the unanswered submission is offered again"
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Advance the loop's monotonic clock by a fixed step on every reading."""
+    state = {"now": 0.0, "step": 0.0}
+
+    def monotonic() -> float:
+        state["now"] += state["step"]
+        return state["now"]
+
+    monkeypatch.setattr(msa_server.time, "monotonic", monotonic)
+    return state
+
+
+def _always(reply: _Reply):
+    """A transport that answers every request with ``reply``."""
+
+    def request(method: str, url: str, **kwargs: Any) -> _Reply:
+        return reply
+
+    return request
+
+
+def test_a_server_unreachable_for_half_an_hour_fails(monkeypatch, clock, tmp_path):
+    """Brief outages are waited out, but not forever."""
+    clock["step"] = 120.0
+    monkeypatch.setattr(msa_server.requests, "request", _always(_Reply(payload=None)))
+    monkeypatch.setattr(msa_server, "_sleep_with_jitter", lambda _s: None)
+
+    with pytest.raises(RuntimeError, match="unreachable for 30m"):
         msa_server.run_remote_msa_search(["MKT"], tmp_path / "q")
+
+
+def test_a_network_fault_on_every_attempt_is_waited_out_like_an_unreadable_reply(monkeypatch, clock, tmp_path):
+    """Exhausting one request's retries is an outage to wait through, not the end of the search."""
+    clock["step"] = 120.0
+
+    def down(method: str, url: str, **kwargs: Any) -> _Reply:
+        raise requests.ConnectionError("down")
+
+    monkeypatch.setattr(msa_server.requests, "request", down)
+    monkeypatch.setattr(msa_server, "_sleep_with_jitter", lambda _s: None)
+
+    with pytest.raises(RuntimeError, match=r"unreachable for 30m.*unreachable after 3 attempts"):
+        msa_server.run_remote_msa_search(["MKT"], tmp_path / "q")
+
+
+def test_a_search_running_for_two_hours_is_stuck(monkeypatch, clock, tmp_path):
+    """The server took the work but never finishes it, which waiting will not fix."""
+    clock["step"] = 600.0
+    monkeypatch.setattr(msa_server.requests, "request", _always(_Reply({"status": "RUNNING", "id": "t"})))
+    monkeypatch.setattr(msa_server, "_sleep_with_jitter", lambda _s: None)
+
+    with pytest.raises(RuntimeError, match="without finishing"):
+        msa_server.run_remote_msa_search(["MKT"], tmp_path / "q")
+
+
+def test_a_long_queue_is_never_given_up_on(transport, clock, tmp_path):
+    """Queued work is the server being busy; only the caller's own timeout ends that wait."""
+    clock["step"] = 1000.0
+    transport["replies"].extend(
+        [_Reply({"status": "PENDING", "id": "t"}) for _ in range(40)]
+        + [_Reply({"status": "COMPLETE", "id": "t"}), _Reply(body=_tar_bytes())]
+    )
+
+    msa_server.run_remote_msa_search(["MKT"], tmp_path / "q")
+
+
+# ── resuming a search a previous attempt started ────────────────────────────
+
+
+class _Store:
+    """An in-memory resume store."""
+
+    def __init__(self, entries: dict[str, str] | None = None):
+        """Start with ``entries``."""
+        self.entries = dict(entries or {})
+
+    def get(self, key: str) -> str | None:
+        """Return the stored value."""
+        return self.entries.get(key)
+
+    def set(self, key: str, value: str) -> None:
+        """Store a value."""
+        self.entries[key] = value
+
+
+def _recorded(ticket: str, sequences: list[str] | None = None) -> _Store:
+    """A store holding ``ticket`` for a plain search of ``sequences``."""
+    return _Store({msa_server._resume_key(sequences or ["MKT"], "all", False): ticket})
+
+
+def test_a_recorded_ticket_is_polled_instead_of_submitting_again(transport, tmp_path):
+    """A rerun keeps its place in the server's queue rather than joining the back of it."""
+    from proto_tools.utils.resumable import resume_scope
+
+    transport["replies"].extend([_Reply({"status": "COMPLETE", "id": "old"}), _Reply(body=_tar_bytes())])
+
+    with resume_scope(_recorded("old")):
+        msa_server.run_remote_msa_search(["MKT"], tmp_path / "q")
+
+    assert [method for method, _u, _k in transport["calls"]] == ["GET", "GET"], "poll and download, no submit"
+    assert transport["calls"][0][1].endswith("/ticket/old")
+
+
+@pytest.mark.parametrize("answer", ["UNKNOWN", "ERROR"])
+def test_a_recorded_ticket_the_server_lost_is_searched_afresh(transport, tmp_path, answer):
+    """An expired ticket is not the search failing; the work is simply offered again."""
+    from proto_tools.utils.resumable import resume_scope
+
+    store = _recorded("old")
+    transport["replies"].extend(
+        [_Reply({"status": answer}), _Reply({"status": "COMPLETE", "id": "new"}), _Reply(body=_tar_bytes())]
+    )
+
+    with resume_scope(store):
+        msa_server.run_remote_msa_search(["MKT"], tmp_path / "q")
+
+    assert [method for method, _u, _k in transport["calls"]] == ["GET", "POST", "GET"]
+    assert list(store.entries.values()) == ["new"], "the fresh ticket replaces the lost one"
+
+
+def test_every_issued_ticket_is_recorded_including_after_a_rate_limit(transport, tmp_path):
+    """A resubmit issues a new ticket, and only the newest one is worth resuming."""
+    from proto_tools.utils.resumable import resume_scope
+
+    store = _Store()
+    transport["replies"].extend(
+        [
+            _Reply({"status": "RATELIMIT", "id": "first"}),
+            _Reply({"status": "PENDING", "id": "second"}),
+            _Reply({"status": "COMPLETE", "id": "second"}),
+            _Reply(body=_tar_bytes()),
+        ]
+    )
+
+    with resume_scope(store):
+        msa_server.run_remote_msa_search(["MKT"], tmp_path / "q")
+
+    assert list(store.entries.values()) == ["second"]
+
+
+def test_a_failing_store_leaves_the_search_alone(transport, tmp_path):
+    """Resuming is a convenience; it must never be the reason a search fails."""
+    from proto_tools.utils.resumable import resume_scope
+
+    class Broken:
+        def get(self, key: str) -> str | None:
+            raise ConnectionError("store down")
+
+        def set(self, key: str, value: str) -> None:
+            raise ConnectionError("store down")
+
+    transport["replies"].extend([_Reply({"status": "COMPLETE", "id": "t"}), _Reply(body=_tar_bytes())])
+
+    with resume_scope(Broken()):
+        msa_server.run_remote_msa_search(["MKT"], tmp_path / "q")
+
+    assert [method for method, _u, _k in transport["calls"]] == ["POST", "GET"]
+
+
+def test_a_different_search_does_not_resume_another_ones_ticket(transport, tmp_path):
+    """The key is the exact work submitted, so other sequences start their own search."""
+    from proto_tools.utils.resumable import resume_scope
+
+    transport["replies"].extend([_Reply({"status": "COMPLETE", "id": "t"}), _Reply(body=_tar_bytes())])
+
+    with resume_scope(_recorded("old", ["MKTA"])):
+        msa_server.run_remote_msa_search(["MKT"], tmp_path / "q")
+
+    assert transport["calls"][0][0] == "POST"
 
 
 def test_a_network_fault_is_retried_but_a_reply_is_not(monkeypatch, tmp_path):

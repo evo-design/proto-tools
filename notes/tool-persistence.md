@@ -377,6 +377,15 @@ The deadline is a hard wall-clock limit: a request still in flight when it passe
 off, even one that is making progress. Tools that need longer must set an appropriate timeout in their config. `NCBIReferenceBundleConfig` defaults `timeout` to None so a multi-GB download on a slow
 link finishes, and `GIConfig.effective_timeout()` grows to cover its own `timeout_seconds`.
 
+A host can also end an in-process run early. It binds a `threading.Event` with
+`stop_scope(event)` and sets it, for example on cancel. Every wait that goes through
+`sleep_within_deadline` then raises `RunStopped` at once, and `check_deadline` raises it
+too. `RunStopped` is a `BaseException`, like `KeyboardInterrupt`, so the
+`except Exception` blocks that let one failed submission leave the rest of a batch alone,
+and the registry's error capture, let it through. A request already in flight finishes
+first, bounded by its own timeout. `propagate()` carries the stop signal into thread pools
+along with the deadline.
+
 ## Lifecycle and cleanup
 
 - `tool.shutdown()` stops the worker and evicts the instance from its cache.

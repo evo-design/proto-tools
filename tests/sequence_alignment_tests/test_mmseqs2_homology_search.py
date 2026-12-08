@@ -559,6 +559,44 @@ def test_remote_paired_group_degrades_when_unpaired_fails(tmp_path: Path, monkey
     assert all(m is None for m in result.msas)  # unpaired degraded, no exception
 
 
+@pytest.mark.parametrize("stopped_leg", ["paired", "unpaired"])
+def test_a_stop_in_either_leg_ends_the_remote_search(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped_leg
+) -> None:
+    """A stop is not a per-chain failure: the best-effort unpaired branch must not absorb it."""
+    from proto_tools.tools.sequence_alignment.mmseqs2 import homology_search as hs
+    from proto_tools.utils import RunStopped
+
+    members = [
+        Mmseqs2HomologySearchQuery(sequence=UBIQUITIN, sequence_id="chainA"),
+        Mmseqs2HomologySearchQuery(sequence=HEMOGLOBIN_ALPHA, sequence_id="chainB"),
+    ]
+
+    def fake_dispatch(remote_queries, output_dir, config):  # type: ignore[no-untyped-def]
+        leg = "paired" if isinstance(remote_queries[0]["sequences"], list) else "unpaired"
+        if leg == stopped_leg:
+            raise RunStopped("Stopped waiting on the MSA server")
+        return {"success": True, "paired_msa_paths": {"0": []}, "msa_paths": {}}
+
+    monkeypatch.setattr(hs, "_dispatch_remote", fake_dispatch)
+    with pytest.raises(RunStopped):
+        hs._remote_paired_group(members, tmp_path / "grp", Mmseqs2HomologySearchConfig())
+
+
+def test_a_stop_is_not_recorded_as_a_failed_query(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """remote_search records per-submission failures and carries on; a stop must end it instead."""
+    from proto_tools.tools.sequence_alignment.mmseqs2 import remote_search
+    from proto_tools.utils import RunStopped
+
+    def stopped(*args: Any, **kwargs: Any) -> Path:
+        raise RunStopped("Stopped waiting on the MSA server")
+
+    monkeypatch.setattr(remote_search, "run_remote_msa_search", stopped)
+    for query in ({"sequences": UBIQUITIN}, {"sequences": [UBIQUITIN, HEMOGLOBIN_ALPHA]}):
+        with pytest.raises(RunStopped):
+            remote_search.search_remote_msas([query], tmp_path / "out")
+
+
 def test_paired_assembly_raises_on_unmatched_query_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Assembly raises when a chain's A3M query row doesn't match the requested chain's sequence.
 

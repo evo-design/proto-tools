@@ -107,3 +107,31 @@ def test_the_partition_never_reaches_the_cache_key(models):
     watched._progress_partition = "abc123"
 
     assert watched.cache_key() == unwatched.cache_key()
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["default-search", "supplied-search"])
+def test_the_callers_identity_reaches_the_msa_server(monkeypatch, nested):
+    """A hosted worker searches for someone else, and the MSA server must see who, not the container.
+
+    The search reads its own config's identity, and the predictor's search config is usually built
+    on the spot from defaults, so the predictor has to hand its identity down.
+    """
+    from proto_tools.tools.sequence_alignment.mmseqs2 import remote_search
+    from proto_tools.tools.sequence_alignment.mmseqs2.homology_search import Mmseqs2HomologySearchConfig
+
+    seen: list[str | None] = []
+
+    def capture(*args, client_identity=None, **kwargs):
+        seen.append(client_identity)
+        raise RuntimeError("stop here: only the identity matters")
+
+    monkeypatch.setattr(remote_search, "run_remote_msa_search", capture)
+    spec = ToolRegistry.get("boltz2-prediction")
+    sent = spec.config_model(msa_search_config=Mmseqs2HomologySearchConfig() if nested else None).to_transport_dict()
+    sent[INTERNAL_STATE_KEY]["client_identity"] = "anon-7f3a"
+    received = spec.config_model(**sent)
+
+    with pytest.raises(RuntimeError, match="stop here"):
+        run_preprocess(received, spec.example_input().model_copy(update={"msas": None}))
+
+    assert seen and set(seen) == {"anon-7f3a"}

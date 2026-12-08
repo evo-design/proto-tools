@@ -20,6 +20,8 @@ from proto_tools.tools.structure_prediction.shared_data_models import (
     StructurePredictionConfig,
     StructurePredictionInput,
     _preprocess_structure_prediction_msas,
+    has_protein_chain,
+    hosted_msa_search_config,
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
@@ -259,7 +261,31 @@ class BioEmuConfig(StructurePredictionConfig):
         Returns:
             StructurePredictionInput: Updated inputs with ``msas`` field populated.
         """
-        return _preprocess_structure_prediction_msas(inputs, self.msa_search_config, self.verbose)
+        return _preprocess_structure_prediction_msas(
+            inputs, self.msa_search_config, self.verbose, client_identity=self._client_identity
+        )
+
+    def for_hosted_env(self) -> "BioEmuConfig":
+        """Force the MSA search onto the remote API, as every MSA-searching config does when hosted.
+
+        Returns:
+            BioEmuConfig: This config, or a copy searching remotely.
+        """
+        remote = hosted_msa_search_config(type(self).__name__, self.msa_search_config)
+        return self if remote is None else self.model_copy(update={"msa_search_config": remote})
+
+    def preprocess_offload_reason(self, inputs: StructurePredictionInput) -> str | None:  # type: ignore[override]
+        """Name the remote MSA search a hosted run would wait on, or ``None`` when MSAs are supplied.
+
+        Args:
+            inputs (StructurePredictionInput): Complexes and optional pre-computed MSAs.
+
+        Returns:
+            str | None: Why preprocessing is worth running off the GPU, or ``None``.
+        """
+        if inputs.msas is not None or not has_protein_chain(inputs):
+            return None
+        return "remote MSA search"
 
     def remote_unsupported_reason(self, device: RemoteDevice) -> str | None:
         """A custom local denoiser YAML (``denoiser_config``) isn't present on a hosted worker."""
