@@ -2,5 +2,7 @@ website: https://www.ncbi.nlm.nih.gov/
 organizations:
   - NCBI
 services:
-  eutils.ncbi.nlm.nih.gov: NCBI E-utilities
-  api.ncbi.nlm.nih.gov: NCBI Datasets
+  NCBI E-utilities:
+    - eutils.ncbi.nlm.nih.gov
+  NCBI Datasets:
+    - api.ncbi.nlm.nih.gov

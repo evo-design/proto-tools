@@ -5,4 +5,5 @@ organizations:
   - EMBL-EBI
   - PIR
 services:
-  rest.uniprot.org: UniProt
+  UniProt:
+    - rest.uniprot.org

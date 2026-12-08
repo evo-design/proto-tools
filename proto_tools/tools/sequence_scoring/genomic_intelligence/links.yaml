@@ -4,4 +4,5 @@ api: https://api.genomicintelligence.ai/v1/openapi.json
 organizations:
   - Genomic Intelligence
 services:
-  api.genomicintelligence.ai: Genomic Intelligence
+  Genomic Intelligence:
+    - api.genomicintelligence.ai

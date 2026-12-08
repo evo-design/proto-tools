@@ -3,4 +3,5 @@ website: https://paperclip.gxl.ai/
 organizations:
   - GXL
 services:
-  paperclip.gxl.ai: Paperclip
+  Paperclip:
+    - paperclip.gxl.ai

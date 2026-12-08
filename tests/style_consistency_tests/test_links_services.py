@@ -39,16 +39,20 @@ def _services(toolkit_dir: Path) -> object:
 
 @pytest.mark.parametrize("toolkit_dir", _HTTP_TOOLKITS, ids=lambda d: d.name)
 def test_http_toolkits_name_their_services(toolkit_dir: Path):
-    """A toolkit with a ``links.yaml`` that builds an HTTP session maps each host it calls to a name."""
+    """A toolkit with a ``links.yaml`` that builds an HTTP session names each service it calls and lists its hosts."""
     if not (toolkit_dir / "links.yaml").exists():
         pytest.skip(f"{toolkit_dir.name} has no links.yaml; its hosts must be declared by the toolkits it calls")
     services = _services(toolkit_dir)
     assert isinstance(services, dict) and services, (
-        f"{toolkit_dir.relative_to(TOOLS_DIR)}/links.yaml: add a `services:` map from each API host to its name"
+        f"{toolkit_dir.relative_to(TOOLS_DIR)}/links.yaml: add a `services:` map from each service's name to its hosts"
     )
-    for host, name in services.items():
-        assert isinstance(host, str) and _HOSTNAME.match(host), f"{toolkit_dir.name}: {host!r} is not a bare hostname"
-        assert isinstance(name, str) and name.strip(), f"{toolkit_dir.name}: {host} needs a service name"
+    for name, hosts in services.items():
+        assert isinstance(name, str) and name.strip(), f"{toolkit_dir.name}: every service needs a name"
+        assert isinstance(hosts, list) and hosts, f"{toolkit_dir.name}: {name} needs a list of its hosts"
+        for host in hosts:
+            assert isinstance(host, str) and _HOSTNAME.match(host), (
+                f"{toolkit_dir.name}: {host!r} is not a bare hostname"
+            )
 
 
 def test_a_host_has_one_name_across_toolkits():
@@ -57,7 +61,8 @@ def test_a_host_has_one_name_across_toolkits():
     for toolkit_dir in _packaged_toolkit_names().values():
         services = _services(toolkit_dir)
         if isinstance(services, dict):
-            for host, name in services.items():
-                names.setdefault(host, set()).add(name)
+            for name, hosts in services.items():
+                for host in hosts:
+                    names.setdefault(host, set()).add(name)
     conflicts = {host: sorted(found) for host, found in names.items() if len(found) > 1}
     assert not conflicts, f"hosts named differently across toolkits: {conflicts}"

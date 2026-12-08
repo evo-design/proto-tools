@@ -2673,12 +2673,14 @@ def _find_links_file(tool_key: str) -> Path | None:
 
 
 def _declared_services(links_file: Path | None) -> dict[str, str]:
-    """Read the ``services`` map (host to service name) from a ``links.yaml``, or ``{}`` without one."""
+    """Map each host in a ``links.yaml``'s ``services`` (service name to its hosts) to its name, or ``{}``."""
     if links_file is None or not links_file.exists():
         return {}
     data = yaml.safe_load(links_file.read_text())
     services = data.get("services") if isinstance(data, dict) else None
-    return {str(host): str(name) for host, name in services.items()} if isinstance(services, dict) else {}
+    if not isinstance(services, dict):
+        return {}
+    return {str(host): str(name) for name, hosts in services.items() for host in hosts or []}
 
 
 @functools.cache

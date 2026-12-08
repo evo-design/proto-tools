@@ -463,8 +463,9 @@ paper: https://doi.org/10.1234/example     # or `preprint:` for an arXiv/bioRxiv
 huggingface: https://huggingface.co/org/model   # optional
 organizations:                             # optional list of affiliated orgs/labs
   - Example Lab
-services:                                  # required when the tool calls a web API: host -> service name
-  api.example.org: Example DB
+services:                                  # required when the tool calls a web API: service name -> its hosts
+  Example DB:
+    - api.example.org
 ```
 
 Observed keys across the repo (use the right one, don't invent): `github`, `website`, `organizations`, `image`, `huggingface`, `paper`, `preprint`, `zenodo`, `model`, `blog`, `services`. `services` names the service in the error a caller sees when that host fails (see `notes/error-handling.md`).

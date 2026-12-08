@@ -3,4 +3,5 @@ organizations:
   - Steinegger Lab
   - Söding Lab
 services:
-  api.colabfold.com: ColabFold
+  ColabFold:
+    - api.colabfold.com

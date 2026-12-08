@@ -5,4 +5,5 @@ organizations:
   - ENCODE DCC
   - Stanford University
 services:
-  www.encodeproject.org: ENCODE
+  ENCODE:
+    - www.encodeproject.org

@@ -3,4 +3,5 @@ website: https://search.foldseek.com/foldmason
 organizations:
   - Steinegger Lab
 services:
-  search.foldseek.com: Foldseek server
+  Foldseek server:
+    - search.foldseek.com

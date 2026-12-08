@@ -4,4 +4,5 @@ paper: https://doi.org/10.1093/nar/gkae1023
 organizations:
   - EMBL-EBI
 services:
-  rfam.org: Rfam
+  Rfam:
+    - rfam.org

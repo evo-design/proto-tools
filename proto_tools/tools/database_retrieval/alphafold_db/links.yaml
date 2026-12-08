@@ -3,4 +3,5 @@ organizations:
   - Google DeepMind
   - EMBL-EBI
 services:
-  alphafold.ebi.ac.uk: AlphaFold DB
+  AlphaFold DB:
+    - alphafold.ebi.ac.uk

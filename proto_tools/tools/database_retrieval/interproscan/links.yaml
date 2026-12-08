@@ -3,4 +3,5 @@ website: https://www.ebi.ac.uk/interpro/
 organizations:
   - EMBL-EBI
 services:
-  www.ebi.ac.uk: EMBL-EBI
+  EMBL-EBI:
+    - www.ebi.ac.uk

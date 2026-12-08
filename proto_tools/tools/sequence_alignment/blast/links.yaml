@@ -2,4 +2,5 @@ website: https://blast.ncbi.nlm.nih.gov/Blast.cgi
 organizations:
   - NCBI
 services:
-  blast.ncbi.nlm.nih.gov: NCBI BLAST
+  NCBI BLAST:
+    - blast.ncbi.nlm.nih.gov

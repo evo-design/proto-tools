@@ -63,12 +63,13 @@ A tool that calls a remote service can fail because that service is down. `_make
 
 A match becomes `ProviderUnavailableError(RuntimeError)` (`proto_tools/utils/http_session.py`), raised from the original, or captured as `["ProviderUnavailableError: ...", "<traceback>"]`. Its message names the service and says the request was not at fault, for example "Ensembl (rest.ensembl.org) is not responding: it returned a server error (HTTP 500). This is a problem on Ensembl's side, not with the request. Try again later." It carries `service`, `host` and `detail`, and pickles.
 
-The service name comes from the `services` map in the toolkits' `links.yaml`, host to name:
+The service name comes from the `services` map in the toolkits' `links.yaml`, each name with its hosts:
 
 ```yaml
 services:
-  rest.ensembl.org: Ensembl
-  grch37.rest.ensembl.org: Ensembl
+  Ensembl:
+    - rest.ensembl.org
+    - grch37.rest.ensembl.org
 ```
 
 The failing tool's own toolkit is read first, then every packaged toolkit, so a tool such as `sequence-fetch` is named correctly for the services other toolkits declare. A host nobody declares is named by its hostname. `tests/style_consistency_tests/test_links_services.py` requires the map in every toolkit that builds an HTTP session.

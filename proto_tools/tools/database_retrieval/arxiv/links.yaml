@@ -3,4 +3,5 @@ website: https://arxiv.org/
 organizations:
   - Cornell University
 services:
-  export.arxiv.org: arXiv
+  arXiv:
+    - export.arxiv.org

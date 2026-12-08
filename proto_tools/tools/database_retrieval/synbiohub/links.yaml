@@ -3,5 +3,6 @@ website: https://synbiohub.org/
 organizations:
   - SynBioHub
 services:
-  api.synbiohub.org: SynBioHub
-  synbiohub.org: SynBioHub
+  SynBioHub:
+    - api.synbiohub.org
+    - synbiohub.org
