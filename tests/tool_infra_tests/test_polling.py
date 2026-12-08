@@ -230,6 +230,6 @@ def test_a_deadline_is_chained_from_the_poll_that_failed_before_it(failing):
         response.json.return_value = {"status": "PENDING"}
     session.get.return_value = response
 
-    with deadline(0.3), pytest.raises(DeadlineExceededError) as raised:
+    with deadline(0.05), pytest.raises(DeadlineExceededError) as raised:
         poll_until_complete(session, "https://example/ticket/abc", poll_interval_seconds=1.0, timeout_seconds=None)
     assert isinstance(raised.value.__cause__, requests.HTTPError) is failing

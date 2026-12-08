@@ -2060,7 +2060,7 @@ class ToolRegistry:
         return match.group(1) if match else None
 
     @classmethod
-    def get_links(cls, key: str) -> dict[str, str] | None:
+    def get_links(cls, key: str) -> dict[str, Any] | None:
         """Get links.yaml metadata for a tool.
 
         Returns parsed contents of the tool's links.yaml file, which may contain
@@ -2072,7 +2072,7 @@ class ToolRegistry:
             key (str): Tool identifier (e.g., 'evo2-sample', 'blast-search')
 
         Returns:
-            dict[str, str] | None: Parsed YAML dict, or None if no links.yaml exists
+            dict[str, Any] | None: Parsed YAML dict, or None if no links.yaml exists
 
         Raises:
             ValueError: If tool key is not found in registry

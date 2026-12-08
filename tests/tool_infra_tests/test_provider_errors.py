@@ -86,9 +86,6 @@ def probe(monkeypatch) -> Any:
     ToolRegistry._registry.pop(_KEY, None)
 
 
-_CLASSIFIED = "classified"
-
-
 @pytest.mark.parametrize(
     ("make_error", "expected"),
     [

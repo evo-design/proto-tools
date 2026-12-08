@@ -2,3 +2,5 @@ github: https://github.com/soedinglab/MMseqs2
 organizations:
   - Steinegger Lab
   - Söding Lab
+services:
+  api.colabfold.com: ColabFold
