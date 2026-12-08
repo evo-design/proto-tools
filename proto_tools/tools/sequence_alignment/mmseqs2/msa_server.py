@@ -323,6 +323,8 @@ def run_remote_msa_search(
             if ticket_id is not None and ticket_id != recorded:
                 remember(key, ticket_id)
                 recorded = ticket_id
+        if state != _UNREACHABLE:
+            last_readable = now
         if state == "UNKNOWN":
             unknown_since = now if unknown_since is None else unknown_since
         elif state != _UNREACHABLE:
@@ -338,13 +340,10 @@ def run_remote_msa_search(
             continue
         if state not in _WAITING_STATUSES:
             break
-        if state == _UNREACHABLE:
-            if now - last_readable > _UNREACHABLE_LIMIT_SECONDS:
-                raise RuntimeError(
-                    f"MSA server unreachable for {_duration(_UNREACHABLE_LIMIT_SECONDS)}: {status.get('detail', '')}"
-                )
-        else:
-            last_readable = now
+        if state == _UNREACHABLE and now - last_readable > _UNREACHABLE_LIMIT_SECONDS:
+            raise RuntimeError(
+                f"MSA server unreachable for {_duration(_UNREACHABLE_LIMIT_SECONDS)}: {status.get('detail', '')}"
+            )
         if state == "RUNNING":
             running_since = running_since if running_since is not None else now
             if now - running_since > _RUNNING_LIMIT_SECONDS:

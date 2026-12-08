@@ -364,6 +364,27 @@ def test_a_recorded_ticket_lost_behind_an_outage_is_searched_afresh(transport, t
     assert [method for method, _u, _k in transport["calls"]] == ["GET", "GET", "POST", "GET"]
 
 
+def test_a_lost_ticket_after_a_long_outage_restarts_the_outage_clock(transport, clock, tmp_path):
+    """The lost ticket's answer was a readable reply, so an outage after the resubmit starts its own wait."""
+    from proto_tools.utils.resumable import resume_scope
+
+    clock["step"] = 60.0
+    transport["replies"].extend(
+        [_Reply(status_code=502) for _ in range(29)]
+        + [
+            _Reply({"status": "ERROR"}),
+            _Reply(status_code=502),
+            _Reply({"status": "COMPLETE", "id": "new"}),
+            _Reply(body=_tar_bytes()),
+        ]
+    )
+
+    with resume_scope(_recorded("old")):
+        out = msa_server.run_remote_msa_search(["MKT"], tmp_path / "q")
+
+    assert (out / "uniref.a3m").exists()
+
+
 def test_a_ticket_the_server_stops_knowing_is_searched_afresh(monkeypatch, clock, tmp_path):
     """UNKNOWN means the server holds no job for the ticket; after a short grace, waiting is futile."""
     clock["step"] = 60.0
