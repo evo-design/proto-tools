@@ -22,11 +22,7 @@ from proto_tools.tools.tool_registry import TOOLS_DIR, _packaged_toolkit_names
 
 _HOSTNAME = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
 
-_HTTP_TOOLKITS = sorted(
-    toolkit_dir
-    for toolkit_dir in _packaged_toolkit_names().values()
-    if any("build_http_session(" in path.read_text() for path in toolkit_dir.glob("*.py"))
-)
+_TOOLKITS = list(_packaged_toolkit_names().values())
 
 
 def _services(toolkit_dir: Path) -> object:
@@ -37,9 +33,20 @@ def _services(toolkit_dir: Path) -> object:
     return data.get("services") if isinstance(data, dict) else None
 
 
-@pytest.mark.parametrize("toolkit_dir", _HTTP_TOOLKITS, ids=lambda d: d.name)
-def test_http_toolkits_name_their_services(toolkit_dir: Path):
-    """A toolkit with a ``links.yaml`` that builds an HTTP session names each service it calls and lists its hosts."""
+def _builds_http_session(toolkit_dir: Path) -> bool:
+    return any("build_http_session(" in path.read_text() for path in toolkit_dir.glob("*.py"))
+
+
+#: Toolkits that must declare ``services`` (they build an HTTP session), plus any that declare it anyway.
+_CHECKED = sorted(d for d in _TOOLKITS if _builds_http_session(d) or _services(d) is not None)
+
+
+@pytest.mark.parametrize("toolkit_dir", _CHECKED, ids=lambda d: d.name)
+def test_toolkits_name_their_services(toolkit_dir: Path):
+    """``services`` maps each service's name to a list of its hosts, wherever it is declared.
+
+    A toolkit with a ``links.yaml`` that builds an HTTP session must declare it.
+    """
     if not (toolkit_dir / "links.yaml").exists():
         pytest.skip(f"{toolkit_dir.name} has no links.yaml; its hosts must be declared by the toolkits it calls")
     services = _services(toolkit_dir)
@@ -58,11 +65,11 @@ def test_http_toolkits_name_their_services(toolkit_dir: Path):
 def test_a_host_has_one_name_across_toolkits():
     """Two toolkits calling the same host must agree on its name, or the error would depend on lookup order."""
     names: dict[str, set[str]] = {}
-    for toolkit_dir in _packaged_toolkit_names().values():
+    for toolkit_dir in _TOOLKITS:
         services = _services(toolkit_dir)
         if isinstance(services, dict):
             for name, hosts in services.items():
-                for host in hosts:
+                for host in hosts if isinstance(hosts, list) else []:
                     names.setdefault(host, set()).add(name)
     conflicts = {host: sorted(found) for host, found in names.items() if len(found) > 1}
     assert not conflicts, f"hosts named differently across toolkits: {conflicts}"

@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 import requests
+import yaml
 from pydantic import Field
 from urllib3.exceptions import MaxRetryError, ResponseError
 
@@ -159,3 +160,14 @@ def test_the_error_pickles_round_trip():
         error.detail,
         str(error),
     )
+
+
+@pytest.mark.parametrize("hosts", ["api.example.org", 7, None], ids=["bare-string", "int", "empty"])
+def test_a_malformed_services_entry_is_skipped_not_raised(tmp_path, hosts):
+    """The map is read while a tool failure is handled, so a bad entry must not mask that failure."""
+    from proto_tools.tools.tool_registry import _declared_services
+
+    links = tmp_path / "links.yaml"
+    links.write_text(yaml.safe_dump({"services": {"My API": hosts, "Good API": ["good.example.org"]}}))
+
+    assert _declared_services(links) == {"good.example.org": "Good API"}

@@ -2680,7 +2680,8 @@ def _declared_services(links_file: Path | None) -> dict[str, str]:
     services = data.get("services") if isinstance(data, dict) else None
     if not isinstance(services, dict):
         return {}
-    return {str(host): str(name) for name, hosts in services.items() for host in hosts or []}
+    # Read while another failure is being handled, so a malformed entry is skipped rather than raised.
+    return {str(host): str(name) for name, hosts in services.items() if isinstance(hosts, list) for host in hosts}
 
 
 @functools.cache
