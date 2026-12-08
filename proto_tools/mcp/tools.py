@@ -994,13 +994,7 @@ async def deploy_tool(
     preprocess_app = get_app_name_for_service("PreprocessService")
     if tool_key not in offloadable_tool_keys() or app == preprocess_app:
         return result
-    if client is None and tokens is not None:
-        try:
-            client = tokens.client()
-        except Exception:
-            logger.warning("Could not open a client to check for PreprocessService", exc_info=True)
-            return result
-    if await asyncio.to_thread(_preprocess_service_deployed, environment, client):
+    if await asyncio.to_thread(_preprocess_service_deployed, environment, client, tokens):
         return result
     await report(f"deploying {preprocess_app} to {environment}, so MSA searches wait on a CPU")
     with tempfile.TemporaryDirectory(prefix="proto-tools-deploy-log-") as logs:
@@ -1015,11 +1009,12 @@ async def deploy_tool(
     return result
 
 
-def _preprocess_service_deployed(environment: str, client: Any | None) -> bool:
+def _preprocess_service_deployed(environment: str, client: Any | None, tokens: ModalTokens | None) -> bool:
     """Whether ``PreprocessService`` resolves in ``environment``. A failed check reads as deployed.
 
     An older deployment of its app predates the service, so the service is looked up rather than
     the app. A check that fails for any reason other than absence must not set off a deploy.
+    Opens a client from ``tokens`` when none is given; it blocks, so call this off the event loop.
     """
     import modal
 
@@ -1027,6 +1022,8 @@ def _preprocess_service_deployed(environment: str, client: Any | None) -> bool:
 
     app = get_app_name_for_service("PreprocessService")
     try:
+        if client is None and tokens is not None:
+            client = tokens.client()
         modal.Cls.from_name(app, "PreprocessService", environment_name=environment, client=client).hydrate()
     except modal.exception.NotFoundError:
         return False

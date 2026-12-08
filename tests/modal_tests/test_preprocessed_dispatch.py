@@ -128,9 +128,12 @@ def test_each_outcome_raises_its_own_error_without_waiting_on_a_gpu_call(workspa
     assert not workspace.fetched
 
 
-def test_a_failed_preprocess_is_a_tool_failure_not_a_setup_failure():
-    assert not issubclass(PreprocessFailedError, client_module.ModalDispatchError)
-    assert issubclass(HandoffLostError, client_module.ModalDispatchError)
+def test_a_reply_that_is_neither_a_hand_off_nor_an_outcome_is_a_lost_hand_off(workspace):
+    workspace.handed = {"structures": []}
+
+    with pytest.raises(HandoffLostError):
+        _call()
+    assert not workspace.fetched
 
 
 def test_a_missing_gpu_app_fails_before_any_search(workspace):

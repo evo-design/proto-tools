@@ -661,7 +661,10 @@ def dispatch_preprocessed_to_modal(
             },
         )
         _raise_if_handoff_outcome(handed)
-        result: dict[str, Any] = modal.FunctionCall.from_id(handed[HANDOFF]["gpu_call_id"], client=client).get()
+        gpu = handed.get(HANDOFF)
+        if not isinstance(gpu, dict) or not gpu.get("gpu_call_id"):
+            raise HandoffLostError(f"{key}: preprocessing returned neither a GPU call nor an outcome")
+        result: dict[str, Any] = modal.FunctionCall.from_id(gpu["gpu_call_id"], client=client).get()
     return _validated_output(key, result)
 
 

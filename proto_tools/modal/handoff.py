@@ -163,7 +163,9 @@ def hand_off(
     gpu = {"gpu_call_id": call_id, "at": now()}
     if _put_once(store, f"{k}:gpu", gpu) is False:
         # The GPU call recorded itself first; its entry names the same call.
-        gpu = _get(store, f"{k}:gpu") or gpu
+        recorded = _get(store, f"{k}:gpu")
+        if isinstance(recorded, dict) and recorded.get("gpu_call_id"):
+            gpu = recorded
     if _get(store, f"{k}:cancel"):
         try:
             cancel_call()
@@ -179,17 +181,19 @@ def record_gpu_start(store: Any, k: str, own_call_id: str, *, now: Callable[[], 
     It should not when the run was cancelled, or when the record names another outcome: a GPU
     call the CPU stage reported as unknown, or a second call for the same ``k``. A store error
     says run, since a broken Dict must not be what fails a paid-for call.
+
+    The record is written before the cancel is read, mirroring :func:`cancel`, which writes its
+    flag before reading the record. Whichever side writes second then sees the other's write.
     """
     try:
-        if store.get(k) == _CANCELLED or store.get(f"{k}:cancel"):
-            return False
-        if store.put(f"{k}:gpu", {"gpu_call_id": own_call_id, "at": now()}, skip_if_exists=True):
-            return True
-        recorded = store.get(f"{k}:gpu")
+        if not store.put(f"{k}:gpu", {"gpu_call_id": own_call_id, "at": now()}, skip_if_exists=True):
+            recorded = store.get(f"{k}:gpu")
+            if isinstance(recorded, dict) and recorded.get("gpu_call_id") != own_call_id:
+                return False
+        return not (store.get(k) == _CANCELLED or store.get(f"{k}:cancel"))
     except Exception:
         logger.warning("Could not check the hand-off state of %s; running", k, exc_info=True)
         return True
-    return not isinstance(recorded, dict) or recorded.get("gpu_call_id") == own_call_id
 
 
 def cancel(store: Any, k: str, cancel_cpu: Callable[[], None], cancel_gpu: Callable[[str], None]) -> None:
@@ -199,6 +203,11 @@ def cancel(store: Any, k: str, cancel_cpu: Callable[[], None], cancel_gpu: Calla
     the GPU call before it runs. Cancelling the CPU call never reaches a GPU call already started,
     so that one is cancelled by id when it is recorded.
 
+    The CPU call is cancelled only while no attempt holds the claim. Once one does, preprocessing
+    is over and the attempt is spawning, or adopting a spawn. Left alone it reads the flag and
+    cancels its own GPU call, where killing it could leave a GPU call that cold-starts just to
+    read the flag and exit.
+
     Args:
         store (Any): The hand-off Dict.
         k (str): The CPU stage's call id.
@@ -206,8 +215,12 @@ def cancel(store: Any, k: str, cancel_cpu: Callable[[], None], cancel_gpu: Calla
         cancel_gpu (Callable[[str], None]): Cancels a GPU call by id.
     """
     store[f"{k}:cancel"] = True
-    store.put(k, _CANCELLED, skip_if_exists=True)
-    cancel_cpu()
+    if store.put(k, _CANCELLED, skip_if_exists=True):
+        try:
+            cancel_cpu()
+        except Exception:
+            # It may already have finished; the GPU call still needs cancelling.
+            logger.warning("Could not cancel the CPU stage of %s", k, exc_info=True)
     gpu = store.get(f"{k}:gpu")
     if isinstance(gpu, dict) and gpu.get("gpu_call_id"):
         cancel_gpu(gpu["gpu_call_id"])

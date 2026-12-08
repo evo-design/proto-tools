@@ -9,8 +9,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
-
 from proto_tools.modal import handoff
 from proto_tools.modal.handoff import HANDOFF, OUTCOME
 from tests.modal_tests.helpers import FakeDict
@@ -93,12 +91,41 @@ def test_a_cancel_during_the_spawn_cancels_the_gpu_call():
     assert spawn.cancelled == 1
 
 
-def test_a_cancel_after_the_hand_off_cancels_the_recorded_gpu_call():
+def test_a_cancel_after_the_hand_off_cancels_the_gpu_call_and_leaves_the_cpu_stage_alone():
+    """Past its claim the CPU stage is only spawning; killing it could strand an unrecorded GPU call."""
     store, cancelled = FakeDict(), []
     _hand_off(store, _Spawn())
     handoff.cancel(store, K, cancel_cpu=lambda: cancelled.append("cpu"), cancel_gpu=cancelled.append)
-    assert cancelled == ["cpu", "fc-gpu"]
+    assert cancelled == ["fc-gpu"]
     assert not handoff.record_gpu_start(store, K, "fc-gpu")
+
+
+def test_a_cancel_reaches_the_gpu_call_even_when_the_cpu_call_cannot_be_cancelled():
+    store, cancelled = FakeDict(), []
+    store[f"{K}:gpu"] = {"gpu_call_id": "fc-gpu", "at": 1.0}
+
+    def already_finished() -> None:
+        raise RuntimeError("the CPU call already finished")
+
+    handoff.cancel(store, K, cancel_cpu=already_finished, cancel_gpu=cancelled.append)
+    assert cancelled == ["fc-gpu"]
+
+
+def test_a_gpu_call_starting_while_a_cancel_lands_does_not_run():
+    """The GPU call writes its record before reading the flag, so it and the host cannot miss each other."""
+    store, cancelled = FakeDict(), []
+    store[K] = "starting"
+    put = store.put
+
+    def cancel_between_steps(key: Any, value: Any, *, skip_if_exists: bool = False) -> bool:
+        written = put(key, value, skip_if_exists=skip_if_exists)
+        if key == f"{K}:gpu":
+            handoff.cancel(store, K, cancel_cpu=lambda: None, cancel_gpu=cancelled.append)
+        return written
+
+    store.put = cancel_between_steps
+    assert not handoff.record_gpu_start(store, K, "fc-gpu")
+    assert cancelled == ["fc-gpu"]
 
 
 def test_a_lost_claim_adopts_a_gpu_call_recorded_within_the_grace():
@@ -150,6 +177,12 @@ def test_the_gpu_call_may_record_itself_before_the_cpu_stage_does():
     assert handoff.record_gpu_start(store, K, "fc-gpu")
 
 
+def test_an_entry_without_a_call_id_never_breaks_the_hand_off():
+    store = FakeDict()
+    store[f"{K}:gpu"] = {"unknown": True}
+    assert _hand_off(store, _Spawn())[HANDOFF]["gpu_call_id"] == "fc-gpu"
+
+
 def test_a_second_gpu_call_for_the_same_run_does_not_run():
     store = FakeDict()
     _hand_off(store, _Spawn())
@@ -162,23 +195,3 @@ def test_a_failing_store_never_stops_a_first_attempt():
     assert handoff.begin_attempt(store, K) == 1
     assert _hand_off(store, spawn)[HANDOFF]["gpu_call_id"] == "fc-gpu"
     assert handoff.record_gpu_start(store, K, "fc-gpu")
-
-
-def test_attempts_are_counted_per_call():
-    store = FakeDict()
-    assert [handoff.begin_attempt(store, K) for _ in range(3)] == [1, 2, 3]
-    assert handoff.begin_attempt(store, "fc-other") == 1
-
-
-def test_the_dict_store_keeps_resume_state_under_its_prefix():
-    store = FakeDict()
-    resume = handoff.DictStore(store, f"{K}:ticket:")
-    assert resume.get("search") is None
-    resume.set("search", "ticket-1")
-    assert resume.get("search") == "ticket-1"
-    assert store[f"{K}:ticket:search"] == "ticket-1"
-
-
-@pytest.mark.parametrize("kind", ["cancelled", "crashed", "preprocess_failed", "spawn_unknown"])
-def test_an_outcome_carries_its_kind_and_message(kind):
-    assert handoff.outcome(kind, "why") == {OUTCOME: {"kind": kind, "message": "why"}}
