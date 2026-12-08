@@ -10,7 +10,7 @@ import threading
 import uuid
 import warnings
 from collections.abc import Callable, Iterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from proto_tools.modal.app import resolve_environment
 from proto_tools.modal.progress import open_progress_queue, stream_modal_progress
@@ -107,6 +107,25 @@ class ModalEnvironmentNotFoundError(ModalDispatchError):
         )
         self.environment = environment
         self.available = available
+
+
+class PreprocessCancelledError(ModalDispatchError):
+    """Raised when a preprocessed call was cancelled before its GPU stage produced a result."""
+
+
+class PreprocessCrashedError(ModalDispatchError):
+    """Raised when the CPU preprocessing stage crashed on every attempt it is allowed."""
+
+
+class HandoffLostError(ModalDispatchError):
+    """Raised when the GPU stage of a preprocessed call cannot be shown to have started."""
+
+
+class PreprocessFailedError(RuntimeError):
+    """Raised when preprocessing itself failed, such as the MSA server refusing the search.
+
+    A tool failure rather than a setup failure, so it is not a :class:`ModalDispatchError`.
+    """
 
 
 def available_tools() -> dict[str, tuple[str, str]]:
@@ -326,12 +345,38 @@ def _raise_if_asset_missing(tool_key: str, result: dict[str, Any]) -> None:
     raise MissingAssetError(toolkit, kind, details)
 
 
+def _raise_if_handoff_outcome(result: dict[str, Any]) -> None:
+    """Raise the error for a preprocessed call that ended before the tool produced an output.
+
+    Args:
+        result (dict[str, Any]): Raw payload returned by the CPU stage or the GPU call.
+
+    Raises:
+        PreprocessCancelledError: If the run was cancelled.
+        PreprocessCrashedError: If preprocessing crashed on every attempt.
+        HandoffLostError: If the GPU stage cannot be shown to have started.
+        PreprocessFailedError: If preprocessing itself failed.
+    """
+    from proto_tools.modal.handoff import OUTCOME
+
+    ended = result.get(OUTCOME)
+    if not isinstance(ended, dict):
+        return
+    errors: dict[str, type[Exception]] = {
+        "cancelled": PreprocessCancelledError,
+        "crashed": PreprocessCrashedError,
+        "spawn_unknown": HandoffLostError,
+    }
+    raise errors.get(str(ended.get("kind")), PreprocessFailedError)(ended.get("message") or "preprocessing failed")
+
+
 def _validated_output(tool_key: str, result: dict[str, Any]) -> BaseToolOutput:
     """Validate a raw result dict against the tool's declared output model."""
     from pydantic import ValidationError
 
     from proto_tools.tools import ToolRegistry
 
+    _raise_if_handoff_outcome(result)
     _raise_if_asset_missing(tool_key, result)
     output_class = ToolRegistry.get(tool_key).output_model
     try:
@@ -470,32 +515,153 @@ def dispatch_to_modal(
         ToolNotDeployedError: If the tool's app is not deployed here.
         TypeError: If the result doesn't match the tool's output model.
     """
+    target = _open_dispatch(key, environment, client)
+    config = _resolve_device(config, target.service)
+    method = _bound_method(*target.method_ref, key, scaledown_window, environment=target.env, client=client)
+    return _run_on(key, method, inputs, config, target.env, client, progress_partition, on_record)
+
+
+class _Target(NamedTuple):
+    """Where one dispatch goes: the tool's app, service and method, in a pinned environment."""
+
+    app: str
+    service: str
+    method: str
+    env: str
+
+    @property
+    def method_ref(self) -> tuple[str, str, str]:
+        """The ``(app, service, method)`` triple :func:`_bound_method` takes."""
+        return self.app, self.service, self.method
+
+
+def _open_dispatch(key: str, environment: str | None, client: Any | None) -> _Target:
+    """Resolve where ``key`` runs and say what the caller should know before it does."""
     app_name, service_class, method_name = resolve_tool(key)
     _require_modal_credentials(client)
     # Always pinned, never inherited. Left to the Modal profile this resolves to production,
     # where an app of the same name may belong to an entirely different project. Passed to every
-    # Modal lookup below rather than published into os.environ, which two concurrent calls share.
+    # Modal lookup rather than published into os.environ, which two concurrent calls share.
     env = resolve_environment(environment)
     _warn_once_on_drift(key, service_class, environment=env, client=client)
     _warn_once_if_long_running(key, service_class)
+    return _Target(app_name, service_class, method_name, env)
 
-    config = _resolve_device(config, service_class)
-    method = _bound_method(app_name, service_class, method_name, key, scaledown_window, environment=env, client=client)
+
+def _run_on(
+    key: str,
+    method: Any,
+    inputs: BaseToolInput,
+    config: BaseConfig | None,
+    env: str,
+    client: Any | None,
+    progress_partition: str | None,
+    on_record: Callable[[dict[str, Any]], None] | None,
+) -> BaseToolOutput:
+    """Call a bound tool method with live progress and validate what it returns."""
     with (
         remote_progress("modal"),
         _live_progress(
-            [config],
-            expected_ends=1,
-            environment=env,
-            client=client,
-            partition=progress_partition,
-            on_record=on_record,
+            [config], expected_ends=1, environment=env, client=client, partition=progress_partition, on_record=on_record
         ),
     ):
         result: dict[str, Any] = method.remote(
             input_dict=inputs.model_dump(mode="json"),
             config_dict=config.to_transport_dict() if config is not None else {},
         )
+    return _validated_output(key, result)
+
+
+def dispatch_preprocessed_to_modal(
+    key: str,
+    inputs: BaseToolInput,
+    config: BaseConfig,
+    *,
+    environment: str | None = None,
+    scaledown_window: int | None = None,
+    client: Any | None = None,
+    progress_partition: str | None = None,
+    on_record: Callable[[dict[str, Any]], None] | None = None,
+) -> BaseToolOutput:
+    """Run a tool on Modal, preprocessing on a CPU container before its GPU call starts.
+
+    For a call whose ``preprocess`` waits on a remote service (see
+    :func:`proto_tools.modal.preprocess.offload_reason`). ``PreprocessService`` preprocesses, starts
+    the tool's GPU call with the prepared inputs, and returns its id; this then waits on that call.
+    Without ``PreprocessService`` deployed, the call runs as :func:`dispatch_to_modal` runs it,
+    preprocessing on the GPU.
+
+    Args:
+        key (str): Registry key of an offloadable tool.
+        inputs (BaseToolInput): Tool input payload.
+        config (BaseConfig): Tool configuration; see :func:`dispatch_to_modal`.
+        environment (str | None): Modal environment; see :func:`dispatch_to_modal`.
+        scaledown_window (int | None): Idle seconds for the GPU containers; see :func:`dispatch_to_modal`.
+        client (Any | None): Modal client to dispatch as; see :func:`dispatch_to_modal`.
+        progress_partition (str | None): Queue partition both stages stream progress through.
+        on_record (Callable[[dict[str, Any]], None] | None): Consumer for each progress record.
+
+    Returns:
+        BaseToolOutput: The validated tool output.
+
+    Raises:
+        ToolNotShippedError: If ``key`` has no deployment.
+        ModalCredentialsError: If Modal credentials are missing or rejected.
+        ToolNotDeployedError: If the tool's app is not deployed here.
+        PreprocessFailedError: If preprocessing failed.
+        PreprocessCancelledError: If the run was cancelled.
+        PreprocessCrashedError: If preprocessing crashed on every attempt.
+        HandoffLostError: If the GPU stage cannot be shown to have started.
+        TypeError: If the result doesn't match the tool's output model.
+    """
+    import modal
+
+    from proto_tools.modal.handoff import HANDOFF
+    from proto_tools.modal.manifest import get_app_name_for_service
+
+    target = _open_dispatch(key, environment, client)
+    resolved = _resolve_device(config, target.service)
+    if resolved is None:
+        raise TypeError(f"{key}: a preprocessed dispatch needs a config")
+    # Bound first, so a missing GPU app fails now rather than after the search it would follow.
+    method = _bound_method(*target.method_ref, key, scaledown_window, environment=target.env, client=client)
+    try:
+        preprocess = _bound_method(
+            get_app_name_for_service("PreprocessService"),
+            "PreprocessService",
+            "run",
+            key,
+            environment=target.env,
+            client=client,
+        )
+    except ToolNotDeployedError:
+        _client_logger.info("PreprocessService is not deployed in %s; preprocessing %s on the GPU", target.env, key)
+        return _run_on(key, method, inputs, resolved, target.env, client, progress_partition, on_record)
+
+    with (
+        remote_progress("modal"),
+        _live_progress(
+            [resolved],
+            expected_ends=1,
+            environment=target.env,
+            client=client,
+            partition=progress_partition,
+            on_record=on_record,
+        ),
+    ):
+        handed: dict[str, Any] = preprocess.remote(
+            tool_key=key,
+            input_dict=inputs.model_dump(mode="json"),
+            config_dict=resolved.to_transport_dict(),
+            target={
+                "app": target.app,
+                "service": target.service,
+                "method": target.method,
+                "scaledown_window": scaledown_window,
+            },
+        )
+        _raise_if_handoff_outcome(handed)
+        result: dict[str, Any] = modal.FunctionCall.from_id(handed[HANDOFF]["gpu_call_id"], client=client).get()
     return _validated_output(key, result)
 
 
@@ -531,20 +697,14 @@ def dispatch_batch_to_modal(
             contributes the exception it hit rather than aborting the batch, leaving the caller to
             decide what a partial result is worth.
     """
-    app_name, service_class, method_name = resolve_tool(key)
-    _require_modal_credentials(client)
-    # Always pinned, never inherited. Left to the Modal profile this resolves to production,
-    # where an app of the same name may belong to an entirely different project. Passed to every
-    # Modal lookup below rather than published into os.environ, which two concurrent calls share.
-    env = resolve_environment(environment)
-    _warn_once_on_drift(key, service_class, environment=env, client=client)
-    _warn_once_if_long_running(key, service_class)
+    target = _open_dispatch(key, environment, client)
+    env = target.env
 
     configs = list(config) if isinstance(config, list) else [config] * len(inputs)
     if len(configs) != len(inputs):
         raise ValueError(f"{key}: {len(configs)} config(s) for {len(inputs)} input(s)")
-    configs = [_resolve_device(one, service_class) for one in configs]
-    method = _bound_method(app_name, service_class, method_name, key, scaledown_window, environment=env, client=client)
+    configs = [_resolve_device(one, target.service) for one in configs]
+    method = _bound_method(*target.method_ref, key, scaledown_window, environment=env, client=client)
 
     # return_exceptions keeps a failed chunk from discarding the chunks that already succeeded and
     # were already billed; the caller decides what to do with a partial batch. order_outputs keeps

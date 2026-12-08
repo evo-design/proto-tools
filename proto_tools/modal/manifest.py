@@ -61,7 +61,7 @@ APP_BUCKETS: dict[str, list[str]] = {
     "proto-tools-dssp": ["DSSPService"],
     "proto-tools-foldmason": ["FoldmasonService"],
     "proto-tools-foldseek": ["FoldseekService"],
-    "proto-tools-in-process": ["InProcessService"],
+    "proto-tools-in-process": ["InProcessService", "PreprocessService"],
     "proto-tools-ipsae": ["IPSAEService"],
     "proto-tools-mafft": ["MafftAlignService"],
     "proto-tools-minced": ["MincedService"],
@@ -110,6 +110,7 @@ TIER_SECONDS: dict[str, int] = {
     "medium": 1800,  # 30 min — light model work
     "long": 3600,  # 1 hour — most GPU model work
     "extended": 14400,  # 4 hours — sampling and trajectory work
+    "preprocess": 43200,  # 12 hours — waiting on a remote service ahead of the GPU stage
     "batch": MODAL_MAX_TIMEOUT_SECONDS,  # full design pipelines, at the longest wall Modal permits
 }
 
@@ -172,6 +173,7 @@ SERVICE_TIERS: dict[str, str] = {
     "PangolinService": "long",
     "ParadeService": "long",
     "Primer3Service": "fast",
+    "PreprocessService": "preprocess",
     "ProGen2Service": "long",
     "ProGen3Service": "long",
     "ProdigalService": "medium",
@@ -362,6 +364,7 @@ SERVICE_TO_MODULE: dict[str, str] = {
     "PangolinService": "proto_tools.modal.rna_splicing.pangolin_deployment.pangolin_service",
     "ParadeService": "proto_tools.modal.sequence_scoring.parade_deployment.parade_service",
     "Primer3Service": "proto_tools.modal.sequence_scoring.primer3_deployment.primer3_service",
+    "PreprocessService": "proto_tools.modal.in_process.in_process_deployment.in_process_service",
     "ProGen2Service": "proto_tools.modal.causal_models.progen2_deployment.progen2_service",
     "ProGen3Service": "proto_tools.modal.causal_models.progen3_deployment.progen3_service",
     "ProdigalService": "proto_tools.modal.orf_prediction.prodigal_deployment.prodigal_service",

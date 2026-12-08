@@ -223,6 +223,10 @@ class BaseConfig(BaseModel):
     _progress_partition: str | None = PrivateAttr(default=None)
     _progress_level: int = PrivateAttr(default=logging.INFO)
 
+    # The hand-off record of a call preprocessed in another container, which the GPU call checks
+    # for a cancel before it runs. Set only by that container's payload, so never sent onward.
+    _handoff_key: str | None = PrivateAttr(default=None)
+
     verbose: int = ConfigField(
         title="Verbose",
         default=0,
@@ -279,6 +283,7 @@ class BaseConfig(BaseModel):
             config._client_identity = internal.get("client_identity")
             config._progress_partition = internal.get("progress_partition")
             config._progress_level = int(internal.get("progress_level", logging.INFO))
+            config._handoff_key = internal.get("handoff")
         return config
 
     def to_transport_dict(self, **dump_kwargs: Any) -> dict[str, Any]:

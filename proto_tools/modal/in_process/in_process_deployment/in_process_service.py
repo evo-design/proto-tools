@@ -7,17 +7,20 @@ its work off the caller's machine. They share one app because each needs only pr
 one image and one warm container serve them all, instead of an app per tool.
 
 Each method calls its tool in the container's process.
+
+The app also serves :class:`PreprocessService`, which needs the same image and nothing else: it
+runs a GPU tool's ``preprocess`` (an MSA search) here, then hands the call to that tool's GPU app.
 """
 
 from typing import Any
 
 import modal
 
-from proto_tools.modal.app import HF_TOKEN_SECRET, SERVICE_RETRIES, get_app_for_service
+from proto_tools.modal.app import HF_TOKEN_SECRET, NO_RETRIES, SERVICE_RETRIES, get_app_for_service
 from proto_tools.modal.base_images import CPU_BASE, with_proto_tools
 from proto_tools.modal.manifest import SERVICE_MODAL_TIMEOUTS
 from proto_tools.modal.registry import register_tools
-from proto_tools.modal.utils import RUNTIME_ENV, env_for, run_tool_call
+from proto_tools.modal.utils import RUNTIME_ENV, env_for, run_preprocess_call, run_tool_call
 
 
 def _warmup() -> None:
@@ -129,3 +132,35 @@ class InProcessService:
         return run_tool_call(
             run_structure_metrics, StructureMetricsInput, StructureMetricsConfig, input_dict, config_dict
         )
+
+
+# No retries: Modal reruns a crashed input regardless, and the hand-off caps those attempts itself.
+# A quarter CPU is enough to wait on a remote search; the memory holds the MSAs it returns.
+@app.cls(
+    include_source=False,
+    image=image,
+    cpu=0.25,
+    memory=4096,
+    timeout=SERVICE_MODAL_TIMEOUTS["PreprocessService"],
+    retries=NO_RETRIES,
+    secrets=[HF_TOKEN_SECRET],
+)
+class PreprocessService:
+    """Preprocess a GPU tool's call on a CPU container, then start its GPU call."""
+
+    @modal.method()
+    def run(
+        self, tool_key: str, input_dict: dict[str, Any], config_dict: dict[str, Any], target: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Preprocess one call and hand it to the tool's GPU method.
+
+        Args:
+            tool_key (str): Registry key of the tool.
+            input_dict (dict[str, Any]): Mapping of input names to their serialized values.
+            config_dict (dict[str, Any]): Mapping of configuration parameter names to values.
+            target (dict[str, Any]): The GPU method to hand the call to.
+
+        Returns:
+            dict[str, Any]: The GPU call's id, or why the call ended here.
+        """
+        return run_preprocess_call(tool_key, input_dict, config_dict, target)

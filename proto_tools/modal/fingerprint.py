@@ -136,9 +136,18 @@ def fingerprint(tool_key: str) -> ToolFingerprint:
 
 
 def fingerprints_for_service(service_class: str) -> dict[str, ToolFingerprint]:
-    """Fingerprint every tool key registered to ``service_class``."""
+    """Fingerprint every tool key registered to ``service_class``.
+
+    ``PreprocessService`` serves no tool of its own but parses the inputs and configs of every
+    tool it preprocesses for, so it records those. Only their ``schema_hash`` describes it: the
+    other hashes are the GPU stage's, and its manifest is never compared on them.
+    """
     from proto_tools.modal.client import available_tools
 
+    if service_class == "PreprocessService":
+        from proto_tools.modal.preprocess import offloadable_tool_keys
+
+        return {key: fingerprint(key) for key in sorted(offloadable_tool_keys())}
     return {
         key: fingerprint(key) for key, (cls_name, _method) in available_tools().items() if cls_name == service_class
     }
