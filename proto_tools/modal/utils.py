@@ -6,7 +6,7 @@ import os
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import modal
 
@@ -18,6 +18,9 @@ from proto_tools.utils.base_config import INTERNAL_STATE_KEY, BaseConfig, run_pr
 from proto_tools.utils.outage import outage_checks_skipped
 from proto_tools.utils.resumable import resume_scope
 from proto_tools.utils.tool_io import BaseToolInput, BaseToolOutput, MissingAssetError
+
+if TYPE_CHECKING:
+    from proto_tools.tools.tool_registry import ToolSpec
 
 _utils_logger = logging.getLogger(__name__)
 
@@ -286,13 +289,18 @@ def dispatch_tool_call(
     for config in configs:
         config.timeout = None
 
-    # A call preprocessed in another container checks it was not cancelled meanwhile, since
-    # cancelling that container never reaches this one.
     key = next((config._handoff_key for config in configs if config._handoff_key), None)
-    if key is not None:
-        store = modal.Dict.from_name(handoff.HANDOFF_DICT)
-        if not handoff.record_gpu_start(store, key, modal.current_function_call_id() or ""):
+    own_call_id = modal.current_function_call_id()
+
+    def run() -> dict[str, Any]:
+        # A call preprocessed in another container checks it was not cancelled meanwhile, since
+        # cancelling that container never reaches this one. Inside middleware, so a refused call
+        # still closes what middleware opened for it.
+        if key is not None and not handoff.record_gpu_start(
+            modal.Dict.from_name(handoff.HANDOFF_DICT), key, own_call_id or ""
+        ):
             return handoff.outcome("cancelled", "The run was cancelled before the GPU stage started.")
+        return apply_tool_envelope(run_fn, *args, **kwargs)
 
     partition = next((config._progress_partition for config in configs if config._progress_partition), None)
     level = next((config._progress_level for config in configs if config._progress_partition), logging.INFO)
@@ -300,7 +308,7 @@ def dispatch_tool_call(
     # caller's override in view; this container has neither that override nor a way to return the
     # refusal other than as an opaque, retried exception.
     with container_progress(partition, level=level), outage_checks_skipped():
-        return run_with_middleware(CallContext(run_fn), lambda: apply_tool_envelope(run_fn, *args, **kwargs))
+        return run_with_middleware(CallContext(run_fn, call_id=key or own_call_id), run)
 
 
 def run_tool_call(
@@ -348,7 +356,8 @@ def run_preprocess_call(
     Payload hooks run here on copies, because preprocessing needs the inputs they stage, but the
     GPU call receives the caller's mappings as they arrived, with only the preprocessed fields
     replaced. Its own hooks then run once, as they do for any call, and the config never passes
-    through a hook twice.
+    through a hook twice. Middleware runs here too, with ``stage="preprocess"``, around every exit
+    from the claim check on.
 
     Args:
         tool_key (str): Registry key of the tool.
@@ -360,11 +369,39 @@ def run_preprocess_call(
     Returns:
         dict[str, Any]: ``{handoff.HANDOFF: ...}`` or ``{handoff.OUTCOME: ...}``.
     """
-    from proto_tools.modal.preprocess import offloaded_fields
     from proto_tools.tools import ToolRegistry
 
     k = modal.current_function_call_id() or ""
     store = modal.Dict.from_name(handoff.HANDOFF_DICT, create_if_missing=True)
+    try:
+        # Before middleware runs, since loading plugins is what registers it on a cold container.
+        mark_hosted_env()
+        load_plugins()
+        spec = ToolRegistry.get(tool_key)
+    except Exception as exc:
+        _utils_logger.warning("Could not set up preprocessing for %s", tool_key, exc_info=True)
+        return handoff.outcome("preprocess_failed", f"{type(exc).__name__}: {exc}")
+    return run_with_middleware(
+        CallContext(spec.function, call_id=k, stage="preprocess"),
+        lambda: _preprocess_and_hand_off(spec, store, k, input_dict, config_dict, target),
+    )
+
+
+def _preprocess_and_hand_off(
+    spec: "ToolSpec",
+    store: Any,
+    k: str,
+    input_dict: dict[str, Any],
+    config_dict: dict[str, Any],
+    target: dict[str, Any],
+) -> dict[str, Any]:
+    """The body of :func:`run_preprocess_call`, inside middleware.
+
+    The claim check and attempt cap come first, so a rerun that adopts, or one over the cap,
+    never stages uploads.
+    """
+    from proto_tools.modal.preprocess import offloaded_fields
+
     if handoff.claimed(store, k) is not None:
         return handoff.adopt(store, k)
     attempts = handoff.begin_attempt(store, k)
@@ -376,17 +413,14 @@ def run_preprocess_call(
         )
 
     try:
-        spec = ToolRegistry.get(tool_key)
         fields = offloaded_fields(spec.config_model)
         if fields is None:
-            raise ValueError(f"{tool_key} does not preprocess ahead of its GPU stage")
-        mark_hosted_env()
-        load_plugins()
+            raise ValueError(f"{spec.key} does not preprocess ahead of its GPU stage")
         staged_inputs, staged_config = copy.deepcopy(input_dict), copy.deepcopy(config_dict)
         apply_payload_hooks(staged_inputs, staged_config)
         inputs, config = spec.input_model(**staged_inputs), spec.config_model(**staged_config)
         if not isinstance(config, BaseConfig):
-            raise TypeError(f"{tool_key} does not take proto-tools inputs and config")
+            raise TypeError(f"{spec.key} does not take proto-tools inputs and config")
         # The class timeout is Modal's outer wall, as on the GPU.
         config.timeout = None
         with (
@@ -396,7 +430,7 @@ def run_preprocess_call(
         ):
             prepared, _ = run_preprocess(config, inputs)
     except Exception as exc:
-        _utils_logger.warning("Preprocessing %s failed", tool_key, exc_info=True)
+        _utils_logger.warning("Preprocessing %s failed", spec.key, exc_info=True)
         return handoff.outcome("preprocess_failed", f"{type(exc).__name__}: {exc}")
 
     gpu_inputs = {**input_dict, **prepared.model_dump(mode="json", include=set(fields))}

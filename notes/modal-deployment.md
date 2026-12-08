@@ -242,8 +242,11 @@ shape. The first registered middleware is outermost, and `CallContext.tool_key` 
 Both are process-wide. Register during import, from whatever module defines the deployment's
 entry point — registration is not synchronized. Nothing registers by default.
 
-`PreprocessService.run` is the one exception. It goes through `run_preprocess_call`, so payload
-hooks run once in each container and middleware runs only on the GPU.
+`PreprocessService.run` goes through `run_preprocess_call`, so a call it hands off passes through
+payload hooks and middleware once in each container. `CallContext.stage` is `"preprocess"` on the
+CPU container, whose result is a hand-off marker or outcome rather than a tool output, and `"run"`
+on the GPU. `CallContext.call_id` is the CPU call's id in both, the id the host polls, so a
+middleware keying anything on the call uses it rather than `modal.current_function_call_id()`.
 
 Payload hooks run before the progress context opens, so a slow hook shows no
 progress on the caller's spinner. Middleware must return a result. If it

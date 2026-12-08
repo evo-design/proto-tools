@@ -20,7 +20,7 @@ import os
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 #: Modules a worker imports before serving its first call, separated by commas or whitespace.
 #: Each is imported for its side effects, which is where a deployment registers its hooks. Read
@@ -35,11 +35,22 @@ PayloadHook = Callable[[dict[str, Any], dict[str, Any]], None]
 class CallContext:
     """Information passed to middleware about the call it wraps.
 
+    A call that preprocesses ahead of its GPU stage (:mod:`proto_tools.modal.handoff`) passes
+    through middleware twice, once per container. ``stage`` says which, so a middleware only
+    treats a ``"run"`` result as a tool output.
+
     Attributes:
         run_fn (Callable[..., Any]): The tool's ``run_*`` function.
+        call_id (str | None): The Modal call id the host knows this call by. For a GPU stage that
+            is the preprocessing call's id, not this container's own, so both stages report under
+            one id. ``None`` outside Modal.
+        stage (Literal["run", "preprocess"]): ``"preprocess"`` on the CPU container that hands
+            the call off, whose result is a hand-off marker or outcome; ``"run"`` otherwise.
     """
 
     run_fn: Callable[..., Any]
+    call_id: str | None = None
+    stage: Literal["run", "preprocess"] = "run"
 
     @property
     def tool_key(self) -> str | None:
