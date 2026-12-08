@@ -441,22 +441,6 @@ class MSAStructurePredictionConfig(StructurePredictionConfig):
         remote = hosted_msa_search_config(type(self).__name__, self.msa_search_config)
         return self if remote is None else self.model_copy(update={"msa_search_config": remote})
 
-    def preprocess_offload_reason(self, inputs: StructurePredictionInput) -> str | None:  # type: ignore[override]
-        """Name the remote MSA search a hosted run would wait on, or ``None`` when it runs none.
-
-        Mirrors :meth:`preprocess`: supplied MSAs, ``use_msa=False`` and protein-free inputs search
-        nothing. A hosted search is always remote (:meth:`for_hosted_env`).
-
-        Args:
-            inputs (StructurePredictionInput): Complexes and optional pre-computed MSAs.
-
-        Returns:
-            str | None: Why preprocessing is worth running off the GPU, or ``None``.
-        """
-        if inputs.msas is not None or not self.use_msa or not has_protein_chain(inputs):
-            return None
-        return "remote MSA search"
-
     def preprocess(  # type: ignore[override]
         self, inputs: StructurePredictionInput
     ) -> StructurePredictionInput | tuple[StructurePredictionInput, "MSAStructurePredictionConfig"]:
@@ -627,15 +611,6 @@ def hosted_msa_search_config(owner: str, msa_search_config: Any) -> Any:
         msa_search_config.dataset,
     )
     return msa_search_config.model_copy(update={"search_mode": "remote"})
-
-
-def has_protein_chain(inputs: StructurePredictionInput) -> bool:
-    """Return True when any complex has a protein chain, the only chains an MSA search covers."""
-    return any(
-        isinstance(chain, Chain) and chain.entity_type == "protein"
-        for comp in inputs.complexes
-        for chain in comp.chains
-    )
 
 
 def _preprocess_structure_prediction_msas(

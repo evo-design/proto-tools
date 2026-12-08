@@ -539,25 +539,6 @@ class BaseConfig(BaseModel):
         """
         return inputs
 
-    def preprocess_offload_reason(self, inputs: BaseToolInput) -> str | None:  # noqa: ARG002 — overrides use it
-        """Say why :meth:`preprocess` is worth running before the tool's own container starts.
-
-        A host that runs tools on accelerators can run that preprocessing on cheaper hardware
-        first, so a GPU never waits on it. Answer as preprocessing would run in a hosted
-        environment (:meth:`for_hosted_env`); only hosts ask.
-
-        Return a reason only for work that waits on something other than the tool itself, such as
-        a remote search, and that needs nothing but proto-tools. Preprocessing that calls a model
-        or a tool environment must stay ``None``, since the host runs it without either.
-
-        Args:
-            inputs (BaseToolInput): The inputs the call would preprocess.
-
-        Returns:
-            str | None: A short reason, or ``None`` to preprocess beside the tool as usual.
-        """
-        return None
-
     def __setattr__(self, name: str, value: Any) -> None:
         """Assign a field, refusing writes to a config frozen for the duration of ``preprocess``.
 
