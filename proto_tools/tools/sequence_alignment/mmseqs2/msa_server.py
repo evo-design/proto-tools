@@ -179,7 +179,7 @@ def _status_of(method: str, url: str, user_agent: str, **kwargs: Any) -> dict[st
         reply = response.json()
     except ValueError:
         reply = None
-    if isinstance(reply, dict):
+    if isinstance(reply, dict) and "status" in reply:
         return reply
     status = _UNREACHABLE if _is_outage(response.status_code) else "ERROR"
     return {"status": status, "detail": f"HTTP {response.status_code}: {response.text[:200]}"}
@@ -200,32 +200,51 @@ def _duration(seconds: float) -> str:
     return f"{minutes}m" if minutes else f"{secs}s"
 
 
-def _download(ticket_id: str, destination: Path, user_agent: str) -> None:
-    """Fetch a finished ticket's alignments and unpack them beside it, waiting out an outage.
+def _fetch_archive(ticket_id: str, archive: Path, user_agent: str) -> str | None:
+    """Save a finished ticket's archive, returning ``None`` once saved or the outage that stopped it.
 
     Raises:
-        RuntimeError: If the server refused the download, or stayed unreachable for 30 minutes.
+        RuntimeError: If the server refused the download.
     """
-    give_up = time.monotonic() + _UNREACHABLE_LIMIT_SECONDS
-    while True:
-        try:
-            response = _request("GET", f"{MSA_SERVER_URL}/result/download/{ticket_id}", user_agent, stream=True)
-        except RuntimeError as exc:
-            problem = str(exc)
-        else:
-            if response.status_code == 200:
-                break
-            problem = f"HTTP {response.status_code}: {response.text[:200]}"
-            if not _is_outage(response.status_code):
-                raise RuntimeError(f"MSA server refused the download of ticket {ticket_id}: {problem}")
-        if time.monotonic() > give_up:
-            raise RuntimeError(f"MSA server unreachable for {_duration(_UNREACHABLE_LIMIT_SECONDS)}: {problem}")
-        _sleep_with_jitter(_POLL_INTERVAL_SECONDS)
-    archive = destination / "out.tar.gz"
+    try:
+        response = _request("GET", f"{MSA_SERVER_URL}/result/download/{ticket_id}", user_agent, stream=True)
+    except RuntimeError as exc:
+        return str(exc)
+    try:
+        if response.status_code == 200:
+            with archive.open("wb") as handle:
+                for block in response.iter_content(chunk_size=1 << 20):
+                    handle.write(block)
+            return None
+        problem = f"HTTP {response.status_code}: {response.text[:200]}"
+    except requests.RequestException as exc:
+        return f"download interrupted: {exc}"
+    finally:
+        response.close()
+    if not _is_outage(response.status_code):
+        raise RuntimeError(f"MSA server refused the download of ticket {ticket_id}: {problem}")
+    return problem
+
+
+def _download(ticket_id: str, destination: Path, user_agent: str, wait_seconds: float) -> None:
+    """Fetch a finished ticket's alignments and unpack them beside it, waiting out an outage.
+
+    Args:
+        ticket_id (str): The finished ticket.
+        destination (Path): Directory to unpack into.
+        user_agent (str): Identifies the caller to the server.
+        wait_seconds (float): How long an outage may be waited out before giving up.
+
+    Raises:
+        RuntimeError: If the server refused the download, or an outage outlasted ``wait_seconds``.
+    """
     destination.mkdir(parents=True, exist_ok=True)
-    with archive.open("wb") as handle:
-        for block in response.iter_content(chunk_size=1 << 20):
-            handle.write(block)
+    archive = destination / "out.tar.gz"
+    give_up = time.monotonic() + wait_seconds
+    while (problem := _fetch_archive(ticket_id, archive, user_agent)) is not None:
+        if time.monotonic() > give_up:
+            raise RuntimeError(f"MSA server unreachable for {_duration(wait_seconds)} while downloading: {problem}")
+        _sleep_with_jitter(_POLL_INTERVAL_SECONDS)
     with tarfile.open(archive) as tar:
         # filter="data" refuses members that would write outside the destination directory.
         tar.extractall(destination, filter="data")
@@ -278,16 +297,14 @@ def run_remote_msa_search(
 
     def submit() -> tuple[dict[str, Any], str | None]:
         reply = _submit(sequences, mode, use_pairing, agent)
-        issued: str | None = reply.get("id")
-        if issued and reply.get("status") in _LIVE_STATUSES:
-            remember(key, issued)
-        return reply, issued
+        return reply, reply.get("id")
 
     started = last_readable = time.monotonic()
     ticket_id = recall(key)
     # A recorded ticket is unconfirmed until the server answers it with a live status. Until then,
     # ERROR or UNKNOWN means it expired, not that the search failed.
     unconfirmed = ticket_id is not None
+    recorded = ticket_id
     if ticket_id:
         status = _poll(ticket_id, agent)
     else:
@@ -302,6 +319,10 @@ def run_remote_msa_search(
         now = time.monotonic()
         if state in _LIVE_STATUSES:
             unconfirmed = False
+            # Only a ticket the server holds work for is worth resuming.
+            if ticket_id is not None and ticket_id != recorded:
+                remember(key, ticket_id)
+                recorded = ticket_id
         if state == "UNKNOWN":
             unknown_since = now if unknown_since is None else unknown_since
         elif state != _UNREACHABLE:
@@ -310,7 +331,12 @@ def run_remote_msa_search(
             (unconfirmed and state in {"ERROR", "UNKNOWN"})
             or (unknown_since is not None and now - unknown_since > _LOST_TICKET_SECONDS)
         )
-        if not lost and state not in _WAITING_STATUSES:
+        if lost:
+            logger.info("MSA ticket %s answered %s; submitting the search again", ticket_id, state)
+            status, ticket_id = submit()
+            unconfirmed, running_since, unknown_since = False, None, None
+            continue
+        if state not in _WAITING_STATUSES:
             break
         if state == _UNREACHABLE:
             if now - last_readable > _UNREACHABLE_LIMIT_SECONDS:
@@ -331,12 +357,10 @@ def run_remote_msa_search(
             logger.update_status(f"MSA search {state.lower()} at ColabFold, {_duration(now - started)}")  # type: ignore[attr-defined]
             reported = (state, now)
         _sleep_with_jitter(_RATE_LIMIT_INTERVAL_SECONDS if state in _RATE_LIMITED_STATUSES else _POLL_INTERVAL_SECONDS)
-        # A lost ticket, rate limiting and maintenance leave no work queued, so the search is resubmitted.
-        if lost or state in _RATE_LIMITED_STATUSES or ticket_id is None:
-            if lost:
-                logger.info("MSA ticket %s answered %s; submitting the search again", ticket_id, state)
+        # Rate limiting and maintenance refuse the work outright, so the search is resubmitted.
+        if state in _RATE_LIMITED_STATUSES or ticket_id is None:
             status, ticket_id = submit()
-            unconfirmed, running_since, unknown_since = False, None, None
+            running_since, unknown_since = None, None
         else:
             status = _poll(ticket_id, agent)
 
@@ -348,6 +372,10 @@ def run_remote_msa_search(
         raise RuntimeError(f"MSA server reported COMPLETE for a {mode} search without issuing a ticket")
 
     logger.update_status("Downloading MSAs")  # type: ignore[attr-defined]
-    _download(ticket_id, destination, agent)
+    # The download is part of the caller's wait, so an outage during it is waited out only as long as that allows.
+    wait = _UNREACHABLE_LIMIT_SECONDS
+    if timeout is not None:
+        wait = max(min(wait, timeout - (time.monotonic() - started)), 0.0)
+    _download(ticket_id, destination, agent, wait)
     logger.debug("Remote MSA search finished: %d sequence(s), mode %s", len(sequences), mode)
     return destination

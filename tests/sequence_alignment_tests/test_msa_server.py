@@ -29,6 +29,7 @@ class _Reply:
         self._body = body
         self.text = str(payload or body.decode(errors="replace"))
         self.status_code = status_code
+        self.closed = False
 
     def json(self) -> dict[str, Any]:
         """Return the scripted payload, or refuse as an unreadable reply would."""
@@ -39,6 +40,19 @@ class _Reply:
     def iter_content(self, chunk_size: int = 0) -> Any:
         """Yield the archive body."""
         yield self._body
+
+    def close(self) -> None:
+        """Release the connection."""
+        self.closed = True
+
+
+class _DroppedStream(_Reply):
+    """A download whose connection drops partway through the archive."""
+
+    def iter_content(self, chunk_size: int = 0) -> Any:
+        """Yield part of the archive, then fail as a dropped connection does."""
+        yield b"partial"
+        raise requests.exceptions.ChunkedEncodingError("connection broken")
 
 
 def _tar_bytes(name: str = "uniref.a3m", content: bytes = b">101\nMKT\n") -> bytes:
@@ -176,11 +190,14 @@ def test_bad_input_fails_at_once_rather_than_being_retried(transport, tmp_path):
     assert len(transport["calls"]) == 1, "one round trip, not several"
 
 
-def test_an_outage_page_is_waited_out_not_failed(transport, tmp_path):
-    """A gateway page instead of JSON means the server is briefly down, not that the search failed."""
-    transport["replies"].extend(
-        [_Reply(status_code=502), _Reply({"status": "COMPLETE", "id": "t"}), _Reply(body=_tar_bytes())]
-    )
+@pytest.mark.parametrize(
+    "outage",
+    [_Reply(status_code=502), _Reply({"message": "Service Unavailable"}, status_code=503)],
+    ids=["html-page", "proxy-json"],
+)
+def test_an_outage_page_is_waited_out_not_failed(transport, tmp_path, outage):
+    """A gateway page instead of a status means the server is briefly down, not that the search failed."""
+    transport["replies"].extend([outage, _Reply({"status": "COMPLETE", "id": "t"}), _Reply(body=_tar_bytes())])
 
     msa_server.run_remote_msa_search(["MKT"], tmp_path / "q")
 
@@ -370,14 +387,15 @@ def test_a_ticket_the_server_stops_knowing_is_searched_afresh(monkeypatch, clock
     assert polls[-1] == "new"
 
 
-def test_only_a_ticket_the_server_took_is_recorded(transport, tmp_path):
-    """A rate-limited submission's id names no queued work, so resuming it would only cost a poll."""
+def test_a_ticket_is_recorded_once_the_server_holds_work_for_it(transport, tmp_path):
+    """A rate-limited submission's id names no queued work; a ticket answered live is worth resuming."""
     from proto_tools.utils.resumable import resume_scope
 
     store = _Store()
     transport["replies"].extend(
         [
             _Reply({"status": "RATELIMIT", "id": "first"}),
+            _Reply({"status": "UNKNOWN", "id": "second"}),
             _Reply({"status": "PENDING", "id": "second"}),
             _Reply({"status": "COMPLETE", "id": "second"}),
             _Reply(body=_tar_bytes()),
@@ -421,15 +439,15 @@ def test_a_different_search_does_not_resume_another_ones_ticket(transport, tmp_p
     assert transport["calls"][0][0] == "POST"
 
 
-def test_an_outage_during_the_download_is_waited_out(transport, tmp_path):
+@pytest.mark.parametrize("outage", [_Reply(status_code=502), _DroppedStream()], ids=["outage-page", "dropped-stream"])
+def test_an_outage_during_the_download_is_waited_out(transport, tmp_path, outage):
     """The search is done; a brief outage must not throw its result away."""
-    transport["replies"].extend(
-        [_Reply({"status": "COMPLETE", "id": "t"}), _Reply(status_code=502), _Reply(body=_tar_bytes())]
-    )
+    transport["replies"].extend([_Reply({"status": "COMPLETE", "id": "t"}), outage, _Reply(body=_tar_bytes())])
 
     out = msa_server.run_remote_msa_search(["MKT"], tmp_path / "q")
 
     assert (out / "uniref.a3m").exists()
+    assert outage.closed, "the failed attempt's connection is released before retrying"
 
 
 def test_a_refused_download_fails_with_the_servers_reason(transport, tmp_path):
