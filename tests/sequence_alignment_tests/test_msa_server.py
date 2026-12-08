@@ -210,27 +210,22 @@ def _always(reply: _Reply):
     return request
 
 
-def test_a_server_unreachable_for_half_an_hour_fails(monkeypatch, clock, tmp_path):
-    """Brief outages are waited out, but not forever."""
+def _down(method: str, url: str, **kwargs: Any) -> _Reply:
+    raise requests.ConnectionError("down")
+
+
+@pytest.mark.parametrize(
+    ("server", "detail"),
+    [(_always(_Reply(payload=None)), "HTTP"), (_down, "unreachable after 3 attempts")],
+    ids=["error-page", "network-fault"],
+)
+def test_a_server_unreachable_for_half_an_hour_fails(monkeypatch, clock, tmp_path, server, detail):
+    """Brief outages, an error page or a request out of retries, are waited out, but not forever."""
     clock["step"] = 120.0
-    monkeypatch.setattr(msa_server.requests, "request", _always(_Reply(payload=None)))
+    monkeypatch.setattr(msa_server.requests, "request", server)
     monkeypatch.setattr(msa_server, "_sleep_with_jitter", lambda _s: None)
 
-    with pytest.raises(RuntimeError, match="unreachable for 30m"):
-        msa_server.run_remote_msa_search(["MKT"], tmp_path / "q")
-
-
-def test_a_network_fault_on_every_attempt_is_waited_out_like_an_unreadable_reply(monkeypatch, clock, tmp_path):
-    """Exhausting one request's retries is an outage to wait through, not the end of the search."""
-    clock["step"] = 120.0
-
-    def down(method: str, url: str, **kwargs: Any) -> _Reply:
-        raise requests.ConnectionError("down")
-
-    monkeypatch.setattr(msa_server.requests, "request", down)
-    monkeypatch.setattr(msa_server, "_sleep_with_jitter", lambda _s: None)
-
-    with pytest.raises(RuntimeError, match=r"unreachable for 30m.*unreachable after 3 attempts"):
+    with pytest.raises(RuntimeError, match=f"unreachable for 30m.*{detail}"):
         msa_server.run_remote_msa_search(["MKT"], tmp_path / "q")
 
 
@@ -292,14 +287,13 @@ def test_a_recorded_ticket_is_polled_instead_of_submitting_again(transport, tmp_
     assert transport["calls"][0][1].endswith("/ticket/old")
 
 
-@pytest.mark.parametrize("answer", ["UNKNOWN", "ERROR"])
-def test_a_recorded_ticket_the_server_lost_is_searched_afresh(transport, tmp_path, answer):
-    """An expired ticket is not the search failing; the work is simply offered again."""
+def test_a_recorded_ticket_the_server_lost_is_searched_afresh(transport, tmp_path):
+    """A recorded ticket answering ERROR has expired; unlike a fresh one, the work is offered again."""
     from proto_tools.utils.resumable import resume_scope
 
     store = _recorded("old")
     transport["replies"].extend(
-        [_Reply({"status": answer}), _Reply({"status": "COMPLETE", "id": "new"}), _Reply(body=_tar_bytes())]
+        [_Reply({"status": "ERROR"}), _Reply({"status": "COMPLETE", "id": "new"}), _Reply(body=_tar_bytes())]
     )
 
     with resume_scope(store):

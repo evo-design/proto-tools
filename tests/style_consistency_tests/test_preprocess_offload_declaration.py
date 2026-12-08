@@ -17,19 +17,11 @@ _SPECS = ToolRegistry.list_all()
 _OFFLOADABLE = [
     spec for spec in _SPECS if spec.config_model.preprocess_offload_reason is not BaseConfig.preprocess_offload_reason
 ]
-# Preprocessing here calls a model (masking scores) or a tool environment (pyrosetta pre-relax),
-# neither of which a host has before the tool's container starts.
-_NEEDS_THE_TOOL = ("proto_tools.tools.masked_models", "proto_tools.tools.structure_scoring.pyrosetta")
 
 
 def _defining(cls: type, name: str) -> type:
     """The class in ``cls``'s MRO whose body defines ``name``."""
     return next(base for base in cls.__mro__ if name in vars(base))
-
-
-_NEEDING_THE_TOOL = [
-    s for s in _SPECS if _defining(s.config_model, "preprocess").__module__.startswith(_NEEDS_THE_TOOL)
-]
 
 
 @pytest.mark.parametrize("spec", _OFFLOADABLE, ids=lambda s: s.key)
@@ -49,15 +41,13 @@ def test_no_config_offloads_preprocessing_it_did_not_declare(spec):
     )
 
 
-@pytest.mark.parametrize("spec", _NEEDING_THE_TOOL, ids=lambda s: s.key)
-def test_preprocessing_that_needs_the_tool_is_never_offloaded(spec):
-    assert spec not in _OFFLOADABLE
-
-
 def test_the_msa_searching_tools_are_the_ones_that_offload():
-    """Every predictor that searches MSAs declares it, so none waits on ColabFold on a GPU."""
+    """Exactly the MSA-searching tools declare it.
+
+    None of them waits on ColabFold on a GPU, and no preprocessing that calls a model or a tool
+    environment (masking scores, pyrosetta pre-relax) is offloaded.
+    """
     assert _OFFLOADABLE, "no tool declares an offload reason; the declaration is not being read"
-    assert _NEEDING_THE_TOOL, "the model- and env-backed preprocessing moved; update _NEEDS_THE_TOOL"
     searching = {spec.key for spec in _SPECS if "msa_search_config" in spec.config_model.model_fields}
     assert {spec.key for spec in _OFFLOADABLE} == searching
 
