@@ -47,8 +47,7 @@ Grouping several services into one app is how tools sharing a model and environm
 share an image and a warm container. Splitting them would mean paying for the same
 weights twice. In-process tools that compute need only proto-tools, so one service,
 `InProcessService` in `proto-tools-in-process`, serves all of them (see
-`tool-environments.md`). The same app holds `PreprocessService`, which needs the same image (see
-"Preprocessing ahead of the GPU").
+`tool-environments.md`). The same app also holds `PreprocessService`.
 
 ## App entrypoints
 
@@ -243,10 +242,8 @@ shape. The first registered middleware is outermost, and `CallContext.tool_key` 
 Both are process-wide. Register during import, from whatever module defines the deployment's
 entry point — registration is not synchronized. Nothing registers by default.
 
-`PreprocessService.run` is the one exception, and the guard test accepts it:
-`run_preprocess_call` applies the payload hooks to copies of the mappings it preprocesses, then
-hands the originals to a GPU method that goes through `run_tool_call` as usual. So payload hooks
-run twice for a preprocessed call, once per container, and middleware sees it once, on the GPU.
+`PreprocessService.run` is the one exception. It goes through `run_preprocess_call`, so payload
+hooks run once in each container and middleware runs only on the GPU.
 
 Payload hooks run before the progress context opens, so a slow hook shows no
 progress on the caller's spinner. Middleware must return a result. If it
@@ -315,49 +312,16 @@ substitution changes results and therefore logs a warning rather than passing si
 
 ## Preprocessing ahead of the GPU
 
-A hosted MSA predictor's `preprocess` waits on the ColabFold server, which can take an hour, and
-inside the GPU container that hour is billed as GPU. For those calls the CPU class
-`PreprocessService` (in `proto-tools-in-process`) runs `preprocess`, spawns the tool's GPU call
-with the prepared inputs, returns the GPU call's id and exits. The caller waits on the GPU call.
-The SDK's `device="modal"` never takes this path, since it preprocesses on the caller.
+A hosted MSA predictor waits on the ColabFold server during `preprocess`, which can take an hour of
+GPU time. For calls that will search, the CPU class `PreprocessService` runs `preprocess`, starts
+the tool's GPU call with the prepared inputs, and exits. The caller then waits on the GPU call.
+The SDK's `device="modal"` path is unchanged, since it preprocesses on the caller.
 
-`proto_tools/modal/preprocess.py` decides which calls take it. A table maps each class that
-defines `preprocess` to the input fields its preprocessing produces
-(`MSAStructurePredictionConfig` and `BioEmuConfig`, both `msas`). The lookup keys on the class
-that defines `preprocess`, not `isinstance`, so a subclass with its own `preprocess` is not
-offloaded. `offload_reason` is set only when the call would actually search: no MSAs supplied,
-`use_msa` on, and a protein chain. A test runs every tool's real `preprocess` to hold that.
-
-`proto_tools/modal/handoff.py` is the protocol, over one Modal Dict, `proto-tools-handoffs`, in the
-workspace running the call. Everything is keyed on the CPU call's id, `k`:
-
-- `k` is the claim, written first-writer-wins, so only one attempt ever spawns the GPU call.
-- `k:gpu` records the GPU call and when it started. The CPU stage and the GPU call both write it,
-  first-writer-wins. If the spawn raised, it records that whether a GPU call exists is unknown.
-- `k:cancel` is a host's cancel. Cancelling the CPU call never reaches the GPU call, so the GPU
-  call checks this flag before it runs and the CPU stage checks it after it spawns.
-- `k:attempts` counts CPU attempts. Modal reruns a crashed input about eight times under the same
-  call id whatever the retry policy, so the service has `retries=0` and caps attempts at two.
-- `k:ticket:*` holds the ColabFold ticket, so a rerun resumes the same search.
-
-A rerun that finds the claim taken never preprocesses again. It adopts the recorded GPU call, or
-waits fifteen minutes for one. The CPU stage never raises. It returns either
-`{"_proto_handoff": {"gpu_call_id", "at"}}` or `{"_proto_handoff_outcome": {"kind", "message"}}`,
-where the kind is `cancelled`, `crashed`, `preprocess_failed` or `spawn_unknown`. The client turns
-each kind into its own error; `preprocess_failed` is a tool failure, the rest are setup failures.
-A Dict error is logged and read as the case that lets the call proceed.
-
-The GPU call receives the caller's mappings as they arrived, with only the table's fields
-replaced and `preprocess_completed` and `handoff` set in the transport envelope. Its progress
-partition is the caller's, and the CPU stage sends no end sentinel, so the caller's tailer reads
-both stages as one stream. Without `PreprocessService` deployed, `dispatch_preprocessed_to_modal`
-runs the call the old way, preprocessing on the GPU. The MCP's `deploy_tool` deploys
-`proto-tools-in-process` beside an offloadable tool when the service is missing.
-
-`PreprocessService`'s fingerprint manifest records every offloadable tool, since it parses their
-inputs and configs. Compare it on `schema_hash` only. Its code and environment hashes are the GPU
-stage's, so a predictor's CUDA or model change would otherwise read as drift in a service that
-runs neither.
+- `proto_tools/modal/preprocess.py` decides which calls offload.
+- `proto_tools/modal/handoff.py` is the hand-off protocol. Its docstring describes it in full.
+- Without `PreprocessService` deployed, the call preprocesses on the GPU as before.
+- `PreprocessService`'s fingerprint manifest holds the GPU stage's hashes, so compare it on
+  `schema_hash` only.
 
 ## Credentials
 
@@ -426,8 +390,8 @@ Deployment reads nine optional environment variables from the process running it
 
 Each service picks a wall from `TIER_SECONDS` in `proto_tools/modal/manifest.py` rather than
 carrying its own number, so the fleet runs on six understood budgets: `fast` (10 min),
-`medium` (30 min), `long` (1 hour), `extended` (4 hours), `preprocess` (12 hours, CPU waiting on a
-remote service ahead of a GPU stage), `batch` (24 hours).
+`medium` (30 min), `long` (1 hour), `extended` (4 hours), `preprocess` (12 hours),
+`batch` (24 hours).
 
 The tiers are deliberately generous. A wall covers the slowest input a tool accepts, under the
 slowest config it accepts, on a cold container, and per-item cost varies by orders of magnitude
