@@ -184,6 +184,7 @@ def container_progress(
     level: int = logging.INFO,
     logger_name: str = "proto_tools",
     interval: float = FLUSH_INTERVAL_SECONDS,
+    send_end: bool = True,
 ) -> Iterator[None]:
     """Stream ``logging`` output to ``partition`` for the duration of the block.
 
@@ -200,6 +201,8 @@ def container_progress(
         level (int): Minimum level captured.
         logger_name (str): Logger to attach to, scoped so unrelated framework output stays out.
         interval (float): Seconds between flushes.
+        send_end (bool): Write the end sentinel on exit. A stage that hands the call on to another
+            container leaves it to that one, so the caller's tailer keeps reading.
     """
     if not partition:
         yield
@@ -217,7 +220,9 @@ def container_progress(
     finally:
         target.removeHandler(handler)
         target.setLevel(prior_level)
-        threading.Thread(target=drainer.close, daemon=True, name=f"{drainer.name}-close").start()
+        threading.Thread(
+            target=drainer.close, kwargs={"send_end": send_end}, daemon=True, name=f"{drainer.name}-close"
+        ).start()
 
 
 # ============================================================================

@@ -50,6 +50,14 @@ turning a clear failure into a stranger one.
 Repos that vendor proto-tools as a submodule, such as proto-train, add a second
 way for this to drift, since the pin moves between their branches.
 
+Delete any `standalone_helpers/`, `standalone_helpers.sh` or `standalone_helpers.py`
+found inside a toolkit's `standalone/` directory (or under `build/lib/`). They are
+gitignored copies from when helpers were copied per toolkit, and they go stale. Workers
+now get the helpers on `PYTHONPATH` from `proto_tools/utils/standalone_helpers_source/`.
+A copy is removed only when its toolkit next runs, so copies for unused toolkits linger
+and fail `test_vocabulary_consistency`. Remove them all with
+`find . -path "*/standalone/standalone_helpers*" -prune -exec rm -rf {} +`.
+
 Never treat a triggered environment rebuild as a cost or a risk when weighing a
 change. Editing `setup.sh`, `requirements.txt` or anything else in the env
 fingerprint rebuilds that tool's environment, and that is intended. Do not

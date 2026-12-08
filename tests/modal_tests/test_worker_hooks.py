@@ -168,7 +168,10 @@ def test_a_raising_middleware_propagates() -> None:
 
 
 def test_no_service_bypasses_the_hook_point() -> None:
-    """Every service method must dispatch through ``run_tool_call``.
+    """Every service method must dispatch through ``run_tool_call``, or ``run_preprocess_call``.
+
+    ``run_preprocess_call`` applies the hooks to the copies it preprocesses, and hands the call on
+    to a GPU method that dispatches through ``run_tool_call`` in turn.
 
     Asserted positively rather than by banning ``dispatch_tool_call``: calling the run function
     or the envelope directly bypasses hooks just as effectively, and a bypass shows up as a tool
@@ -194,7 +197,7 @@ def test_no_service_bypasses_the_hook_point() -> None:
                 for inner in ast.walk(node)
                 if isinstance(inner, ast.Call)
             }
-            if "run_tool_call" not in called:
+            if not called & {"run_tool_call", "run_preprocess_call"}:
                 offenders.append(f"{path.relative_to(modal_root)}:{node.lineno} ({node.name})")
 
     assert checked, "found no service methods to check — the scan itself is broken"

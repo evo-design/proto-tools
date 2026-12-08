@@ -1,5 +1,6 @@
 """Shared utilities for Modal deployment services."""
 
+import copy
 import logging
 import os
 import time
@@ -9,11 +10,13 @@ from typing import Any
 
 import modal
 
+from proto_tools.modal import handoff
 from proto_tools.modal.app import secrets_env
 from proto_tools.modal.hooks import CallContext, apply_payload_hooks, load_plugins, plugin_env, run_with_middleware
 from proto_tools.modal.progress import container_progress
-from proto_tools.utils.base_config import BaseConfig
+from proto_tools.utils.base_config import INTERNAL_STATE_KEY, BaseConfig, run_preprocess
 from proto_tools.utils.outage import outage_checks_skipped
+from proto_tools.utils.resumable import resume_scope
 from proto_tools.utils.tool_io import BaseToolInput, BaseToolOutput, MissingAssetError
 
 _utils_logger = logging.getLogger(__name__)
@@ -283,6 +286,14 @@ def dispatch_tool_call(
     for config in configs:
         config.timeout = None
 
+    # A call preprocessed in another container checks it was not cancelled meanwhile, since
+    # cancelling that container never reaches this one.
+    key = next((config._handoff_key for config in configs if config._handoff_key), None)
+    if key is not None:
+        store = modal.Dict.from_name(handoff.HANDOFF_DICT)
+        if not handoff.record_gpu_start(store, key, modal.current_function_call_id() or ""):
+            return handoff.outcome("cancelled", "The run was cancelled before the GPU stage started.")
+
     partition = next((config._progress_partition for config in configs if config._progress_partition), None)
     level = next((config._progress_level for config in configs if config._progress_partition), logging.INFO)
     # The entry point that sent this call already checked it against declared outages, with the
@@ -323,6 +334,83 @@ def run_tool_call(
     load_plugins()
     apply_payload_hooks(input_dict, config_dict)
     return dispatch_tool_call(run_fn, input_model(**input_dict), config_model(**config_dict), instance=instance)
+
+
+def run_preprocess_call(
+    tool_key: str, input_dict: dict[str, Any], config_dict: dict[str, Any], target: dict[str, Any]
+) -> dict[str, Any]:
+    """Preprocess one call on this CPU container, then hand it to the tool's GPU call.
+
+    The CPU half of :mod:`proto_tools.modal.handoff`. Returns the hand-off marker or an outcome,
+    never raises, and never preprocesses a call twice: a rerun after the claim adopts what the
+    earlier attempt started.
+
+    Payload hooks run here on copies, because preprocessing needs the inputs they stage, but the
+    GPU call receives the caller's mappings as they arrived, with only the preprocessed fields
+    replaced. Its own hooks then run once, as they do for any call, and the config never passes
+    through a hook twice.
+
+    Args:
+        tool_key (str): Registry key of the tool.
+        input_dict (dict[str, Any]): Raw input mapping as received from the caller.
+        config_dict (dict[str, Any]): Raw config mapping, in the transport encoding.
+        target (dict[str, Any]): The GPU method: ``app``, ``service``, ``method``, and optionally
+            ``scaledown_window``, matching the caller's own binding so both share one pool.
+
+    Returns:
+        dict[str, Any]: ``{handoff.HANDOFF: ...}`` or ``{handoff.OUTCOME: ...}``.
+    """
+    from proto_tools.modal.preprocess import offloaded_fields
+    from proto_tools.tools import ToolRegistry
+
+    k = modal.current_function_call_id() or ""
+    store = modal.Dict.from_name(handoff.HANDOFF_DICT, create_if_missing=True)
+    if handoff.claimed(store, k) is not None:
+        return handoff.adopt(store, k)
+    attempts = handoff.begin_attempt(store, k)
+    if attempts > handoff.MAX_ATTEMPTS:
+        return handoff.outcome(
+            "crashed",
+            f"Preprocessing crashed on {attempts - 1} attempts, most likely out of memory or on a "
+            f"preempted host; the GPU stage never started.",
+        )
+
+    try:
+        spec = ToolRegistry.get(tool_key)
+        fields = offloaded_fields(spec.config_model)
+        if fields is None:
+            raise ValueError(f"{tool_key} does not preprocess ahead of its GPU stage")
+        mark_hosted_env()
+        load_plugins()
+        staged_inputs, staged_config = copy.deepcopy(input_dict), copy.deepcopy(config_dict)
+        apply_payload_hooks(staged_inputs, staged_config)
+        inputs, config = spec.input_model(**staged_inputs), spec.config_model(**staged_config)
+        if not isinstance(config, BaseConfig):
+            raise TypeError(f"{tool_key} does not take proto-tools inputs and config")
+        # The class timeout is Modal's outer wall, as on the GPU.
+        config.timeout = None
+        with (
+            container_progress(config._progress_partition, level=config._progress_level, send_end=False),
+            resume_scope(handoff.DictStore(store, f"{k}:ticket:")),
+            outage_checks_skipped(),
+        ):
+            prepared, _ = run_preprocess(config, inputs)
+    except Exception as exc:
+        _utils_logger.warning("Preprocessing %s failed", tool_key, exc_info=True)
+        return handoff.outcome("preprocess_failed", f"{type(exc).__name__}: {exc}")
+
+    gpu_inputs = {**input_dict, **prepared.model_dump(mode="json", include=set(fields))}
+    internal = {**(config_dict.get(INTERNAL_STATE_KEY) or {}), "preprocess_completed": True, "handoff": k}
+    gpu_config = {**config_dict, INTERNAL_STATE_KEY: internal}
+
+    def spawn() -> tuple[str, Callable[[], None]]:
+        service = modal.Cls.from_name(target["app"], target["service"])
+        if target.get("scaledown_window") is not None:
+            service = service.with_options(scaledown_window=target["scaledown_window"])
+        call = getattr(service(), target["method"]).spawn(input_dict=gpu_inputs, config_dict=gpu_config)
+        return call.object_id, call.cancel
+
+    return handoff.hand_off(store, k, spawn)
 
 
 def apply_standalone_overrides(image: modal.Image, tool: str, source_dir: Path | str) -> modal.Image:

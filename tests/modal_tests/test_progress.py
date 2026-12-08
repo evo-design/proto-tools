@@ -211,6 +211,21 @@ def test_container_progress_returns_without_waiting_on_the_stream_to_close(monke
     assert queue.singles == [({"c": None, "t": "end"}, "p1")]
 
 
+def test_a_stage_that_hands_the_call_on_flushes_but_sends_no_end(monkeypatch):
+    """The CPU stage of a preprocessed call is not its end; the GPU call's sentinel is."""
+    queue = FakeQueue()
+    monkeypatch.setattr("proto_tools.modal.progress.open_progress_queue", lambda: queue)
+    earlier = set(threading.enumerate())
+    with container_progress("p1", level=logging.INFO, send_end=False):
+        logging.getLogger("proto_tools.t").info("searching MSAs")
+
+    # The closer may already be done: nothing here slows the queue down.
+    for closer in (thread for thread in set(threading.enumerate()) - earlier if thread.name.endswith("-close")):
+        closer.join(timeout=5.0)
+    assert [record["m"] for record in queue.records()] == ["searching MSAs"]
+    assert queue.singles == []
+
+
 # ============================================================================
 # The tailer terminates
 # ============================================================================

@@ -43,9 +43,9 @@ def test_an_unprepared_config_says_so(models):
 
 
 def test_the_client_dispatches_with_the_transport_encoding():
-    """Both dispatch forms send what ``to_transport_dict`` produces, not a plain dump.
+    """Every dispatch form sends what ``to_transport_dict`` produces, not a plain dump.
 
-    Checks the two functions rather than counting occurrences of a literal, since the batch form
+    Checks the functions rather than counting occurrences of a literal, since the batch form
     serializes inside a comprehension and its spelling changes with the surrounding code.
     """
     import inspect
@@ -53,7 +53,8 @@ def test_the_client_dispatches_with_the_transport_encoding():
 
     from proto_tools.modal import client
 
-    for fn in (client.dispatch_to_modal, client.dispatch_batch_to_modal):
+    # dispatch_to_modal sends through _run_on, which the preprocessed form falls back to.
+    for fn in (client._run_on, client.dispatch_batch_to_modal, client.dispatch_preprocessed_to_modal):
         body = inspect.getsource(fn)
         assert "to_transport_dict(" in body, f"{fn.__name__} must carry framework state"
         # Only a *config* dumped this way is the regression; inputs are dumped plainly on purpose.

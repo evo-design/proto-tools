@@ -753,10 +753,13 @@ def _dispatch(
         cfg.device = local_device
         return spec.function(payload, cfg), "local"
 
-    from proto_tools.modal.client import dispatch_to_modal
+    from proto_tools.modal.client import dispatch_preprocessed_to_modal, dispatch_to_modal
+    from proto_tools.modal.preprocess import offload_reason
 
+    # A call that would wait on a remote service before its GPU starts waits on a CPU container.
+    dispatch = dispatch_preprocessed_to_modal if offload_reason(cfg, payload) else dispatch_to_modal
     return (
-        dispatch_to_modal(
+        dispatch(
             tool_key,
             payload,
             cfg,
@@ -930,7 +933,9 @@ async def deploy_tool(
     Approval is the caller's to obtain -- this runs the deploy and reports phases
     through ``report``. One app per call, and the environment is required rather
     than taken from the ambient one, so a deploy cannot land somewhere the caller
-    did not name.
+    did not name. The exception is a tool that preprocesses ahead of its GPU stage: when
+    ``PreprocessService`` is not yet deployed there, its app is deployed too, and a failure to
+    deploy it leaves the tool working, preprocessing on its GPU, with a ``warning`` saying so.
 
     Args:
         tool_key (str): Tool whose serving app to deploy.
@@ -981,7 +986,50 @@ async def deploy_tool(
         )
         if not ok:
             return {"ok": False, "app": app, "error": "deploy failed", "build_output": _log_tail(Path(logs))}
-    return {"ok": True, "app": app, "environment": environment, "tool_key": tool_key}
+    result: dict[str, Any] = {"ok": True, "app": app, "environment": environment, "tool_key": tool_key}
+
+    from proto_tools.modal.manifest import get_app_name_for_service
+    from proto_tools.modal.preprocess import offloadable_tool_keys
+
+    preprocess_app = get_app_name_for_service("PreprocessService")
+    if tool_key not in offloadable_tool_keys() or app == preprocess_app:
+        return result
+    if await asyncio.to_thread(_preprocess_service_deployed, environment, client, tokens):
+        return result
+    await report(f"deploying {preprocess_app} to {environment}, so MSA searches wait on a CPU")
+    with tempfile.TemporaryDirectory(prefix="proto-tools-deploy-log-") as logs:
+        ok = await asyncio.to_thread(
+            deploy_app, preprocess_app, environment, emit, tokens=tokens, client=client, log_dir=Path(logs)
+        )
+    if not ok:
+        result["warning"] = (
+            f"{tool_key} is deployed, but {preprocess_app} failed to deploy, so its MSA searches run on "
+            f"its GPU container. Redeploy {tool_key} to retry."
+        )
+    return result
+
+
+def _preprocess_service_deployed(environment: str, client: Any | None, tokens: ModalTokens | None) -> bool:
+    """Whether ``PreprocessService`` resolves in ``environment``. A failed check reads as deployed.
+
+    An older deployment of its app predates the service, so the service is looked up rather than
+    the app. A check that fails for any reason other than absence must not set off a deploy.
+    Opens a client from ``tokens`` when none is given; it blocks, so call this off the event loop.
+    """
+    import modal
+
+    from proto_tools.modal.manifest import get_app_name_for_service
+
+    app = get_app_name_for_service("PreprocessService")
+    try:
+        if client is None and tokens is not None:
+            client = tokens.client()
+        modal.Cls.from_name(app, "PreprocessService", environment_name=environment, client=client).hydrate()
+    except modal.exception.NotFoundError:
+        return False
+    except Exception:
+        logger.warning("Could not check for PreprocessService in %s", environment, exc_info=True)
+    return True
 
 
 #: Lines of build output returned when a deploy fails. Enough for the traceback Modal ends on,

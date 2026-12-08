@@ -47,7 +47,7 @@ Grouping several services into one app is how tools sharing a model and environm
 share an image and a warm container. Splitting them would mean paying for the same
 weights twice. In-process tools that compute need only proto-tools, so one service,
 `InProcessService` in `proto-tools-in-process`, serves all of them (see
-`tool-environments.md`).
+`tool-environments.md`). The same app also holds `PreprocessService`.
 
 ## App entrypoints
 
@@ -242,6 +242,9 @@ shape. The first registered middleware is outermost, and `CallContext.tool_key` 
 Both are process-wide. Register during import, from whatever module defines the deployment's
 entry point — registration is not synchronized. Nothing registers by default.
 
+`PreprocessService.run` is the one exception. It goes through `run_preprocess_call`, so payload
+hooks run once in each container and middleware runs only on the GPU.
+
 Payload hooks run before the progress context opens, so a slow hook shows no
 progress on the caller's spinner. Middleware must return a result. If it
 forgets to return, the call raises `TypeError` rather than sending `None`
@@ -306,6 +309,19 @@ has a local search rewritten to the remote API, because a hosted container canno
 `uniref30-2302`. The rule lives in `proto_tools/utils/base_config.py`, not in tool files,
 and keys on the field, so a new MSA-searching tool is covered without an override. The
 substitution changes results and therefore logs a warning rather than passing silently.
+
+## Preprocessing ahead of the GPU
+
+A hosted MSA predictor waits on the ColabFold server during `preprocess`, which can take an hour of
+GPU time. For calls that will search, the CPU class `PreprocessService` runs `preprocess`, starts
+the tool's GPU call with the prepared inputs, and exits. The caller then waits on the GPU call.
+The SDK's `device="modal"` path is unchanged, since it preprocesses on the caller.
+
+- `proto_tools/modal/preprocess.py` decides which calls offload.
+- `proto_tools/modal/handoff.py` is the hand-off protocol. Its docstring describes it in full.
+- Without `PreprocessService` deployed, the call preprocesses on the GPU as before.
+- `PreprocessService`'s fingerprint manifest holds the GPU stage's hashes, so compare it on
+  `schema_hash` only.
 
 ## Credentials
 
@@ -373,8 +389,9 @@ Deployment reads nine optional environment variables from the process running it
 ### Container wall tiers
 
 Each service picks a wall from `TIER_SECONDS` in `proto_tools/modal/manifest.py` rather than
-carrying its own number, so the fleet runs on five understood budgets: `fast` (10 min),
-`medium` (30 min), `long` (1 hour), `extended` (4 hours), `batch` (24 hours).
+carrying its own number, so the fleet runs on six understood budgets: `fast` (10 min),
+`medium` (30 min), `long` (1 hour), `extended` (4 hours), `preprocess` (12 hours),
+`batch` (24 hours).
 
 The tiers are deliberately generous. A wall covers the slowest input a tool accepts, under the
 slowest config it accepts, on a cold container, and per-item cost varies by orders of magnitude
