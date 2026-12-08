@@ -2,3 +2,7 @@ github: https://github.com/SynBioHub/synbiohub
 website: https://synbiohub.org/
 organizations:
   - SynBioHub
+services:
+  SynBioHub:
+    - api.synbiohub.org
+    - synbiohub.org

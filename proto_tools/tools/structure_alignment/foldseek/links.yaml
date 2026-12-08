@@ -2,3 +2,6 @@ github: https://github.com/steineggerlab/foldseek
 website: https://search.foldseek.com
 organizations:
   - Steinegger Lab
+services:
+  Foldseek server:
+    - search.foldseek.com

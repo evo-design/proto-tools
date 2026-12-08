@@ -1,3 +1,6 @@
 website: https://www.biorxiv.org/
 organizations:
   - openRxiv
+services:
+  bioRxiv:
+    - api.biorxiv.org

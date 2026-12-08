@@ -1,3 +1,6 @@
 github: https://github.com/google-deepmind/alphamissense
 organizations:
   - Google DeepMind
+services:
+  AlphaFold DB:
+    - alphafold.ebi.ac.uk

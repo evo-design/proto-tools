@@ -2,3 +2,6 @@ github: https://github.com/google-deepmind/alphafold
 organizations:
   - Google DeepMind
   - EMBL-EBI
+services:
+  AlphaFold DB:
+    - alphafold.ebi.ac.uk

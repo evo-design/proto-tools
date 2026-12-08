@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from proto_tools.utils.deadlines import deadline
+from proto_tools.utils.deadlines import DeadlineExceededError, deadline
 from proto_tools.utils.polling import extract_text_status, poll_until_complete
 
 
@@ -210,3 +210,26 @@ def test_poll_until_complete_stops_at_an_earlier_tool_deadline():
     with deadline(0.5), pytest.raises(TimeoutError):
         poll_until_complete(session, "https://example/ticket/abc", poll_interval_seconds=0.2, timeout_seconds=600)
     assert 0.45 <= time.monotonic() - started < 0.8
+
+
+@pytest.mark.parametrize("failing", [True, False], ids=["after-a-5xx-poll", "after-a-pending-poll"])
+def test_a_deadline_is_chained_from_the_poll_that_failed_before_it(failing):
+    """A deadline after a failed poll is raised from that poll's error, so the provider is blamed.
+
+    After a pending poll it has no cause, since the service was only slow.
+    """
+    import requests
+
+    session = MagicMock()
+    response = MagicMock()
+    if failing:
+        response.status_code = 503
+        response.raise_for_status.side_effect = requests.HTTPError("503 Service Unavailable", response=response)
+    else:
+        response.raise_for_status.return_value = None
+        response.json.return_value = {"status": "PENDING"}
+    session.get.return_value = response
+
+    with deadline(0.05), pytest.raises(DeadlineExceededError) as raised:
+        poll_until_complete(session, "https://example/ticket/abc", poll_interval_seconds=1.0, timeout_seconds=None)
+    assert isinstance(raised.value.__cause__, requests.HTTPError) is failing

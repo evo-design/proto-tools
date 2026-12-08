@@ -460,6 +460,22 @@ def test_modal_unavailability_is_actionable(monkeypatch):
     assert "proto-tools deploy" in out["error"]
 
 
+def test_a_provider_failure_names_the_provider(monkeypatch):
+    """A third-party outage says whose it is, so the caller can tell the user the request was fine."""
+    from proto_tools.mcp import tools as impl
+    from proto_tools.utils import ProviderUnavailableError
+
+    def down(*_args, **_kwargs):
+        raise ProviderUnavailableError("Ensembl", "rest.ensembl.org", "it returned a server error (HTTP 500)")
+
+    monkeypatch.setattr(impl, "_dispatch", down)
+    out = impl.run_tool("blast-search", use_example=True, device="local")
+
+    assert out["ok"] is False
+    assert out["provider"] == "Ensembl"
+    assert out["error"].startswith("Ensembl (rest.ensembl.org) is not responding")
+
+
 # --- deploy_tool ------------------------------------------------------------
 
 

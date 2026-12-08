@@ -15,6 +15,7 @@ if TYPE_CHECKING:  # imported for the annotation only; the runtime import stays 
     from proto_tools.modal.deploy import ModalTokens
     from proto_tools.tools.tool_registry import ToolSpec
 from proto_tools.utils.base_config import BaseConfig
+from proto_tools.utils.http_session import ProviderUnavailableError
 from proto_tools.utils.modal_status import credentials_checked, deployed_apps
 from proto_tools.utils.outage import OutageError, active_outage
 
@@ -805,6 +806,9 @@ def run_tool(
     A structure input takes a file path or an http(s) URL where the schema shows an object,
     so chaining one tool's output file into the next never reads it into the call. This is not
     uniform across bulky inputs: an MSA takes its content, and a path is rejected.
+
+    A failure a third-party service caused carries ``provider``, the service's name, so a caller
+    can say the request was not at fault and that retrying later can help.
     """
     from proto_tools.tools import ToolRegistry
 
@@ -865,6 +869,8 @@ def run_tool(
         )
     except _setup_errors(device) as exc:
         return {"ok": False, **_unavailable(str(exc))}
+    except ProviderUnavailableError as exc:
+        return {"ok": False, "error": str(exc), "provider": exc.service}
     except Exception as exc:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 

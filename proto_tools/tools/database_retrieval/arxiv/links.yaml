@@ -2,3 +2,6 @@ github: https://github.com/arXiv
 website: https://arxiv.org/
 organizations:
   - Cornell University
+services:
+  arXiv:
+    - export.arxiv.org

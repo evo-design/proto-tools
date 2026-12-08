@@ -3,3 +3,6 @@ docs: https://docs.genomicintelligence.ai
 api: https://api.genomicintelligence.ai/v1/openapi.json
 organizations:
   - Genomic Intelligence
+services:
+  Genomic Intelligence:
+    - api.genomicintelligence.ai

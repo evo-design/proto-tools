@@ -8,7 +8,7 @@ from typing import Any
 
 import requests
 
-from proto_tools.utils.deadlines import sleep_within_deadline
+from proto_tools.utils.deadlines import DeadlineExceededError, sleep_within_deadline
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +55,17 @@ def extract_text_status(response: requests.Response) -> "tuple[str, str]":
     return text, text
 
 
+def _sleep_after_error(seconds: float, what: str, error: requests.RequestException) -> None:
+    """Wait before the next poll, raising a deadline that ends the wait from the poll's own error.
+
+    The chained error is what tells a provider that was failing apart from one that was only slow.
+    """
+    try:
+        sleep_within_deadline(seconds, what)
+    except DeadlineExceededError as timed_out:
+        raise timed_out from error
+
+
 def poll_until_complete(
     session: requests.Session,
     status_url: str,
@@ -90,6 +101,8 @@ def poll_until_complete(
         ValueError: When the status matches one of ``failure_states``.
         TimeoutError: When ``timeout_seconds`` elapses before a terminal
             state is reached.
+        DeadlineExceededError: When the tool's deadline ends the wait. After a failed
+            poll it is raised from that poll's error.
 
     Note:
         HTTP 4xx errors and malformed URLs raise immediately. Connection errors,
@@ -113,7 +126,7 @@ def poll_until_complete(
                     f"Timeout after {timeout_seconds}s polling {status_url}; last error={exc!r}"
                 ) from exc
             logger.warning("HTTP %s polling %s — retrying after %ss", code, status_url, poll_interval_seconds)
-            sleep_within_deadline(poll_interval_seconds, f"polling {status_url}")
+            _sleep_after_error(poll_interval_seconds, f"polling {status_url}", exc)
             continue
         except (requests.exceptions.InvalidURL, requests.exceptions.MissingSchema, requests.exceptions.URLRequired):
             raise
@@ -125,7 +138,7 @@ def poll_until_complete(
             logger.warning(
                 "Transient error polling %s: %r — retrying after %ss", status_url, exc, poll_interval_seconds
             )
-            sleep_within_deadline(poll_interval_seconds, f"polling {status_url}")
+            _sleep_after_error(poll_interval_seconds, f"polling {status_url}", exc)
             continue
 
         # Return the payload on success, or raise if the job failed or took too long.

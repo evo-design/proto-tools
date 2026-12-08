@@ -2,3 +2,6 @@ github: https://github.com/ebi-pf-team/interproscan
 website: https://www.ebi.ac.uk/interpro/
 organizations:
   - EMBL-EBI
+services:
+  EMBL-EBI:
+    - www.ebi.ac.uk

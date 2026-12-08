@@ -1,3 +1,10 @@
 website: https://www.rcsb.org/
 organizations:
   - RCSB
+services:
+  RCSB PDB:
+    - data.rcsb.org
+    - files.rcsb.org
+    - search.rcsb.org
+    - user-upload.rcsb.org
+    - www.rcsb.org
