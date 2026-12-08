@@ -42,6 +42,9 @@ def resume_scope(store: ResumeStore | None) -> Iterator[None]:
     Args:
         store (ResumeStore | None): Where remote work records its handles.
     """
+    if store is None:
+        yield
+        return
     token = _STORE.set(store)
     try:
         yield

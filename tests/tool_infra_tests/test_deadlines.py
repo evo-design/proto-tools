@@ -99,6 +99,16 @@ def test_an_unset_stop_leaves_the_wait_and_the_deadline_alone():
         sleep_within_deadline(0.01, "waiting")
 
 
+def test_a_none_scope_keeps_the_enclosing_stop_and_store():
+    """``None`` binds nothing, as ``deadline(None)`` does, so nesting one cannot undo a cancel."""
+    event, store = threading.Event(), object()
+    event.set()
+    with stop_scope(event), resume_scope(store), stop_scope(None), resume_scope(None):  # type: ignore[arg-type]
+        assert current_store() is store
+        with pytest.raises(RunStopped):
+            check_deadline("polling")
+
+
 def test_propagate_carries_the_stop_and_the_resume_store_into_executor_threads():
     event, store = threading.Event(), object()
 

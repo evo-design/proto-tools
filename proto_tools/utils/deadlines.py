@@ -84,6 +84,9 @@ def stop_scope(event: threading.Event | None) -> Iterator[None]:
     Args:
         event (threading.Event | None): Set by the host to stop the run.
     """
+    if event is None:
+        yield
+        return
     token = _STOP.set(event)
     try:
         yield

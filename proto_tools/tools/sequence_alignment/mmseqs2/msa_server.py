@@ -20,7 +20,7 @@ from typing import Any
 
 import requests
 
-from proto_tools.utils.deadlines import sleep_within_deadline
+from proto_tools.utils.deadlines import check_deadline, sleep_within_deadline
 from proto_tools.utils.http_session import user_agent_for
 from proto_tools.utils.resumable import recall, remember
 
@@ -42,15 +42,24 @@ _MAX_JITTER_SECONDS = 5.0
 # Network faults only; a status the server reported is handled by the poll loop.
 _MAX_REQUEST_ATTEMPTS = 3
 
-# Our own status for a reply we could not read: the server was down, or answered with an error page.
+# Our own status for a server that could not be reached, or answered with an outage page.
 # The search waits it out, since ColabFold outages are usually brief, but not past the limit.
 _UNREACHABLE = "UNREACHABLE"
 _UNREACHABLE_LIMIT_SECONDS = 1800.0
+_WAITING_STATUSES = _TRANSIENT_STATUSES | {_UNREACHABLE}
 # A search the server has been running this long is stuck rather than slow.
 _RUNNING_LIMIT_SECONDS = 7200.0
-# A recorded ticket worth polling again, rather than submitting the search afresh.
-_RESUMABLE_STATUSES = frozenset({"PENDING", "RUNNING", "COMPLETE"})
+# The server answers UNKNOWN when it holds no job for a ticket. Its own client waits on that, so a
+# brief one is waited out, but a ticket it stays unknown for has been lost and is searched afresh.
+_LOST_TICKET_SECONDS = 300.0
+# Statuses of a ticket the server holds work for, the only ones worth recording or resuming.
+_LIVE_STATUSES = frozenset({"PENDING", "RUNNING", "COMPLETE"})
 _STATUS_LINE_INTERVAL_SECONDS = 300.0
+
+
+def _is_outage(status_code: int) -> bool:
+    """Whether a reply that is not a status means the server is down, rather than refusing."""
+    return status_code >= 500 or status_code in (408, 429)
 
 
 def _sleep_with_jitter(seconds: float) -> None:
@@ -73,7 +82,9 @@ def _request(method: str, url: str, user_agent: str, **kwargs: Any) -> requests.
 
     Raises:
         RuntimeError: If every attempt failed to reach the server.
+        RunStopped: If the host stopped the run, so nothing more is sent.
     """
+    check_deadline("calling the MSA server")
     headers = {"User-Agent": user_agent, **kwargs.pop("headers", {})}
     last: Exception | None = None
     endpoint = url.split("?", 1)[0]
@@ -155,15 +166,23 @@ def _poll(ticket_id: str, user_agent: str) -> dict[str, Any]:
 
 
 def _status_of(method: str, url: str, user_agent: str, **kwargs: Any) -> dict[str, Any]:
-    """Make a request and read its reply as a status, reporting an unreadable one as unreachable."""
+    """Make a request and read its reply as a status.
+
+    A server that cannot be reached, or answers with an outage page, reads as unreachable. Any
+    other reply that is not a status is a refusal, which the server sends as plain text.
+    """
     try:
         response = _request(method, url, user_agent, **kwargs)
     except RuntimeError as exc:
         return {"status": _UNREACHABLE, "detail": str(exc)}
     try:
-        return dict(response.json())
+        reply = response.json()
     except ValueError:
-        return {"status": _UNREACHABLE, "detail": f"HTTP {response.status_code}: {response.text[:200]}"}
+        reply = None
+    if isinstance(reply, dict):
+        return reply
+    status = _UNREACHABLE if _is_outage(response.status_code) else "ERROR"
+    return {"status": status, "detail": f"HTTP {response.status_code}: {response.text[:200]}"}
 
 
 def _resume_key(sequences: list[str], mode: str, use_pairing: bool) -> str:
@@ -182,8 +201,26 @@ def _duration(seconds: float) -> str:
 
 
 def _download(ticket_id: str, destination: Path, user_agent: str) -> None:
-    """Fetch a finished ticket's alignments and unpack them beside it."""
-    response = _request("GET", f"{MSA_SERVER_URL}/result/download/{ticket_id}", user_agent, stream=True)
+    """Fetch a finished ticket's alignments and unpack them beside it, waiting out an outage.
+
+    Raises:
+        RuntimeError: If the server refused the download, or stayed unreachable for 30 minutes.
+    """
+    give_up = time.monotonic() + _UNREACHABLE_LIMIT_SECONDS
+    while True:
+        try:
+            response = _request("GET", f"{MSA_SERVER_URL}/result/download/{ticket_id}", user_agent, stream=True)
+        except RuntimeError as exc:
+            problem = str(exc)
+        else:
+            if response.status_code == 200:
+                break
+            problem = f"HTTP {response.status_code}: {response.text[:200]}"
+            if not _is_outage(response.status_code):
+                raise RuntimeError(f"MSA server refused the download of ticket {ticket_id}: {problem}")
+        if time.monotonic() > give_up:
+            raise RuntimeError(f"MSA server unreachable for {_duration(_UNREACHABLE_LIMIT_SECONDS)}: {problem}")
+        _sleep_with_jitter(_POLL_INTERVAL_SECONDS)
     archive = destination / "out.tar.gz"
     destination.mkdir(parents=True, exist_ok=True)
     with archive.open("wb") as handle:
@@ -209,12 +246,13 @@ def run_remote_msa_search(
 
     Waits while the server reports a transient condition (queued, running, rate limited, under
     maintenance) and fails immediately on any other. A server that cannot be reached, or answers
-    with something other than a status, is waited out for up to 30 minutes. A search running for 2
-    hours is treated as stuck.
+    with an outage page, is waited out for up to 30 minutes, the download included. A search
+    running for 2 hours is treated as stuck, and a ticket the server stops knowing for 5 minutes
+    is searched afresh.
 
-    When the host bound a resume store (:mod:`proto_tools.utils.resumable`), the ticket is recorded
-    as soon as it is issued, and a rerun of the same search polls that ticket instead of
-    submitting again.
+    When the host bound a resume store (:mod:`proto_tools.utils.resumable`), a ticket is recorded
+    as soon as the server takes the work, and a rerun of the same search polls that ticket instead
+    of submitting again. A recorded ticket the server no longer holds is searched afresh.
 
     Args:
         sequences (list[str]): Query sequences.
@@ -229,8 +267,9 @@ def run_remote_msa_search(
         Path: Directory holding the alignments.
 
     Raises:
-        RuntimeError: If the server reported an error, stayed unreachable for 30 minutes, ran the
-            search for 2 hours, or did not finish within ``timeout``.
+        RuntimeError: If the server reported an error or refused a request, stayed unreachable
+            for 30 minutes, ran the search for 2 hours, or did not finish within ``timeout``.
+        RunStopped: If the host stopped the run; no request is sent after that.
     """
     mode = search_mode(use_env, use_pairing, pairing_strategy)
     destination = Path(f"{prefix}_{mode}")
@@ -240,25 +279,39 @@ def run_remote_msa_search(
     def submit() -> tuple[dict[str, Any], str | None]:
         reply = _submit(sequences, mode, use_pairing, agent)
         issued: str | None = reply.get("id")
-        if issued:
+        if issued and reply.get("status") in _LIVE_STATUSES:
             remember(key, issued)
         return reply, issued
 
+    started = last_readable = time.monotonic()
     ticket_id = recall(key)
-    status = _poll(ticket_id, agent) if ticket_id else None
-    if status is not None and status.get("status") not in _RESUMABLE_STATUSES | {_UNREACHABLE}:
-        # The server no longer knows the recorded ticket (it expired or was lost), so search afresh.
-        logger.info("Recorded MSA ticket %s answered %s; submitting the search again", ticket_id, status.get("status"))
-        status = None
-    if status is None:
+    # A recorded ticket is unconfirmed until the server answers it with a live status. Until then,
+    # ERROR or UNKNOWN means it expired, not that the search failed.
+    unconfirmed = ticket_id is not None
+    if ticket_id:
+        status = _poll(ticket_id, agent)
+    else:
         logger.update_status("Submitting MSA search")  # type: ignore[attr-defined]
         status, ticket_id = submit()
 
-    started = last_readable = time.monotonic()
     running_since: float | None = None
+    unknown_since: float | None = None
     reported: tuple[str, float] | None = None
-    while (state := str(status.get("status", "ERROR"))) in _TRANSIENT_STATUSES | {_UNREACHABLE}:
+    while True:
+        state = str(status.get("status", "ERROR"))
         now = time.monotonic()
+        if state in _LIVE_STATUSES:
+            unconfirmed = False
+        if state == "UNKNOWN":
+            unknown_since = now if unknown_since is None else unknown_since
+        elif state != _UNREACHABLE:
+            unknown_since = None
+        lost = ticket_id is not None and (
+            (unconfirmed and state in {"ERROR", "UNKNOWN"})
+            or (unknown_since is not None and now - unknown_since > _LOST_TICKET_SECONDS)
+        )
+        if not lost and state not in _WAITING_STATUSES:
+            break
         if state == _UNREACHABLE:
             if now - last_readable > _UNREACHABLE_LIMIT_SECONDS:
                 raise RuntimeError(
@@ -278,10 +331,12 @@ def run_remote_msa_search(
             logger.update_status(f"MSA search {state.lower()} at ColabFold, {_duration(now - started)}")  # type: ignore[attr-defined]
             reported = (state, now)
         _sleep_with_jitter(_RATE_LIMIT_INTERVAL_SECONDS if state in _RATE_LIMITED_STATUSES else _POLL_INTERVAL_SECONDS)
-        # Rate limiting and maintenance refuse the work outright, so the search is resubmitted.
-        if state in _RATE_LIMITED_STATUSES or ticket_id is None:
+        # A lost ticket, rate limiting and maintenance leave no work queued, so the search is resubmitted.
+        if lost or state in _RATE_LIMITED_STATUSES or ticket_id is None:
+            if lost:
+                logger.info("MSA ticket %s answered %s; submitting the search again", ticket_id, state)
             status, ticket_id = submit()
-            running_since = None
+            unconfirmed, running_since, unknown_since = False, None, None
         else:
             status = _poll(ticket_id, agent)
 
