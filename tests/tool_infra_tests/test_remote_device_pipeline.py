@@ -884,16 +884,27 @@ def test_isolating_an_expensive_item_may_cost_an_extra_piece():
 # ── adjusting a config for a hosted environment ─────────────────────────────
 
 
-def test_a_local_database_search_is_forced_remote_only_when_hosted(monkeypatch):
+_MSA_SEARCHING = [spec for spec in ToolRegistry.list_all() if "msa_search_config" in spec.config_model.model_fields]
+
+
+def test_every_msa_searching_tool_is_covered():
+    """The rule keys on the field, so this list is every tool it protects; an empty one checks nothing."""
+    assert len(_MSA_SEARCHING) >= 12
+
+
+@pytest.mark.parametrize("spec", _MSA_SEARCHING, ids=lambda s: s.key)
+def test_a_local_database_search_is_forced_remote_only_when_hosted(monkeypatch, spec):
     """A hosted environment cannot stage a corpus, so a search that needs one has to give way.
 
-    a tool needing a staged corpus is out of scope for a hosted deployment — ``uniref30-2302`` is
-    hundreds of gigabytes — so the remote API is the only search such a process can run.
+    A tool needing a staged corpus is out of scope for a hosted deployment (``uniref30-2302`` is
+    hundreds of gigabytes), so the remote API is the only search such a process can run. Every
+    tool that searches MSAs is checked, so one that reaches the search another way fails here.
     """
     from proto_tools.tools.sequence_alignment.mmseqs2.homology_search import Mmseqs2HomologySearchConfig
     from proto_tools.utils import run_preprocess
 
-    spec = ToolRegistry.get("boltz2-prediction")
+    # Only the adjustment run_preprocess makes is under test, not the search itself.
+    monkeypatch.setattr(spec.config_model, "preprocess", lambda self, inputs: inputs)
     example = spec.example_input()
 
     def searched_with(hosted: bool) -> str:
@@ -901,7 +912,7 @@ def test_a_local_database_search_is_forced_remote_only_when_hosted(monkeypatch):
         monkeypatch.delenv("PROTO_IS_HOSTED_ENV", raising=False)
         if hosted:
             monkeypatch.setenv("PROTO_IS_HOSTED_ENV", "1")
-        config = spec.config_model(use_msa=False, msa_search_config=Mmseqs2HomologySearchConfig(search_mode="local"))
+        config = spec.config_model(msa_search_config=Mmseqs2HomologySearchConfig(search_mode="local", device="cpu"))
         _, prepared = run_preprocess(config, example)
         assert config.msa_search_config.search_mode == "local", "the caller's own config is never rewritten"
         return prepared.msa_search_config.search_mode

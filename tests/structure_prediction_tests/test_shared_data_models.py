@@ -483,18 +483,3 @@ def test_preprocess_is_idempotent_across_calls(monkeypatch):
     run_preprocess(config, _SPInput(complexes=[_protein_complex(_SEQ_A)]))
 
     assert searches == []  # use_msa=False was honoured both times
-
-
-@pytest.mark.parametrize("tool_key", ["boltz2-prediction", "bioemu-sample"])
-def test_a_hosted_msa_search_is_always_remote(tool_key):
-    """A hosted worker has no local database, so every MSA-searching config searches remotely there."""
-    from proto_tools.tools.tool_registry import ToolRegistry
-
-    config_model = ToolRegistry.get(tool_key).config_model
-    local = config_model(msa_search_config=Mmseqs2HomologySearchConfig(search_mode="local", device="cpu"))
-
-    hosted = local.for_hosted_env()
-
-    assert hosted.msa_search_config.search_mode == "remote"
-    assert local.msa_search_config.search_mode == "local", "the caller's config is left alone"
-    assert hosted.for_hosted_env() is hosted, "an already remote search needs no copy"

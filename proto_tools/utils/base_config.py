@@ -30,6 +30,8 @@ from proto_tools.utils.tool_io import (
     _require_title_and_description,
 )
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_TIMEOUT = 3600  # seconds (generous default; heavy GPU tools need headroom under load)
 RANDOM_SEED_UPPER_BOUND = 2**31
 
@@ -256,22 +258,6 @@ class BaseConfig(BaseModel):
             for name in self.INHERITED_BY_NESTED_CONFIGS:
                 if name in type(nested).model_fields and name not in nested.model_fields_set:
                     nested.__dict__[name] = getattr(self, name)
-        return self
-
-    def for_hosted_env(self) -> "BaseConfig":
-        """Return a config this call can honour in a hosted environment.
-
-        A hosted environment cannot stage a large corpus on demand. Override
-        this method to return a copy with settings adjusted for that restriction.
-        The default returns the config unchanged.
-
-        Only reached when ``preprocess`` runs in the hosted process itself. A caller who prepared
-        the work on their own machine keeps every setting they chose, since the corpus was
-        available where it was actually needed.
-
-        Returns:
-            BaseConfig: This config, or a copy adjusted for hosted execution.
-        """
         return self
 
     @model_validator(mode="wrap")
@@ -656,6 +642,33 @@ def _nested_configs(config: BaseConfig) -> set[int]:
     return {id(nested) for nested in _reachable_configs(config)}
 
 
+def _for_hosted_env(config: BaseConfig) -> BaseConfig:
+    """Return the config a hosted process can honour: an MSA search runs against the remote API.
+
+    A local search reads a provisioned database (``uniref30-2302`` is hundreds of gigabytes), which
+    a hosted process cannot stage on demand, so the remote API is the only search it can run. Every
+    config that searches MSAs nests the search as ``msa_search_config``, so one rule covers them
+    all. A different database gives a different MSA depth and therefore a different result, so the
+    substitution is logged rather than silent.
+
+    Args:
+        config (BaseConfig): The caller's config. It is never modified.
+
+    Returns:
+        BaseConfig: ``config`` itself, or a copy whose MSA search is remote.
+    """
+    search = getattr(config, "msa_search_config", None)
+    if search is None or search.search_mode == "remote":
+        return config
+    logger.warning(
+        "%s: searching MSAs remotely instead of against %r. A hosted environment cannot stage "
+        "a local database, so results will differ from a local search.",
+        type(config).__name__,
+        search.dataset,
+    )
+    return config.model_copy(update={"msa_search_config": search.model_copy(update={"search_mode": "remote"})})
+
+
 def _marked_preprocessed(config: BaseConfig) -> BaseConfig:
     """Return a copy of ``config`` recording that preprocess has run.
 
@@ -699,8 +712,10 @@ def run_preprocess(config: BaseConfig, inputs: BaseToolInput) -> tuple[BaseToolI
         TypeError: If ``preprocess`` returns neither inputs nor an ``(inputs, config)`` pair.
     """
     # Adjusted before freezing, so preprocess sees the config this environment can actually honour.
+    # Only where preprocess runs: a caller who prepared the work on their own machine keeps every
+    # setting they chose, since the corpus was available where it was actually needed.
     if is_hosted_env():
-        config = config.for_hosted_env()
+        config = _for_hosted_env(config)
 
     token = _preprocess_frozen.set(_preprocess_frozen.get() | _nested_configs(config))
     try:

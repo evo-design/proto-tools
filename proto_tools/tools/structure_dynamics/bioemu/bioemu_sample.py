@@ -20,7 +20,6 @@ from proto_tools.tools.structure_prediction.shared_data_models import (
     StructurePredictionConfig,
     StructurePredictionInput,
     _preprocess_structure_prediction_msas,
-    hosted_msa_search_config,
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
@@ -263,15 +262,6 @@ class BioEmuConfig(StructurePredictionConfig):
         return _preprocess_structure_prediction_msas(
             inputs, self.msa_search_config, self.verbose, client_identity=self._client_identity
         )
-
-    def for_hosted_env(self) -> "BioEmuConfig":
-        """Force the MSA search onto the remote API, as every MSA-searching config does when hosted.
-
-        Returns:
-            BioEmuConfig: This config, or a copy searching remotely.
-        """
-        remote = hosted_msa_search_config(type(self).__name__, self.msa_search_config)
-        return self if remote is None else self.model_copy(update={"msa_search_config": remote})
 
     def remote_unsupported_reason(self, device: RemoteDevice) -> str | None:
         """A custom local denoiser YAML (``denoiser_config``) isn't present on a hosted worker."""

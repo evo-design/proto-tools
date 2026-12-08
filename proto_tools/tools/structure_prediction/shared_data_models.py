@@ -423,24 +423,6 @@ class MSAStructurePredictionConfig(StructurePredictionConfig):
         kwargs.setdefault("use_msa", False)
         return super().minimal(**kwargs)  # type: ignore[return-value]
 
-    def for_hosted_env(self) -> "MSAStructurePredictionConfig":
-        """Force the MSA search onto the remote API when this process hosts the tool.
-
-        A local search reads a provisioned database — ``uniref30-2302`` is hundreds of gigabytes —
-        which a hosted environment cannot stage on demand, and a deployment rules a tool needing a
-        staged corpus out of scope outright. The remote API needs no database and no GPU, so it is
-        the only search a hosted process can actually run.
-
-        The substitution is real and worth knowing about: a different database gives a different
-        MSA depth and therefore a different structure, so a hosted result will not match one
-        produced locally against the user's own database.
-
-        Returns:
-            MSAStructurePredictionConfig: This config, or a copy searching remotely.
-        """
-        remote = hosted_msa_search_config(type(self).__name__, self.msa_search_config)
-        return self if remote is None else self.model_copy(update={"msa_search_config": remote})
-
     def preprocess(  # type: ignore[override]
         self, inputs: StructurePredictionInput
     ) -> StructurePredictionInput | tuple[StructurePredictionInput, "MSAStructurePredictionConfig"]:
@@ -588,29 +570,6 @@ def _validate_complex_msas_match_chains(complexes: list[Complex], msas: list[Com
                     f"{format_sequence_for_error(chain.sequence)!r}. Per-chain MSAs must be keyed "
                     "by Complex chain index with the chain's sequence in the first row."
                 )
-
-
-def hosted_msa_search_config(owner: str, msa_search_config: Any) -> Any:
-    """Return a remote-mode copy of a local MSA search config, or ``None`` when no change is needed.
-
-    Shared by every config that searches MSAs, so each forces a hosted search remote the same way.
-
-    Args:
-        owner (str): Name of the config asking, for the warning.
-        msa_search_config (Any): The nested ``Mmseqs2HomologySearchConfig``, or ``None``.
-
-    Returns:
-        Any: A copy with ``search_mode="remote"``, or ``None`` when the search is already remote.
-    """
-    if msa_search_config is None or msa_search_config.search_mode == "remote":
-        return None
-    logger.warning(
-        "%s: searching MSAs remotely instead of against %r. A hosted environment cannot stage "
-        "a local database, so results will differ from a local search.",
-        owner,
-        msa_search_config.dataset,
-    )
-    return msa_search_config.model_copy(update={"search_mode": "remote"})
 
 
 def _preprocess_structure_prediction_msas(

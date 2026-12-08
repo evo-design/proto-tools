@@ -180,12 +180,11 @@ environment, and proto-tools reads it to determine whether the call needs
 configuration adjustments for hosted execution.
 
 Hosted environments cannot provision large datasets on demand, so proto-modal
-excludes tools that require them. Configs can override `BaseConfig.for_hosted_env`
-to return a copy with settings adjusted for these restrictions. The default
-returns the config unchanged, and `run_preprocess` applies any adjustments
-before freezing the config. For example, `MSAStructurePredictionConfig` sets
-`search_mode="remote"` because the local `uniref30-2302` database is hundreds
-of gigabytes.
+excludes tools that require them. `run_preprocess` adjusts a config for these
+restrictions before freezing it. Any config with an `msa_search_config` field
+gets `search_mode="remote"`, because the local `uniref30-2302` database is
+hundreds of gigabytes. Tool configs do not override anything for this; the rule
+is kept in one place.
 
 This adjustment applies only when `preprocess` runs in the hosted process,
 including the MCP path. Python API callers prepare work on their local machine
