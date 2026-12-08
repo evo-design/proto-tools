@@ -14,6 +14,7 @@ import pytest
 from proto_tools.modal import handoff
 from proto_tools.modal import utils as modal_utils
 from proto_tools.modal.handoff import HANDOFF, OUTCOME
+from proto_tools.modal.hooks import CallContext, clear_hooks, register_call_middleware
 from proto_tools.tools import ToolRegistry
 from proto_tools.utils.base_config import INTERNAL_STATE_KEY
 from tests.modal_tests.helpers import MSA_SEARCH, FakeDict, FakeMSASearch
@@ -64,6 +65,22 @@ def fake_modal(monkeypatch):
     monkeypatch.setattr(MSA_SEARCH, state.search)
     monkeypatch.delenv("PROTO_IS_HOSTED_ENV", raising=False)
     return state
+
+
+@pytest.fixture
+def middleware():
+    """A registered middleware recording each call's context and result."""
+    seen: list[tuple[CallContext, dict[str, Any]]] = []
+
+    def record(context: CallContext, next_step: Any) -> dict[str, Any]:
+        result = next_step()
+        seen.append((context, result))
+        return result
+
+    clear_hooks()
+    register_call_middleware(record)
+    yield seen
+    clear_hooks()
 
 
 def _payload() -> tuple[dict[str, Any], dict[str, Any]]:
@@ -153,6 +170,45 @@ def test_a_rerun_after_the_claim_adopts_without_preprocessing(fake_modal):
     assert not fake_modal.spawned
 
 
+def _hand_off(_state: _Modal) -> None:
+    return None
+
+
+def _adopt(state: _Modal) -> None:
+    state.store[K] = "starting"
+    state.store[f"{K}:gpu"] = {"gpu_call_id": "fc-earlier", "at": 1.0}
+
+
+def _over_the_cap(state: _Modal) -> None:
+    state.store[f"{K}:attempts"] = handoff.MAX_ATTEMPTS
+
+
+def _search_fails(state: _Modal) -> None:
+    state.search.success = False
+
+
+@pytest.mark.parametrize("arrange", [_hand_off, _adopt, _over_the_cap, _search_fails])
+def test_middleware_wraps_every_exit_once_as_the_preprocess_stage(fake_modal, middleware, arrange):
+    arrange(fake_modal)
+
+    result = modal_utils.run_preprocess_call(TOOL_KEY, *_payload(), TARGET)
+
+    [(context, seen)] = middleware
+    assert (context.stage, context.call_id, context.tool_key) == ("preprocess", K, TOOL_KEY)
+    assert seen is result
+
+
+@pytest.mark.parametrize("arrange", [_adopt, _over_the_cap])
+def test_a_call_that_never_preprocesses_never_stages_uploads(fake_modal, monkeypatch, arrange):
+    arrange(fake_modal)
+    hooked: list[Any] = []
+    monkeypatch.setattr(modal_utils, "apply_payload_hooks", lambda *args: hooked.append(args))
+
+    modal_utils.run_preprocess_call(TOOL_KEY, *_payload(), TARGET)
+
+    assert not hooked
+
+
 def test_the_search_ticket_is_resumable_under_the_call(fake_modal, monkeypatch):
     from proto_tools.utils.resumable import current_store
 
@@ -189,19 +245,22 @@ def test_the_gpu_call_skips_preprocessing_and_knows_its_hand_off(fake_modal):
     assert "handoff" not in config.to_transport_dict()[INTERNAL_STATE_KEY]
 
 
-def test_the_gpu_call_runs_when_not_cancelled(fake_modal, monkeypatch):
+def test_the_gpu_call_runs_under_the_preprocessing_call_id_when_not_cancelled(fake_modal, middleware, monkeypatch):
     import modal
 
     config = _gpu_config(fake_modal)
+    middleware.clear()
     monkeypatch.setattr(modal, "current_function_call_id", lambda: "fc-gpu")
     ran: list[Any] = []
     monkeypatch.setattr(modal_utils, "apply_tool_envelope", lambda _fn, *args, **_k: ran.append(args) or {"ok": 1})
 
     assert modal_utils.dispatch_tool_call(lambda *_a: None, None, config) == {"ok": 1}
     assert ran
+    [(context, _)] = middleware
+    assert (context.stage, context.call_id) == ("run", K)
 
 
-def test_the_gpu_call_exits_on_a_cancelled_run(fake_modal, monkeypatch):
+def test_the_gpu_call_exits_on_a_cancelled_run(fake_modal, middleware, monkeypatch):
     import modal
 
     config = _gpu_config(fake_modal)
@@ -210,7 +269,9 @@ def test_the_gpu_call_exits_on_a_cancelled_run(fake_modal, monkeypatch):
     ran: list[Any] = []
     monkeypatch.setattr(modal_utils, "apply_tool_envelope", lambda *_a, **_k: ran.append(1) or {})
 
+    middleware.clear()
     result = modal_utils.dispatch_tool_call(lambda *_a: None, None, config)
 
     assert result[OUTCOME]["kind"] == "cancelled"
     assert not ran
+    assert [seen for _, seen in middleware] == [result], "a refused call still passes through middleware"
