@@ -12,6 +12,7 @@ from proto_tools.tools.sequence_alignment.blast.shared_data_models import (
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import ConfigField
+from proto_tools.utils.base_config import DEFAULT_TIMEOUT
 
 BLAST_DATABASES = Literal[
     "nt",  # Nucleotide collection
@@ -80,8 +81,17 @@ class BlastSearchConfig(BlastConfig):
             (blastx/tblastx).
         db_gencode (int | None): Genetic code for translating DB
             (tblastn/tblastx).
+        timeout (int | None): Max seconds for the whole search. NCBI often
+            queues a search for several minutes, so a short limit fails.
     """
 
+    timeout: int | None = ConfigField(
+        title="Timeout",
+        default=DEFAULT_TIMEOUT,
+        ge=1,
+        description="Max seconds for the search. NCBI often queues searches for minutes. None: no limit.",
+        include_in_key=False,
+    )
     database: BLAST_DATABASES = ConfigField(
         default="nt",
         title="NCBI Database",

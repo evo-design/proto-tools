@@ -130,6 +130,7 @@ from proto_tools.utils.fanout import (
     merge_piece_outputs,
     on_partial_failure,
 )
+from proto_tools.utils.http_session import provider_failure
 from proto_tools.utils.outage import Outage, OutageError, active_outage
 from proto_tools.utils.progress import (
     reset_current_tool_function,
@@ -2063,7 +2064,7 @@ class ToolRegistry:
         """Get links.yaml metadata for a tool.
 
         Returns parsed contents of the tool's links.yaml file, which may contain
-        github, image, organizations, and preprint fields. The documentation URL
+        github, image, organizations, preprint, and services fields. The documentation URL
         is computed separately by ``get_docs_url`` (derived from the tool's
         directory path, not stored in YAML).
 
@@ -2436,7 +2437,9 @@ def _make_error_output_or_raise(
     """Capture or re-raise a tool exception based on the active capture policy.
 
     ``MissingAssetError`` always re-raises (the pytest skip hook depends on it).
-    Otherwise the env var decides: capture into a ``success=False`` output, or re-raise.
+    A failure a third-party service caused becomes :class:`ProviderUnavailableError`, named
+    from the ``services`` map in ``links.yaml``. Otherwise the env var decides: capture into a
+    ``success=False`` output, or re-raise.
 
     Args:
         output_class (type[BaseToolOutput]): Output model class for the failed tool.
@@ -2450,13 +2453,17 @@ def _make_error_output_or_raise(
         BaseToolOutput: Structured error output, when capture is enabled.
 
     Raises:
-        Exception: The original exception, when capture is disabled.
+        ProviderUnavailableError: When a third-party service caused the failure and capture is disabled.
+        Exception: The original exception otherwise, when capture is disabled.
     """
     if isinstance(exception, MissingAssetError):
         raise exception
+    error = provider_failure(exception, functools.partial(_service_name, key)) or exception
     if _should_capture_errors():
-        return _make_error_output(output_class, key, start_time, exception, traceback_str, warning_strings)
-    raise exception
+        return _make_error_output(output_class, key, start_time, error, traceback_str, warning_strings)
+    if error is exception:
+        raise exception
+    raise error from exception
 
 
 def _holds_failed_items(result: BaseToolOutput, spec: ToolSpec | None) -> bool:
@@ -2663,6 +2670,33 @@ def _find_citation_file(tool_key: str) -> Path | None:
 def _find_links_file(tool_key: str) -> Path | None:
     """Find links.yaml in a tool's toolkit directory."""
     return _find_tool_metadata_file(tool_key, "links.yaml")
+
+
+def _declared_services(links_file: Path | None) -> dict[str, str]:
+    """Read the ``services`` map (host to service name) from a ``links.yaml``, or ``{}`` without one."""
+    if links_file is None or not links_file.exists():
+        return {}
+    data = yaml.safe_load(links_file.read_text())
+    services = data.get("services") if isinstance(data, dict) else None
+    return {str(host): str(name) for host, name in services.items()} if isinstance(services, dict) else {}
+
+
+@functools.cache
+def _packaged_service_names() -> dict[str, str]:
+    """Map every host a packaged toolkit declares under ``services`` to the service's name."""
+    names: dict[str, str] = {}
+    for toolkit_dir in _packaged_toolkit_names().values():
+        names.update(_declared_services(toolkit_dir / "links.yaml"))
+    return names
+
+
+def _service_name(tool_key: str, host: str) -> str:
+    """Name the service at ``host`` for a failure of ``tool_key``, falling back to the host itself.
+
+    The tool's own toolkit is read first, then every packaged toolkit, since a tool such as
+    ``sequence-fetch`` calls services that other toolkits declare.
+    """
+    return _declared_services(_find_links_file(tool_key)).get(host) or _packaged_service_names().get(host, host)
 
 
 def _find_license_file(tool_key: str) -> Path | None:

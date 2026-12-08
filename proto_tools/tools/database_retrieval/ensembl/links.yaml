@@ -2,3 +2,6 @@ github: https://github.com/Ensembl/ensembl-rest
 website: https://www.ensembl.org/
 organizations:
   - EMBL-EBI
+services:
+  rest.ensembl.org: Ensembl
+  grch37.rest.ensembl.org: Ensembl

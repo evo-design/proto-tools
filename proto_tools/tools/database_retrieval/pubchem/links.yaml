@@ -1,3 +1,5 @@
 website: https://pubchem.ncbi.nlm.nih.gov/
 organizations:
   - NCBI
+services:
+  pubchem.ncbi.nlm.nih.gov: PubChem

@@ -117,9 +117,10 @@ def test_search_times_out_while_pending(monkeypatch, clock):
     """The search fails when its timeout elapses, not before and not a poll interval later."""
     _use_session(monkeypatch, _Session(clock, posts=[_RID_PAGE], gets=["Status=WAITING"] * 10))
 
-    with pytest.raises(TimeoutError):
+    with pytest.raises(TimeoutError, match=r"NCBI BLAST had not finished search TEST123 after 150s") as raised:
         client.search_xml({"QUERY": "ACGT"}, timeout=150, client_identity=None)
     assert clock[0] == pytest.approx(250)
+    assert "leave it unset" in str(raised.value)
 
 
 def test_rejection_cooldown_stops_at_the_timeout(monkeypatch, clock):

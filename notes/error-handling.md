@@ -57,6 +57,24 @@ The check runs at the entry point only. A Modal container skips it (`outage_chec
 
 To lift an outage, delete the `Outage` and its recovery probe's xfail marker (see `notes/testing.md`).
 
+## Third-party failures: `ProviderUnavailableError`
+
+A tool that calls a remote service can fail because that service is down. `_make_error_output_or_raise` checks for this once, after the wrapper's own retries. It walks the exception and the chain it was raised from, the way a traceback prints them, for a `requests` error that blames the remote side: a server error (HTTP 5xx), retries exhausted on an error status (`RetryError`), an unreachable host (`ConnectionError`), or an unanswered request (`Timeout`). A client error (HTTP 4xx) is the request's fault and never qualifies. Neither does a timeout under the tool's own deadline, since the deadline caused it.
+
+A match becomes `ProviderUnavailableError(RuntimeError)` (`proto_tools/utils/http_session.py`), raised from the original, or captured as `["ProviderUnavailableError: ...", "<traceback>"]`. Its message names the service and says the request was not at fault, for example "Ensembl (rest.ensembl.org) is not responding: it returned a server error (HTTP 500). This is a problem on Ensembl's side, not with the request. Try again later." It carries `service`, `host` and `detail`, and pickles.
+
+The service name comes from the `services` map in the toolkits' `links.yaml`, host to name:
+
+```yaml
+services:
+  rest.ensembl.org: Ensembl
+  grch37.rest.ensembl.org: Ensembl
+```
+
+The failing tool's own toolkit is read first, then every packaged toolkit, so a tool such as `sequence-fetch` is named correctly for the services other toolkits declare. A host nobody declares is named by its hostname. `tests/style_consistency_tests/test_links_services.py` requires the map in every toolkit that builds an HTTP session.
+
+A deadline during polling (`poll_until_complete`) right after a failed poll is raised from that poll's error, so a service that was failing reads as down and one that was only slow stays a timeout. Code that re-raises a deadline must keep its cause (`raise ... from exc`, never `from None`).
+
 ## Retries
 
 The wrapper retries `ConnectionError` (and any other entry in `_RETRYABLE_EXCEPTIONS`) up to `MAX_RETRIES` times before deciding what to do with the exception. Only the **final** exception, after retries are exhausted, is subject to the raise-vs-capture decision.
@@ -142,5 +160,6 @@ before surfacing the error.
 | File | Role |
 |---|---|
 | `proto_tools/tools/tool_registry.py` | `_should_capture_errors()`, `PROTO_CAPTURE_ERRORS` env var, `_make_error_output_or_raise()` helper at the three exception sites in the `@tool` wrapper |
+| `proto_tools/utils/http_session.py` | `ProviderUnavailableError` and `provider_failure()`, which finds a third-party failure in an exception chain |
 | `proto_tools/utils/tool_io.py` | `MissingAssetError`, capture-mode fields `success` and `errors`, and deferred result-field errors through `__getattr__` |
 | `tests/conftest.py` | Pytest hook that catches `MissingAssetError` and converts to skip |

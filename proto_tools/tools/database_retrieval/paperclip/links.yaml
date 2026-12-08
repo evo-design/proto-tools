@@ -2,3 +2,5 @@ github: https://github.com/evo-design/proto-tools
 website: https://paperclip.gxl.ai/
 organizations:
   - GXL
+services:
+  paperclip.gxl.ai: Paperclip

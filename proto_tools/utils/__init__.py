@@ -72,6 +72,7 @@ from proto_tools.utils.gradient.terms import (
 from proto_tools.utils.http_session import (
     DeadlineAdapter,
     DeadlineRetry,
+    ProviderUnavailableError,
     build_http_session,
     iter_content_within_deadline,
     raise_for_status_with_body,
@@ -248,6 +249,7 @@ __all__ = [
     # HTTP
     "DeadlineAdapter",
     "DeadlineRetry",
+    "ProviderUnavailableError",
     "build_http_session",
     "iter_content_within_deadline",
     "raise_for_status_with_body",

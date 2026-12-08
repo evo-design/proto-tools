@@ -56,6 +56,7 @@ def search_xml(parameters: dict[str, Any], *, timeout: int | None, client_identi
         ValueError: When NCBI rejects the search, reports it failed, or answers with a non-XML page.
         DeadlineExceededError: When the search does not finish within ``timeout``.
     """
+    started = time.monotonic()
     with (
         deadline(timeout),
         build_http_session(
@@ -79,17 +80,25 @@ def search_xml(parameters: dict[str, Any], *, timeout: int | None, client_identi
             },
         )
         logger.update_status("Waiting for NCBI BLAST results")  # type: ignore[attr-defined]
-        sleep_within_deadline(_POLL_INTERVAL_SECONDS, "waiting for NCBI BLAST to run the search")
         query = urlencode({"CMD": "Get", "RID": rid, "FORMAT_TYPE": "XML", "ALIGNMENTS": 500, "DESCRIPTIONS": 500})
-        xml: str = poll_until_complete(
-            session,
-            f"{_URL}?{query}",
-            poll_interval_seconds=_POLL_INTERVAL_SECONDS,
-            timeout_seconds=None,
-            success_states=frozenset({"XML"}),
-            failure_states=frozenset(),
-            status_extractor=_qblast_status,
-        )
+        try:
+            sleep_within_deadline(_POLL_INTERVAL_SECONDS, "waiting for NCBI BLAST to run the search")
+            xml: str = poll_until_complete(
+                session,
+                f"{_URL}?{query}",
+                poll_interval_seconds=_POLL_INTERVAL_SECONDS,
+                timeout_seconds=None,
+                success_states=frozenset({"XML"}),
+                failure_states=frozenset(),
+                status_extractor=_qblast_status,
+            )
+        except DeadlineExceededError as exc:
+            # Raised from the original so a server error behind the timeout still names NCBI as the cause.
+            raise DeadlineExceededError(
+                f"NCBI BLAST had not finished search {rid} after {time.monotonic() - started:.0f}s, when the "
+                "run's time limit was reached. NCBI often queues searches for several minutes; raise timeout "
+                "or leave it unset."
+            ) from exc
     return xml
 
 

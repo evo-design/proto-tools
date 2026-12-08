@@ -11,11 +11,13 @@ reading of error bodies before a retry are still limited only per socket read.
 """
 
 import random
+import re
 import time
 from collections.abc import Callable, Iterator, Mapping
 from importlib.metadata import PackageNotFoundError, version
 from types import TracebackType
 from typing import Any, TypeVar
+from urllib.parse import urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -354,3 +356,92 @@ def request_with_retry(
             backoff_seconds=backoff_seconds * 2,
             retryable_exceptions=retryable_exceptions,
         )
+
+
+class ProviderUnavailableError(RuntimeError):
+    """A third-party service a tool calls failed on its own side.
+
+    The ``@tool`` wrapper raises it in place of the transport error when a call ends in server
+    errors, an unreachable host, or a request the service never answered. It tells a caller that
+    retrying later can help and that the request itself was not at fault.
+
+    Attributes:
+        service (str): Name of the service, such as ``"Ensembl"``; the host when none is declared.
+        host (str): Host that failed, such as ``"rest.ensembl.org"``.
+        detail (str): What the service did, such as ``"it returned server errors (HTTP 500)"``.
+    """
+
+    def __init__(self, service: str, host: str, detail: str):
+        """Initialize ProviderUnavailableError."""
+        self.service = service
+        self.host = host
+        self.detail = detail
+        named = service if service == host else f"{service} ({host})"
+        super().__init__(
+            f"{named} is not responding: {detail}. This is a problem on {service}'s side, "
+            "not with the request. Try again later."
+        )
+
+    def __reduce__(self) -> tuple[type["ProviderUnavailableError"], tuple[str, str, str]]:
+        """Pickle from the three fields, since the message is derived from them."""
+        return type(self), (self.service, self.host, self.detail)
+
+
+_RETRY_STATUS = re.compile(r"too many (\d{3}) error responses")
+
+
+def _failed_host(error: requests.RequestException) -> str | None:
+    """Return the host a ``requests`` error was talking to, if it records one."""
+    url = getattr(error.request, "url", None) or getattr(error.response, "url", None)
+    return urlsplit(url).hostname if isinstance(url, str) and url else None
+
+
+def _provider_detail(error: BaseException, *, under_deadline: bool) -> str | None:
+    """Describe ``error`` as a provider failure, or return None when the provider is not at fault."""
+    if isinstance(error, requests.HTTPError):
+        status = getattr(error.response, "status_code", None)
+        return f"it returned a server error (HTTP {status})" if isinstance(status, int) and status >= 500 else None
+    if isinstance(error, requests.exceptions.RetryError):
+        match = _RETRY_STATUS.search(str(error))
+        status = f" (HTTP {match.group(1)})" if match else ""
+        return f"it kept returning errors{status} on every retry"
+    # A timeout under the tool's own deadline is the deadline's doing, not the provider's.
+    if isinstance(error, requests.Timeout):
+        return None if under_deadline else "it did not answer in time"
+    if isinstance(error, requests.ConnectionError):
+        return "it could not be reached"
+    return None
+
+
+def provider_failure(error: BaseException, service_for: Callable[[str], str]) -> ProviderUnavailableError | None:
+    """Return the provider failure behind ``error``, or None when a third-party service is not at fault.
+
+    Walks ``error`` and the chain of exceptions it was raised from, the way a traceback prints
+    them, for the first ``requests`` error that blames the remote service: a server error
+    (HTTP 5xx), retries exhausted on an error status, an unreachable host, or an unanswered
+    request. A client error (HTTP 4xx) is the request's fault and is never a provider failure.
+
+    Args:
+        error (BaseException): Exception a tool raised.
+        service_for (Callable[[str], str]): Maps a failed host to the service's name.
+
+    Returns:
+        ProviderUnavailableError | None: The failure, or None.
+    """
+    seen: set[int] = set()
+    under_deadline = False
+    node: BaseException | None = error
+    while node is not None and id(node) not in seen:
+        seen.add(id(node))
+        if isinstance(node, ProviderUnavailableError):
+            return node
+        under_deadline = under_deadline or isinstance(node, DeadlineExceededError)
+        if isinstance(node, requests.RequestException):
+            detail = _provider_detail(node, under_deadline=under_deadline)
+            host = _failed_host(node)
+            if detail is not None and host is not None:
+                return ProviderUnavailableError(service_for(host), host, detail)
+        node = (
+            node.__cause__ if node.__cause__ is not None else (None if node.__suppress_context__ else node.__context__)
+        )
+    return None

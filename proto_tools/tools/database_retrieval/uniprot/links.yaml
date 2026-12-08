@@ -4,3 +4,5 @@ organizations:
   - SIB
   - EMBL-EBI
   - PIR
+services:
+  rest.uniprot.org: UniProt
