@@ -382,7 +382,7 @@ def run_preprocess_call(
         _utils_logger.warning("Could not set up preprocessing for %s", tool_key, exc_info=True)
         return handoff.outcome("preprocess_failed", f"{type(exc).__name__}: {exc}")
     return run_with_middleware(
-        CallContext(spec.function, call_id=k, stage="preprocess"),
+        CallContext(spec.function, call_id=k or None, stage="preprocess"),
         lambda: _preprocess_and_hand_off(spec, store, k, input_dict, config_dict, target),
     )
 

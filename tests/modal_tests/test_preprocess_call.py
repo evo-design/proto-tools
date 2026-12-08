@@ -245,28 +245,17 @@ def test_the_gpu_call_skips_preprocessing_and_knows_its_hand_off(fake_modal):
     assert "handoff" not in config.to_transport_dict()[INTERNAL_STATE_KEY]
 
 
-def test_the_gpu_call_runs_when_not_cancelled(fake_modal, monkeypatch):
+def test_the_gpu_call_runs_under_the_preprocessing_call_id_when_not_cancelled(fake_modal, middleware, monkeypatch):
     import modal
 
     config = _gpu_config(fake_modal)
+    middleware.clear()
     monkeypatch.setattr(modal, "current_function_call_id", lambda: "fc-gpu")
     ran: list[Any] = []
     monkeypatch.setattr(modal_utils, "apply_tool_envelope", lambda _fn, *args, **_k: ran.append(args) or {"ok": 1})
 
     assert modal_utils.dispatch_tool_call(lambda *_a: None, None, config) == {"ok": 1}
     assert ran
-
-
-def test_the_gpu_call_reports_under_the_preprocessing_call_id(fake_modal, middleware, monkeypatch):
-    import modal
-
-    config = _gpu_config(fake_modal)
-    middleware.clear()
-    monkeypatch.setattr(modal, "current_function_call_id", lambda: "fc-gpu")
-    monkeypatch.setattr(modal_utils, "apply_tool_envelope", lambda *_a, **_k: {"ok": 1})
-
-    modal_utils.dispatch_tool_call(lambda *_a: None, None, config)
-
     [(context, _)] = middleware
     assert (context.stage, context.call_id) == ("run", K)
 
