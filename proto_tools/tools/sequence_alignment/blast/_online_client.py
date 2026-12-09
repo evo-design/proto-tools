@@ -38,7 +38,9 @@ _submit_lock = threading.Lock()
 _next_submit = 0.0
 
 
-def search_xml(parameters: dict[str, Any], *, timeout: int | None, client_identity: str | None) -> str:
+def search_xml(
+    parameters: dict[str, Any], *, timeout: int | None, client_identity: str | None, email: str | None = None
+) -> str:
     """Submit a QBLAST search and return its XML result.
 
     ``timeout`` bounds the whole search, every request and wait included (submission spacing,
@@ -48,6 +50,7 @@ def search_xml(parameters: dict[str, Any], *, timeout: int | None, client_identi
         parameters (dict[str, Any]): Uppercase NCBI search parameters.
         timeout (int | None): Total search budget in seconds; None waits indefinitely.
         client_identity (str | None): Caller named in the User-Agent; derived from this process when None.
+        email (str | None): Contact email NCBI asks for beside ``tool``; omitted when None.
 
     Returns:
         str: Raw BLAST XML.
@@ -77,6 +80,7 @@ def search_xml(parameters: dict[str, Any], *, timeout: int | None, client_identi
                 **parameters,
                 "CMD": "Put",
                 "tool": "proto-tools",
+                **({"email": email} if email else {}),
             },
         )
         logger.update_status("Waiting for NCBI BLAST results")  # type: ignore[attr-defined]
