@@ -85,6 +85,16 @@ def test_submit_then_poll_identifies_caller_and_keeps_parameters(monkeypatch, cl
     assert [submitted_at, first_poll_at, second_poll_at] == [100, 160, 220]
 
 
+def test_the_submission_names_the_contact_email_when_one_is_given(monkeypatch, clock):
+    session = _Session(clock, posts=[_RID_PAGE], gets=[_XML])
+    _use_session(monkeypatch, session)
+
+    client.search_xml({"QUERY": "ACGT"}, timeout=600, client_identity=None, email="me@lab.org")
+
+    (_, _, submitted), _ = session.calls
+    assert (submitted["tool"], submitted["email"]) == ("proto-tools", "me@lab.org")
+
+
 @pytest.mark.parametrize("page", ["", "Status=WAITING", _REJECTION])
 def test_pending_poll_pages_keep_polling(page):
     assert client._qblast_status(_Response(page))[0] == "WAITING"
@@ -144,14 +154,15 @@ def test_submissions_are_spaced_within_a_process(clock):
 def test_online_search_preserves_config_mapping(monkeypatch):
     captured = {}
 
-    def capture(parameters, *, timeout, client_identity):
+    def capture(parameters, *, timeout, client_identity, email):
         captured.update(parameters)
         assert timeout == 300
+        assert email == "me@lab.org"
         raise RuntimeError("stop before parse")
 
     monkeypatch.setattr(client, "search_xml", capture)
     config = search.BlastSearchConfig(
-        evalue=0.001, perc_identity=70, max_target_seqs=20, gapopen=5, gapextend=2, timeout=300
+        evalue=0.001, perc_identity=70, max_target_seqs=20, gapopen=5, gapextend=2, timeout=300, ncbi_email="me@lab.org"
     )
     with pytest.raises(RuntimeError, match="stop before parse"):
         search.run_blast_search(search.BlastSearchInput(query="ACGT"), config)

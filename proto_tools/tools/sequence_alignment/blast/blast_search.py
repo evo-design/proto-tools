@@ -83,8 +83,17 @@ class BlastSearchConfig(BlastConfig):
             (tblastn/tblastx).
         timeout (int | None): Max seconds for the whole search. NCBI often
             queues a search for several minutes, so a short limit fails.
+        ncbi_email (str | None): Optional contact email. NCBI usage policy
+            asks for both ``tool`` and ``email`` for traceability. Defaults
+            to the ``NCBI_EMAIL`` environment variable; an explicit value
+            passed to the config overrides the env var.
     """
 
+    ncbi_email: str | None = ConfigField(
+        title="NCBI Email",
+        description="Optional contact email for NCBI.",
+        credential="NCBI_EMAIL",
+    )
     timeout: int | None = ConfigField(
         title="Timeout",
         default=DEFAULT_TIMEOUT,
@@ -207,6 +216,7 @@ def run_blast_search(
         },
         timeout=config.timeout,
         client_identity=config._client_identity,
+        email=config.ncbi_email,
     )
 
     blast_records = list(NCBIXML.parse(io.StringIO(raw_xml)))  # type: ignore[no-untyped-call]
