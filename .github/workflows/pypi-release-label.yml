@@ -2,8 +2,8 @@ name: PyPI Release Label
 
 # Labels a pull request auto:pypi-release when merging it publishes a new proto-bio version, and
 # removes the label when a later push takes that away. scripts/pypi_paths.py decides, the same
-# check the publish workflow runs. A pull request from a fork gets a read-only token, so it is
-# skipped; publishing does not depend on the label.
+# check the publish workflow runs. Like publishing, it runs only in evo-design/proto-tools. A pull
+# request from a fork gets a read-only token, so it is skipped; publishing does not depend on the label.
 
 on:
   pull_request:
@@ -27,7 +27,9 @@ env:
 
 jobs:
   label:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      github.repository == 'evo-design/proto-tools' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
