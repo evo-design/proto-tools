@@ -78,7 +78,9 @@ def test_current_version_matches_source(toolkit_dir: Path) -> None:
         f"  {next_version(version, 'patch')}: {live}   (patch: no output change)\n"
         f"  {next_version(version, 'minor')}: {live}   (minor: outputs may differ)\n"
         f"  {next_version(version, 'major')}: {live}   (major: schema break)\n"
-        f"or run: python scripts/update_versions.py --bump patch {toolkit_dir.name}"
+        f"or run: python scripts/update_versions.py --bump patch {toolkit_dir.name}\n"
+        f"A development copy that bumps versions at release sets {_SKIP_HASH_CHECK}=1 instead; "
+        f"see notes/versioning.md."
     )
 
 
