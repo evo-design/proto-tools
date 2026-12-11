@@ -41,6 +41,18 @@ from proto_tools.tools.sequence_scoring.alphagenome import (
     run_alphagenome_score_ism_variants_batch,
     run_alphagenome_score_variants,
 )
+from proto_tools.tools.sequence_scoring.aparent2 import (
+    APARENT2_WINDOW,
+    Aparent2Checkpoint,
+    Aparent2CleavageConfig,
+    Aparent2CleavageInput,
+    Aparent2CleavageOutput,
+    Aparent2CleavageResult,
+    Aparent2Library,
+    Aparent2Metrics,
+    Aparent2Padding,
+    run_aparent2_cleavage,
+)
 from proto_tools.tools.sequence_scoring.borzoi import (
     BORZOI_CONTEXT,
     BORZOI_OUTPUT,
@@ -984,4 +996,15 @@ __all__ = [
     "RebecaScoreConfig",
     "RebecaScoreInput",
     "RebecaScoreOutput",
+    # APARENT2
+    "APARENT2_WINDOW",
+    "Aparent2Checkpoint",
+    "Aparent2CleavageConfig",
+    "Aparent2CleavageInput",
+    "Aparent2CleavageOutput",
+    "Aparent2CleavageResult",
+    "Aparent2Library",
+    "Aparent2Metrics",
+    "Aparent2Padding",
+    "run_aparent2_cleavage",
 ]

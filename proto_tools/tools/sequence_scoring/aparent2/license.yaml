@@ -1,0 +1,11 @@
+code:
+  spdx: MIT
+  url: https://github.com/johli/aparent-resnet/blob/master/LICENSE
+weights:
+  spdx: MIT
+  url: https://github.com/johli/aparent-resnet/blob/master/LICENSE
+commercial_use: 'yes'
+redistribution: true
+attribution_required: true
+notes: 'The aparent-resnet repository, including the saved Keras model downloaded by setup.sh, is distributed under the MIT license, which requires keeping the copyright and permission notice.'
+last_updated: '2026-12-11'
