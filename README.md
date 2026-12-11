@@ -183,6 +183,7 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 <a href="proto_tools/tools/sequence_scoring/">sequence_scoring/</a>               # Genomic and regulatory scoring
 ├── <a href="proto_tools/tools/sequence_scoring/akitav2/">akitav2/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/alphagenome/">alphagenome/</a>
+├── <a href="proto_tools/tools/sequence_scoring/aparent2/">aparent2/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/borzoi/">borzoi/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/cherimoya/">cherimoya/</a>
 ├── <a href="proto_tools/tools/sequence_scoring/chrombpnet/">chrombpnet/</a>
