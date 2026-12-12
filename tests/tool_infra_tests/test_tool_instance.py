@@ -1422,6 +1422,7 @@ def _rebuild_case(tmp_path: Path, setup_returncode: int, raises: BaseException |
     (inst.env_path / "marker").write_text("working env")
 
     def run_setup(*args, log_path: Path, **kwargs):
+        inst.setup_env = kwargs["env"]
         log_path.write_text("setup output\nthe real error\n")
         if raises is not None:
             raise raises
@@ -1460,6 +1461,13 @@ def test_failed_rebuild_restores_previous_env(tmp_path: Path):
     assert f"Last failed log: {inst.env_path / 'failed_setup.log'}\n" in status
     assert (inst.env_path / "failed_setup.log").read_text() == "setup output\nthe real error\n"
     assert not (tmp_path / "fake_env.previous").exists()
+
+
+def test_setup_script_shares_protos_micromamba_cache(tmp_path: Path, monkeypatch):
+    """setup.sh's own micromamba calls use proto's root, never the user's default one."""
+    monkeypatch.setenv("MAMBA_ROOT_PREFIX", str(tmp_path / "users_own_root"))
+    inst = _rebuild_case(tmp_path, setup_returncode=0)
+    assert inst.setup_env["MAMBA_ROOT_PREFIX"] == str(ToolInstance._get_micromamba_root())
 
 
 @pytest.mark.parametrize("raises", [KeyboardInterrupt(), OSError(errno.ETXTBSY, "Text file busy")])

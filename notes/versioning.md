@@ -60,8 +60,8 @@ While a branch is in progress, keep one new entry and update its hash as the sou
 
 A development copy of the repo can bump versions when it releases instead of on every change. With
 `PROTO_TOOLS_SKIP_VERSION_HASH_CHECK=1` set, `test_current_version_matches_source` is skipped; the file's format is still
-checked. CI reads it from the repository variable `SKIP_VERSION_HASH_CHECK`, so it holds only where that variable is
-set. When the code is released, run `scripts/update_versions.py --bump <level>` once per changed toolkit, at the level
+checked. The installed-wheel smoke test also accepts `+dirty` toolkit versions. CI reads it from the repository variable
+`SKIP_VERSION_HASH_CHECK`, so it holds only where that variable is set. The release smoke test never sets it. When the code is released, run `scripts/update_versions.py --bump <level>` once per changed toolkit, at the level
 of the largest change since the last release, and the released copy's CI checks the hashes again.
 
 Use `scripts/update_versions.py` to write the entries. You can update all

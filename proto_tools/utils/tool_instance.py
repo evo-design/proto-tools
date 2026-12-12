@@ -3187,7 +3187,7 @@ class ToolInstance:
         # Set MAMBA_ROOT_PREFIX to the .micromamba dir (same filesystem as
         # tool_envs/) so the package cache lives alongside the envs and
         # micromamba can hardlink instead of copying.
-        mamba_env = {**os.environ, "MAMBA_ROOT_PREFIX": str(mamba_bin.parent.parent)}
+        mamba_env = {**os.environ, "MAMBA_ROOT_PREFIX": str(self._get_micromamba_root())}
         try:
             subprocess.run(
                 [
@@ -3264,6 +3264,9 @@ class ToolInstance:
         env["PYTHON_EXE"] = str(self.env_path.absolute() / "bin" / "python")
         env["PIP_EXE"] = str(self.env_path.absolute() / "bin" / "pip")
         env["MAMBA_BIN"] = str(mamba_bin.absolute())
+        # setup.sh's own micromamba calls share proto's package cache beside the envs, so they hardlink
+        # and get the archive cleanup, instead of falling back to the user's default root
+        env["MAMBA_ROOT_PREFIX"] = str(self._get_micromamba_root())
         env["PROTO_INSTALL_BINARY"] = str(Path(__file__).parent.absolute() / "install_binary.py")
         # proto_resolve_weights_dir appends each weights folder setup.sh fills here
         record = self.env_path / RECORD_NAME

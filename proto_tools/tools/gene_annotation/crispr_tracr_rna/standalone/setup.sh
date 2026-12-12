@@ -61,10 +61,6 @@ if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
     MAMBA_EXTRA_ARGS=(--platform osx-64)
 fi
 
-# Use the project-level micromamba provided by tool_instance.py
-export MAMBA_ROOT_PREFIX="$VENV_PATH/micromamba"
-eval "$("$MAMBA_BIN" shell hook -s posix)"
-
 echo "Creating conda environment with micromamba..."
 "$MAMBA_BIN" create -p "$VENV_PATH/conda_deps" -y -c conda-forge -c bioconda \
     "${MAMBA_EXTRA_ARGS[@]}" \
