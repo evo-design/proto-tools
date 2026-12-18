@@ -1,313 +1,171 @@
 """proto_tools/utils/sequence_identity.py.
 
-Sequence identity and near-copy rules for novelty checks of designed sequences.
+MMseqs2 near-copy rule for novelty checks of designed sequences.
 
-Canonical rule:
+Each design is searched against the task's references with ``mmseqs easy-search``.
+For DNA/RNA this is a nucleotide search on both strands; for proteins it is a protein
+search. A hit counts when it covers at least 80% of the design (``qcov``) or at least
+80% of the reference (``tcov``). A padded copy covers the reference and a trimmed copy
+covers the design, so both count. A design fails as a copy when a counted hit's
+identity (``fident``: identical columns over alignment columns) is above the cap.
+Identity exactly at the cap passes. The cap defaults to 0.80.
 
-- Identity is the number of identical columns divided by the number of columns
-  (gap columns included) of the best-scoring local alignment.
-- A local hit counts as a near-copy candidate only when its aligned span covers
-  at least ``min_coverage`` (0.8) of the design or of the reference. A padded
-  copy covers the reference and a trimmed copy covers the design, so both count.
-- A design passes at ``max_identity`` when no counted hit has identity above it
-  (equality passes).
-- Union coverage flags a chimera: the fraction of design positions covered by
-  local hits above ``max_identity``, pooled across all references.
+U and T are the same letter (RNA is searched as DNA). IUPAC ambiguity codes are
+accepted; MMseqs2 scores them as unknown residues. MMseqs2 does not treat references
+as circular, so a rotated copy of a circular reference is split into two hits.
 
-Alignment uses Biopython ``PairwiseAligner`` in local mode with EMBOSS ``water``
-default scoring: EDNAFULL-style match 5 / mismatch -4 for nucleotides, BLOSUM62
-for proteins, gap open 10 and extend 0.5. ``N`` (nucleotides) and ``X``
-(proteins) never count as identical. When several alignments share the best
-score, the first one Biopython returns is used.
+The search runs the ``mmseqs`` binary (MMseqs2 18-8cc5c, as pinned by the mmseqs2
+toolkit) as a subprocess.
 """
 
+import re
+import subprocess
+import tempfile
 from dataclasses import dataclass
-from functools import lru_cache
+from pathlib import Path
 from typing import Literal
-
-from Bio.Align import PairwiseAligner, substitution_matrices
 
 Alphabet = Literal["dna", "rna", "protein"]
 
+DEFAULT_MAX_IDENTITY = 0.8
 MIN_COVERAGE = 0.8
-MIN_UNION_COVERAGE = 0.8
 
-_NUCLEOTIDES = "ACGTN"
-_COMPLEMENT = str.maketrans("ACGTN", "TGCAN")
-_BLOSUM62_LETTERS = set("ARNDCQEGHILKMFPSTWYVBZX*")
-_UNKNOWN = {"N", "X"}
+# Sensitivity settings. A nucleotide k-mer of 7 with sensitivity 7.5 finds 20-30 nt copies.
+# An E-value ceiling of 1e6 keeps short alignments, and --mask 0 keeps low-complexity
+# copies searchable. --alignment-mode 3 with a backtrace (-a 1) gives exact identical-column
+# counts (without the backtrace, nucleotide searches report nident 0). --max-seq-len covers
+# plasmids of up to 100 kb.
+NUCLEOTIDE_ARGS = ("--search-type", "3", "--strand", "2", "-k", "7")
+PROTEIN_ARGS = ("--search-type", "1")
+COMMON_ARGS = (
+    "-s", "7.5", "-e", "1000000", "--mask", "0", "--alignment-mode", "3", "-a", "1", "--max-seq-len", "100000",
+)  # fmt: skip
+_FORMAT = "query,target,nident,alnlen,qstart,qend,qlen,tstart,tend,tlen"
+
+_NUCLEOTIDE_LETTERS = re.compile(r"[ACGTURYSWKMBDHVN]+")
+_PROTEIN_LETTERS = re.compile(r"[A-Z*]+")
 _TOLERANCE = 1e-9
 
 
 @dataclass(frozen=True)
-class LocalHit:
-    """Best local alignment of a query (design) against one target (reference).
+class CopyHit:
+    """One MMseqs2 hit of a design against a reference.
 
     Attributes:
-        identity (float): Identical columns divided by alignment columns, gap columns included.
-        query_coverage (float): Aligned query span divided by the query length.
-        target_coverage (float): Aligned target span divided by the target length.
-        query_start (int): 0-based start of the aligned span on the forward query.
-        query_end (int): 0-based exclusive end of the aligned span on the forward query.
-        target_start (int): 0-based start of the aligned span on the target.
-        target_end (int): 0-based exclusive end of the aligned span on the target (for a circular
-            target it can exceed the target length when the span wraps the origin).
-        strand (str): ``+`` when the query aligned as given, ``-`` for its reverse complement.
+        reference_index (int): Index of the reference in the input list.
+        identity (float): Identical columns divided by alignment columns (MMseqs2 ``fident``).
+        query_coverage (float): Fraction of the design covered by the alignment (``qcov``).
+        target_coverage (float): Fraction of the reference covered by the alignment (``tcov``).
     """
 
+    reference_index: int
     identity: float
     query_coverage: float
     target_coverage: float
-    query_start: int
-    query_end: int
-    target_start: int
-    target_end: int
-    strand: str
 
 
 @dataclass(frozen=True)
-class NearCopyResult:
-    """Canonical near-copy verdict of a design against a reference set.
+class CopyResult:
+    """Near-copy verdict for one design.
 
     Attributes:
-        passes (bool): True when no counted hit has identity above ``max_identity``.
-        hit (LocalHit | None): Counted hit with the highest identity, or None when no hit counts.
-        reference_index (int | None): Index of that hit's reference in the input list.
+        passes (bool): True when no counted hit has identity above the cap.
+        nearest (CopyHit | None): Counted hit with the highest identity, or None when no hit counts.
     """
 
     passes: bool
-    hit: LocalHit | None
-    reference_index: int | None
+    nearest: CopyHit | None
 
 
-@dataclass(frozen=True)
-class UnionCoverage:
-    """Pooled coverage of a design by local hits above the identity cap.
-
-    Attributes:
-        fraction (float): Fraction of design positions covered by at least one such hit.
-        flagged (bool): True when ``fraction`` is at least ``MIN_UNION_COVERAGE``.
-    """
-
-    fraction: float
-    flagged: bool
-
-
-def normalize_sequence(sequence: str, alphabet: Alphabet) -> str:
-    """Upper-case a sequence and write nucleotides in DNA letters (U becomes T).
-
-    Args:
-        sequence (str): Sequence to normalize.
-        alphabet (Alphabet): ``dna``, ``rna`` or ``protein``.
-
-    Returns:
-        str: Normalized sequence.
-
-    Raises:
-        ValueError: If the sequence is empty, the alphabet is unknown, or a letter is not
-            allowed (nucleotides: ACGTUN; proteins: the BLOSUM62 letters).
-    """
-    if not sequence:
-        raise ValueError("Empty sequence")
+def _normalize(sequence: str, alphabet: Alphabet) -> str:
     sequence = sequence.upper()
     if alphabet in ("dna", "rna"):
-        sequence = sequence.replace("U", "T")
-        allowed = set(_NUCLEOTIDES)
+        pattern, sequence = _NUCLEOTIDE_LETTERS, sequence.replace("U", "T")
     elif alphabet == "protein":
-        allowed = _BLOSUM62_LETTERS
+        pattern = _PROTEIN_LETTERS
     else:
         raise ValueError(f"Unknown alphabet {alphabet!r}; expected 'dna', 'rna' or 'protein'")
-    invalid = sorted(set(sequence) - allowed)
-    if invalid:
-        raise ValueError(f"Letters {invalid} are not valid for alphabet {alphabet!r}")
+    if not pattern.fullmatch(sequence):
+        raise ValueError(f"Sequence is empty or has letters invalid for {alphabet!r}: {sequence[:40]!r}")
     return sequence
 
 
-# Alignment scoring. Pending decision: EMBOSS water defaults (below) over-extend local alignments into unrelated
-# flanking sequence, which dilutes the identity of an embedded copy (see the feat/sequence-identity hand-off).
-NUCLEOTIDE_SCORING = {"match": 5.0, "mismatch": -4.0, "open_gap": -10.0, "extend_gap": -0.5}
-PROTEIN_SCORING = {"matrix": "BLOSUM62", "open_gap": -10.0, "extend_gap": -0.5}
+def _write_fasta(path: Path, sequences: list[str]) -> None:
+    path.write_text("".join(f">{i}\n{s}\n" for i, s in enumerate(sequences)), encoding="ascii")
 
 
-@lru_cache(maxsize=8)
-def _build_aligner(nucleotide: bool, scoring: tuple) -> PairwiseAligner:
-    params = dict(scoring)
-    if nucleotide:
-        matrix = substitution_matrices.Array(alphabet=_NUCLEOTIDES, dims=2)
-        for a in _NUCLEOTIDES:
-            for b in _NUCLEOTIDES:
-                matrix[a, b] = params["match"] if a == b and a != "N" else params["mismatch"]
-    else:
-        matrix = substitution_matrices.load(params["matrix"])
-    return PairwiseAligner(
-        mode="local",
-        substitution_matrix=matrix,
-        open_gap_score=params["open_gap"],
-        extend_gap_score=params["extend_gap"],
-    )
-
-
-def _aligner(nucleotide: bool) -> PairwiseAligner:
-    scoring = NUCLEOTIDE_SCORING if nucleotide else PROTEIN_SCORING
-    return _build_aligner(nucleotide, tuple(sorted(scoring.items())))
-
-
-def _best_hit(query: str, target: str, nucleotide: bool, strand: str, circular: bool) -> LocalHit | None:
-    length = len(target)
-    if circular:  # a rotated copy of a circular reference is contiguous in the doubled reference
-        target = target + target
-    aligner = _aligner(nucleotide)
-    if aligner.score(query, target) <= 0:
-        return None
-    alignment = aligner.align(query, target)[0]
-    target_blocks, query_blocks = alignment.aligned[1], alignment.aligned[0]
-    identical = aligned = 0
-    for (q0, q1), (t0, _) in zip(query_blocks, target_blocks, strict=True):
-        aligned += q1 - q0
-        identical += sum(
-            a == b and a not in _UNKNOWN for a, b in zip(query[q0:q1], target[t0 : t0 + q1 - q0], strict=True)
-        )
-    q_start, q_end = int(query_blocks[0][0]), int(query_blocks[-1][1])
-    t_start, t_end = int(target_blocks[0][0]), int(target_blocks[-1][1])
-    columns = aligned + (q_end - q_start - aligned) + (t_end - t_start - aligned)
-    if strand == "-":  # report the span on the forward design
-        q_start, q_end = len(query) - q_end, len(query) - q_start
-    if circular:  # report the start on the original reference; the end may then pass its length
-        t_start, t_end = t_start % length, t_start % length + (t_end - t_start)
-    return LocalHit(
-        identity=float(identical / columns),
-        query_coverage=(q_end - q_start) / len(query),
-        target_coverage=min(1.0, (t_end - t_start) / length),
-        query_start=q_start,
-        query_end=q_end,
-        target_start=t_start,
-        target_end=t_end,
-        strand=strand,
-    )
-
-
-def _strand_hits(
-    design: str, reference: str, alphabet: Alphabet, both_strands: bool, circular: bool = False
-) -> list[LocalHit]:
-    nucleotide = alphabet != "protein"
-    if both_strands and not nucleotide:
-        raise ValueError("both_strands applies to nucleotide alphabets only")
-    queries = [("+", design)]
-    if both_strands:
-        queries.append(("-", design.translate(_COMPLEMENT)[::-1]))
-    hits = [_best_hit(query, reference, nucleotide, strand, circular) for strand, query in queries]
-    return [hit for hit in hits if hit is not None]
-
-
-def local_identity(
-    design: str, reference: str, alphabet: Alphabet, *, both_strands: bool = False, circular: bool = False
-) -> LocalHit | None:
-    """Best local alignment of a design against one reference.
+def find_near_copies(
+    designs: list[str],
+    references: list[str],
+    alphabet: Alphabet,
+    max_identity: float = DEFAULT_MAX_IDENTITY,
+    *,
+    binary: str = "mmseqs",
+    threads: int = 1,
+    tmp_dir: str | None = None,
+) -> list[CopyResult]:
+    """Search designs against references with MMseqs2 and apply the near-copy rule.
 
     Args:
-        design (str): Designed sequence (the alignment query).
-        reference (str): Reference sequence (the alignment target).
+        designs (list[str]): Designed sequences.
+        references (list[str]): Reference sequences (shown examples and/or a pool).
         alphabet (Alphabet): ``dna``, ``rna`` (U and T are equivalent) or ``protein``.
-        both_strands (bool): Also align the design's reverse complement (nucleotides only) and
-            return the higher-identity strand.
-        circular (bool): Treat the reference as circular (a plasmid), so a rotated copy aligns
-            as one contiguous hit; reference coverage is capped at 1.
+        max_identity (float): Identity cap as a fraction (a prompt's 80% is 0.8); equality passes.
+        binary (str): Path to the ``mmseqs`` executable.
+        threads (int): MMseqs2 threads.
+        tmp_dir (str | None): Directory for the temporary search files (default: system temp).
 
     Returns:
-        LocalHit | None: The hit, or None when no positive-scoring alignment exists.
+        list[CopyResult]: One verdict per design, in input order.
+
+    Raises:
+        ValueError: If the cap is not a fraction in [0, 1], a sequence is empty or has invalid
+            letters, or MMseqs2 reports a query length that differs from the input.
     """
-    design, reference = normalize_sequence(design, alphabet), normalize_sequence(reference, alphabet)
-    hits = _strand_hits(design, reference, alphabet, both_strands, circular)
-    return max(hits, key=lambda hit: hit.identity, default=None)
-
-
-def _check_cap(max_identity: float) -> None:
     if not 0 <= max_identity <= 1:
         raise ValueError(f"max_identity must be a fraction in [0, 1], got {max_identity}")
-
-
-def nearest_copy(
-    design: str,
-    references: list[str],
-    alphabet: Alphabet,
-    max_identity: float,
-    *,
-    both_strands: bool = False,
-    circular: bool = False,
-    min_coverage: float = MIN_COVERAGE,
-) -> NearCopyResult:
-    """Apply the canonical near-copy rule against every reference.
-
-    A hit counts when it covers at least ``min_coverage`` of the design or of the
-    reference. The design passes when no counted hit has identity above
-    ``max_identity``.
-
-    Args:
-        design (str): Designed sequence.
-        references (list[str]): Reference sequences (shown examples and/or a pool).
-        alphabet (Alphabet): ``dna``, ``rna`` or ``protein``.
-        max_identity (float): Identity cap as a fraction (a question's 80% is 0.8).
-        both_strands (bool): Also align the design's reverse complement (nucleotides only).
-        circular (bool): Treat every reference as circular (see ``local_identity``).
-        min_coverage (float): Coverage of either sequence a hit needs to count.
-
-    Returns:
-        NearCopyResult: Pass/fail and the counted hit with the highest identity.
-    """
-    _check_cap(max_identity)
-    design = normalize_sequence(design, alphabet)
-    best: tuple[LocalHit, int] | None = None
-    for index, raw in enumerate(references):
-        reference = normalize_sequence(raw, alphabet)
-        for hit in _strand_hits(design, reference, alphabet, both_strands, circular):
-            counted = max(hit.query_coverage, hit.target_coverage) >= min_coverage - _TOLERANCE
-            if counted and (best is None or hit.identity > best[0].identity):
-                best = (hit, index)
-    if best is None:
-        return NearCopyResult(passes=True, hit=None, reference_index=None)
-    return NearCopyResult(passes=best[0].identity <= max_identity + _TOLERANCE, hit=best[0], reference_index=best[1])
-
-
-def union_coverage(
-    design: str,
-    references: list[str],
-    alphabet: Alphabet,
-    max_identity: float,
-    *,
-    min_hit_length: int,
-    both_strands: bool = False,
-    circular: bool = False,
-) -> UnionCoverage:
-    """Fraction of the design covered by local hits above the identity cap, pooled across references.
-
-    Each reference (and strand) contributes its best local alignment when that
-    alignment's identity exceeds ``max_identity`` and its design span has at least
-    ``min_hit_length`` positions. Only the best alignment per reference and strand is
-    used, so a design built from two pieces of the same reference is covered by one
-    piece only.
-
-    Args:
-        design (str): Designed sequence.
-        references (list[str]): Reference sequences, pooled.
-        alphabet (Alphabet): ``dna``, ``rna`` or ``protein``.
-        max_identity (float): Identity cap as a fraction; only hits above it contribute.
-        min_hit_length (int): Shortest design span a hit needs to contribute. Short local hits
-            above the cap occur by chance, so pooling many references needs this floor.
-        both_strands (bool): Also align the design's reverse complement (nucleotides only).
-        circular (bool): Treat every reference as circular (see ``local_identity``).
-
-    Returns:
-        UnionCoverage: Covered fraction, and whether it reaches ``MIN_UNION_COVERAGE``.
-    """
-    _check_cap(max_identity)
-    if min_hit_length < 1:
-        raise ValueError(f"min_hit_length must be at least 1, got {min_hit_length}")
-    design = normalize_sequence(design, alphabet)
-    covered = bytearray(len(design))
-    for raw in references:
-        reference = normalize_sequence(raw, alphabet)
-        for hit in _strand_hits(design, reference, alphabet, both_strands, circular):
-            if hit.identity > max_identity + _TOLERANCE and hit.query_end - hit.query_start >= min_hit_length:
-                covered[hit.query_start : hit.query_end] = b"\x01" * (hit.query_end - hit.query_start)
-    fraction = sum(covered) / len(design)
-    return UnionCoverage(fraction=fraction, flagged=fraction >= MIN_UNION_COVERAGE - _TOLERANCE)
+    queries = [_normalize(s, alphabet) for s in designs]
+    targets = [_normalize(s, alphabet) for s in references]
+    if not queries or not targets:
+        return [CopyResult(passes=True, nearest=None) for _ in queries]
+    nucleotide = alphabet != "protein"
+    best: list[CopyHit | None] = [None] * len(queries)
+    with tempfile.TemporaryDirectory(dir=tmp_dir) as tmp:
+        work = Path(tmp)
+        _write_fasta(work / "queries.fasta", queries)
+        _write_fasta(work / "targets.fasta", targets)
+        command = [
+            binary,
+            "easy-search",
+            str(work / "queries.fasta"),
+            str(work / "targets.fasta"),
+            str(work / "hits.tsv"),
+            str(work / "tmp"),
+            "--dbtype",
+            "2" if nucleotide else "1",
+            *(NUCLEOTIDE_ARGS if nucleotide else PROTEIN_ARGS),
+            *COMMON_ARGS,
+            "--max-seqs",
+            str(max(1000, len(targets))),
+            "--threads",
+            str(threads),
+            "--format-output",
+            _FORMAT,
+        ]
+        subprocess.run(  # noqa: S603 -- fixed MMseqs2 argv; sequences go through FASTA files
+            command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
+        )
+        for line in (work / "hits.tsv").read_text(encoding="ascii").splitlines():
+            q, t, nident, alnlen, qstart, qend, qlen, tstart, tend, tlen = map(int, line.split("\t"))
+            if qlen != len(queries[q]):
+                raise ValueError(f"MMseqs2 query length {qlen} differs from design {q} ({len(queries[q])})")
+            hit = CopyHit(
+                reference_index=t,
+                identity=nident / alnlen,
+                query_coverage=(abs(qend - qstart) + 1) / qlen,
+                target_coverage=(abs(tend - tstart) + 1) / tlen,
+            )
+            counted = max(hit.query_coverage, hit.target_coverage) >= MIN_COVERAGE - _TOLERANCE
+            if counted and (best[q] is None or hit.identity > best[q].identity):
+                best[q] = hit
+    return [CopyResult(passes=hit is None or hit.identity <= max_identity + _TOLERANCE, nearest=hit) for hit in best]

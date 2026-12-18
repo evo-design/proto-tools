@@ -1,13 +1,28 @@
-"""Tests for proto_tools/utils/sequence_identity.py (canonical near-copy rule)."""
+"""Tests for proto_tools/utils/sequence_identity.py (MMseqs2 near-copy rule).
+
+These run the MMseqs2 binary of the mmseqs2 toolkit env, so they are marked ``uses_env``.
+"""
 
 import random
+import shutil
 
 import pytest
 
-from proto_tools.utils.sequence_identity import local_identity, nearest_copy, union_coverage
+from proto_tools.utils.proto_home import get_proto_home
+from proto_tools.utils.sequence_identity import find_near_copies
+
+pytestmark = pytest.mark.uses_env
 
 _COMPLEMENT = str.maketrans("ACGT", "TGCA")
 _AMINO_ACIDS = "ACDEFGHIKLMNPQRSTVWY"
+
+
+@pytest.fixture(scope="module")
+def mmseqs() -> str:
+    env_binary = get_proto_home() / "proto_tool_envs" / "mmseqs2_env" / "bin" / "mmseqs"
+    binary = str(env_binary) if env_binary.exists() else shutil.which("mmseqs")
+    assert binary, f"No MMseqs2 binary at {env_binary} or on PATH; build the mmseqs2 toolkit env first"
+    return binary
 
 
 def _random(length: int, seed: int, letters: str = "ACGT") -> str:
@@ -27,132 +42,96 @@ REFERENCE = _random(100, 1)
 OTHER = _random(100, 2)
 
 
-def test_exact_copy_fails():
-    result = nearest_copy(REFERENCE, [OTHER, REFERENCE], "dna", 0.8)
+def _one(mmseqs, design, references, alphabet="dna", **kwargs):
+    return find_near_copies([design], references, alphabet, binary=mmseqs, **kwargs)[0]
+
+
+def test_exact_copy_fails(mmseqs):
+    result = _one(mmseqs, REFERENCE, [OTHER, REFERENCE])
     assert not result.passes
-    assert result.reference_index == 1
-    assert result.hit.identity == 1.0
-    assert result.hit.query_coverage == result.hit.target_coverage == 1.0
+    assert result.nearest.reference_index == 1
+    assert result.nearest.identity == 1.0
 
 
-def test_padded_copy_fails():
-    # The old design-length denominator gave 100 / 180 = 0.56 here and passed an 80% cap.
-    design = _random(40, 3) + REFERENCE + _random(40, 4)
-    result = nearest_copy(design, [REFERENCE], "dna", 0.8)
+def test_padded_copy_fails(mmseqs):
+    result = _one(mmseqs, _random(40, 3) + REFERENCE + _random(40, 4), [REFERENCE])
     assert not result.passes
-    assert result.hit.identity == 1.0
-    assert result.hit.target_coverage == 1.0
-    assert result.hit.query_coverage < 0.8
+    assert result.nearest.target_coverage == 1.0
+    assert result.nearest.query_coverage < 0.8
 
 
-def test_truncated_copy_fails():
-    result = nearest_copy(REFERENCE[10:90], [REFERENCE], "dna", 0.8)
+def test_truncated_copy_fails(mmseqs):
+    result = _one(mmseqs, REFERENCE[10:90], [REFERENCE])
     assert not result.passes
-    assert result.hit.query_coverage == 1.0
-    assert result.hit.target_coverage == pytest.approx(0.8)
+    assert result.nearest.query_coverage == 1.0
 
 
-def test_one_edit_copy_fails():
-    result = nearest_copy(_substitute(REFERENCE, [50]), [REFERENCE], "dna", 0.8)
+def test_one_edit_copy_fails(mmseqs):
+    result = _one(mmseqs, _substitute(REFERENCE, [50]), [REFERENCE])
     assert not result.passes
-    assert result.hit.identity == pytest.approx(0.99)
+    assert result.nearest.identity == pytest.approx(0.99)
 
 
-def test_chimera_caught_only_by_union():
-    design = REFERENCE[:50] + OTHER[50:]
-    assert nearest_copy(design, [REFERENCE, OTHER], "dna", 0.8).passes
-    union = union_coverage(design, [REFERENCE, OTHER], "dna", 0.8, min_hit_length=30)
-    assert union.flagged
-    assert union.fraction >= 0.95
-    single = union_coverage(design, [REFERENCE], "dna", 0.8, min_hit_length=30)
-    assert not single.flagged
+def test_unrelated_sequence_passes(mmseqs):
+    assert _one(mmseqs, _random(100, 5), [REFERENCE, OTHER]).passes
 
 
-def test_unrelated_sequence_passes():
-    design = _random(100, 5)
-    assert nearest_copy(design, [REFERENCE, OTHER], "dna", 0.8, both_strands=True).passes
-    assert not union_coverage(design, [REFERENCE, OTHER], "dna", 0.8, min_hit_length=30).flagged
-
-
-def test_short_design_copy_inside_long_reference_fails():
-    long_reference = _random(300, 6)
-    design = long_reference[120:140]
-    result = nearest_copy(design, [long_reference], "dna", 0.8)
-    assert len(design) < 30
-    assert not result.passes
-    assert result.hit.query_coverage == 1.0
-
-
-def test_short_unrelated_design_passes():
-    assert nearest_copy(_random(20, 7), [REFERENCE, OTHER], "dna", 0.8).passes
-
-
-def test_identity_equal_to_cap_passes():
-    reference = _random(50, 8)
+def test_identity_equal_to_cap_passes(mmseqs):
+    reference = REFERENCE[:50]
     design = _substitute(reference, list(range(5, 45, 4)))  # 10 interior mismatches over 50 columns
-    assert local_identity(design, reference, "dna").identity == pytest.approx(0.8)
-    assert nearest_copy(design, [reference], "dna", 0.8).passes
-    assert not nearest_copy(design, [reference], "dna", 0.79).passes
+    result = _one(mmseqs, design, [reference])
+    assert result.nearest.identity == pytest.approx(0.8)
+    assert result.passes
+    assert not _one(mmseqs, design, [reference], max_identity=0.79).passes
 
 
-def test_rna_letters_match_dna_reference():
-    hit = local_identity(REFERENCE.replace("T", "U").lower(), REFERENCE, "rna")
-    assert hit.identity == 1.0
+def test_u_and_t_are_the_same_letter(mmseqs):
+    assert not _one(mmseqs, REFERENCE.replace("T", "U"), [REFERENCE], "rna").passes
 
 
-def test_reverse_complement_needs_both_strands():
-    design = REFERENCE.translate(_COMPLEMENT)[::-1]
-    assert nearest_copy(design, [REFERENCE], "dna", 0.8).passes
-    result = nearest_copy(design, [REFERENCE], "dna", 0.8, both_strands=True)
-    assert not result.passes
-    assert result.hit.strand == "-"
-    assert (result.hit.query_start, result.hit.query_end) == (0, 100)
+def test_reverse_complement_fails(mmseqs):
+    assert not _one(mmseqs, REFERENCE.translate(_COMPLEMENT)[::-1], [REFERENCE]).passes
 
 
-def test_protein_padded_copy_fails():
+@pytest.mark.parametrize("length", [20, 25, 30])
+def test_short_copies_found(mmseqs, length):
+    long_reference = _random(300, 6)
+    assert not _one(mmseqs, long_reference[120 : 120 + length], [long_reference]).passes  # inside a long reference
+    short_reference = REFERENCE[:length]
+    assert not _one(mmseqs, short_reference, [short_reference]).passes
+    assert not _one(mmseqs, _substitute(short_reference, [length // 2]), [short_reference]).passes
+    assert not _one(mmseqs, "ACGTA" + short_reference + "TGCAT", [short_reference]).passes  # padded
+
+
+def test_short_unrelated_design_passes(mmseqs):
+    assert _one(mmseqs, _random(20, 7), [REFERENCE, OTHER, _random(300, 6)]).passes
+
+
+def test_ambiguity_codes_in_references(mmseqs):
+    references = [REFERENCE[:50] + "R" + REFERENCE[51:], "NNNN" + OTHER + "YKMSW"]
+    assert not _one(mmseqs, REFERENCE, references).passes
+    assert _one(mmseqs, _random(100, 8), references).passes
+
+
+def test_protein(mmseqs):
     reference = _random(120, 9, _AMINO_ACIDS)
-    design = reference + _random(60, 10, _AMINO_ACIDS)
-    result = nearest_copy(design, [reference], "protein", 0.8)
-    assert not result.passes
-    assert result.hit.target_coverage == 1.0
-    assert nearest_copy(_random(180, 11, _AMINO_ACIDS), [reference], "protein", 0.8).passes
+    padded = _one(mmseqs, reference + _random(60, 10, _AMINO_ACIDS), [reference], "protein")
+    assert not padded.passes
+    assert padded.nearest.target_coverage == 1.0
+    assert _one(mmseqs, _random(180, 11, _AMINO_ACIDS), [reference], "protein").passes
 
 
-def test_unknown_letters_never_identical():
-    assert local_identity("NNNNNNNN", "NNNNNNNN", "dna") is None
-    assert local_identity("XXXXXX", "XXXXXX", "protein") is None
+def test_batch_order_and_empty_references(mmseqs):
+    results = find_near_copies([_random(100, 12), REFERENCE], [REFERENCE], "dna", binary=mmseqs)
+    assert [r.passes for r in results] == [True, False]
+    assert find_near_copies([REFERENCE], [], "dna", binary=mmseqs)[0].passes
 
 
 @pytest.mark.parametrize(
-    "call",
-    [
-        lambda: nearest_copy("ACGT", ["ACGT"], "dna", 80),
-        lambda: nearest_copy("ACGJ", ["ACGT"], "dna", 0.8),
-        lambda: nearest_copy("", ["ACGT"], "dna", 0.8),
-        lambda: nearest_copy("MKV", ["MKV"], "protein", 0.8, both_strands=True),
-        lambda: union_coverage("ACGT", ["ACGT"], "dna", 0.8, min_hit_length=0),
-    ],
-    ids=["percent-cap", "bad-letter", "empty", "protein-strands", "zero-floor"],
+    "designs, references, alphabet, cap",
+    [([REFERENCE], [REFERENCE], "dna", 80), (["ACGJ"], [REFERENCE], "dna", 0.8), ([""], [REFERENCE], "dna", 0.8)],
+    ids=["percent-cap", "bad-letter", "empty"],
 )
-def test_invalid_input_raises(call):
+def test_invalid_input_raises(mmseqs, designs, references, alphabet, cap):
     with pytest.raises(ValueError):
-        call()
-
-
-def test_rotated_copy_of_circular_reference():
-    plasmid = _random(300, 12)
-    rotated = plasmid[200:] + plasmid[:200]
-    assert nearest_copy(rotated, [plasmid], "dna", 0.8).passes  # linear: each half covers < 0.8
-    result = nearest_copy(rotated, [plasmid], "dna", 0.8, circular=True)
-    assert not result.passes
-    assert result.hit.target_coverage == 1.0
-    assert result.hit.target_start == 200
-
-
-def test_padded_rotated_copy_of_circular_reference():
-    plasmid = _random(300, 13)
-    design = _random(120, 14) + plasmid[100:] + plasmid[:100]
-    result = nearest_copy(design, [plasmid], "dna", 0.8, both_strands=True, circular=True)
-    assert not result.passes
-    assert result.hit.target_coverage == 1.0
-    assert result.hit.query_coverage < 0.8
+        find_near_copies(designs, references, alphabet, cap, binary=mmseqs)
