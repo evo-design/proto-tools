@@ -103,6 +103,47 @@ def test_short_copies_found(mmseqs, length):
     assert not _one(mmseqs, "ACGTA" + short_reference + "TGCAT", [short_reference]).passes  # padded
 
 
+@pytest.mark.parametrize("positions", [[5, 13, 21], [2, 10, 18, 26]], ids=["3-edits", "4-edits"])
+def test_short_near_copy_with_edits_fails(mmseqs, positions):
+    short_reference = REFERENCE[:30]
+    design = _substitute(short_reference, positions)
+    result = _one(mmseqs, design, [short_reference])
+    assert not result.passes
+    assert result.nearest.identity == pytest.approx(1 - len(positions) / 30)
+    assert result.nearest.query_coverage == 1.0
+    long_reference = _random(300, 13)
+    assert not _one(mmseqs, _substitute(long_reference[100:130], positions), [long_reference]).passes
+
+
+def test_shared_motif_is_not_a_copy(mmseqs):
+    motif = _random(20, 14)
+    design = _random(500, 15) + motif + _random(500, 16)
+    reference = _random(400, 17) + motif + _random(600, 18)
+    assert _one(mmseqs, design, [reference]).passes
+
+
+PLASMID = _random(3000, 19)
+ROTATED = PLASMID[1200:] + PLASMID[:1200]
+
+
+def test_rotated_plasmid_fails_only_when_circular(mmseqs):
+    assert _one(mmseqs, ROTATED, [PLASMID]).passes
+    result = _one(mmseqs, ROTATED, [OTHER, PLASMID], circular=True)
+    assert not result.passes
+    assert result.nearest.reference_index == 1
+    assert result.nearest.target_coverage == 1.0
+    assert result.nearest.identity == 1.0
+
+
+def test_padded_rotated_plasmid_fails_when_circular(mmseqs):
+    design = _random(200, 20) + ROTATED + _random(200, 21)
+    assert _one(mmseqs, design, [PLASMID]).passes
+    result = _one(mmseqs, design, [PLASMID], circular=True)
+    assert not result.passes
+    assert result.nearest.target_coverage == 1.0
+    assert not _one(mmseqs, ROTATED.translate(_COMPLEMENT)[::-1], [PLASMID], circular=True).passes
+
+
 def test_short_unrelated_design_passes(mmseqs):
     assert _one(mmseqs, _random(20, 7), [REFERENCE, OTHER, _random(300, 6)]).passes
 
