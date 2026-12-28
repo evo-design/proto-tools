@@ -41,6 +41,8 @@ ESMFOLD2_MSA_MAX_DEPTH = 1024
 # Samples cf-ef2 folds at once.
 COLABFOLD_MAX_SAMPLES = 64
 _FAST_REASON = "proto-tools sends no MSA to esmfold2-fast, a single-sequence checkpoint"
+# Selenomethionine, which cf-ef2's job reader refuses rather than folding as methionine.
+_UNSUPPORTED_MODIFICATION = "MSE"
 
 
 # ============================================================================
@@ -249,11 +251,10 @@ class ESMFold2Config(MSAStructurePredictionConfig):
     def incompatible_input_reason(  # type: ignore[override]
         self, inputs: ESMFold2Input, backend: str, device: str
     ) -> str | None:
-        """Reject non-canonical protein residues on ``colabfold``'s Metal build.
+        """Reject non-canonical protein residues and ``MSE`` modifications on ``colabfold``'s Metal build.
 
-        Only protein chains are checked: the bug is specific to language-model tokenization of
-        non-atomized protein residues, so ligands, nucleic acids, and atomized modifications match
-        across builds.
+        Only protein chains are checked: both rules are specific to the port's handling of protein
+        residues, so ligands and nucleic acids match across builds.
         """
         if backend == COLABFOLD and parse_device_string(device).kind == "mps":
             for comp_idx, sp_complex in enumerate(inputs.complexes):
@@ -267,6 +268,19 @@ class ESMFold2Config(MSAStructurePredictionConfig):
                             f"({', '.join(unknown)}), which is not implemented for backend 'colabfold' on 'mps', "
                             "whose build maps it to the wrong language-model token; the reference backend needs "
                             "CUDA, so there is no esmfold2 path for such a sequence on Apple silicon"
+                        )
+                    positions = [
+                        mod.position
+                        for mod in chain.modifications
+                        if mod.modification_code == _UNSUPPORTED_MODIFICATION
+                    ]
+                    if positions:
+                        return (
+                            f"complex {comp_idx} carries an {_UNSUPPORTED_MODIFICATION} modification at position "
+                            f"{', '.join(str(position) for position in positions)}, which is not implemented for "
+                            "backend 'colabfold' on 'mps', whose job reader refuses it rather than folding it as "
+                            "methionine; the reference backend needs CUDA, so there is no esmfold2 path for such "
+                            "a chain on Apple silicon"
                         )
         return super().incompatible_input_reason(inputs, backend, device)
 

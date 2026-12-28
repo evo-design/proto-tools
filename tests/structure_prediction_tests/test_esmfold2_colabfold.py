@@ -273,12 +273,15 @@ def colabfold_runs_mps_here(monkeypatch):
     )
 
 
-def _batch(bad_last: bool) -> ESMFold2Input:
-    """Four complexes, the last of which carries an X when ``bad_last``."""
-    sequences = [_A, _A, _A, "MKVX" + _A if bad_last else _A]
-    return ESMFold2Input(
-        complexes=[Complex(chains=[Chain(sequence=sequence, entity_type="protein")]) for sequence in sequences]
-    )
+def _batch(bad_last: bool = False, modification_last: tuple[int, str] | None = None) -> ESMFold2Input:
+    """Four complexes, the last of which carries an X or a modification when asked for one."""
+    chains = [Chain(sequence=_A, entity_type="protein") for _ in range(3)]
+    if modification_last:
+        # _A carries no methionine, and Chain checks a modification against the residue it names.
+        chains.append(Chain(sequence=_B, entity_type="protein", modifications=[modification_last]))
+    else:
+        chains.append(Chain(sequence="MKVX" + _A if bad_last else _A, entity_type="protein"))
+    return ESMFold2Input(complexes=[Complex(chains=[chain]) for chain in chains])
 
 
 @fake_gpus(0, mps=1)
@@ -314,6 +317,37 @@ def test_a_non_canonical_residue_is_accepted_on_the_cuda_build():
     config = ESMFold2Config(backend="colabfold", device="cuda")
     assert config.incompatible_input_reason(_batch(bad_last=True), "colabfold", "cuda:0") is None
     assert config.incompatible_input_reason(_batch(bad_last=True), "reference", "cuda:0") is None
+
+
+@fake_gpus(0, mps=1)
+def test_an_mse_modification_refuses_the_whole_batch_on_mps(sent, colabfold_runs_mps_here):
+    """The Metal job reader refuses MSE outright, and only after loading the model's weight shards.
+
+    Same shape as the non-canonical residue rule above, and for the same reason: the refusal is the
+    config's, so a batch whose *last* complex carries the modification folds none of the three
+    before it, where the port's own error would land part-way through.
+    """
+    from proto_tools.backends.errors import BackendUnavailableError
+
+    with pytest.raises(BackendUnavailableError, match="MSE modification") as refusal:
+        run_esmfold2(_batch(modification_last=(1, "MSE")), ESMFold2Config(backend="colabfold", device="mps", seed=7))
+    assert "complex 3" in refusal.value.reason
+    assert "position 1" in refusal.value.reason
+    assert sent == []
+
+
+def test_only_mse_is_refused_and_only_on_the_metal_build():
+    """The reader refuses MSE alone, so neither another modification nor another build may trip it.
+
+    Asked of the rule rather than through a call, as the non-canonical residue case above is:
+    ``colabfold``'s hardware check refuses ``cuda`` outright on a Mac.
+    """
+    config = ESMFold2Config(backend="colabfold", device="cuda")
+    mse = _batch(modification_last=(1, "MSE"))
+    assert config.incompatible_input_reason(mse, "colabfold", "cuda:0") is None
+    assert config.incompatible_input_reason(mse, "reference", "cuda:0") is None
+    # A phosphothreonine is not the reader's problem, so the rule must name MSE rather than any modification.
+    assert config.incompatible_input_reason(_batch(modification_last=(3, "TPO")), "colabfold", "mps") is None
 
 
 @fake_gpus(0, mps=1)
