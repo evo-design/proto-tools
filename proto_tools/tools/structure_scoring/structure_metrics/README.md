@@ -25,6 +25,8 @@ Both metrics are useful as inexpensive sanity checks on structures produced by s
 
 ## Tools
 
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+
 ### Structure Quality Metrics (`structure-metrics`)
 
 Computes five quality metrics for each input structure: `helix_pct`, `sheet_pct`, `loop_pct` (secondary-structure composition on the 0 to 100 scale), `longest_alpha_helix` (residue count of the longest contiguous alpha-helical segment), and `gyration_radius` (radius of gyration in Å). Inputs are passed as a list of structures and results are returned in the same order.
@@ -32,22 +34,6 @@ Computes five quality metrics for each input structure: `helix_pct`, `sheet_pct`
 #### Applications
 
 This tool is appropriate as a fast first-pass filter for batch screening of predicted protein structures. Representative applications include flagging predicted structures with unrealistically long alpha helices that often arise as artifacts on low-confidence regions, identifying extended or disordered conformations that fail to fold compactly, summarising the secondary-structure composition of a designed protein, and ranking generated structures by structural plausibility before more expensive downstream analyses.
-
-#### Usage Tips
-
-- **Inputs accept a list of `Structure` objects, file paths, or raw PDB or mmCIF content strings.** A single bare input is automatically wrapped in a list. Each item is coerced to a `Structure` before analysis.
-- **All five metrics are computed over every chain of the input structure.** There is no per-chain breakdown at the tool level. To analyse a specific chain, extract that chain into its own `Structure` using `Structure.select_chain()` before passing it in.
-- **Filter thresholds depend on the protein family.** A 50-residue alpha helix is a strong artifact signal for a typical globular protein but is normal for coiled-coil and fibrous proteins. A gyration radius above 45 Å indicates failed folding for a 1000-residue protein but is expected for naturally elongated proteins. Calibrate thresholds against known structures of the protein family being screened.
-- **The `secondary_structure_percentages` summary and `longest_alpha_helix` use the same P-SEA assignment.** The helix percentage and longest contiguous helix length are derived from the same per-residue annotation, so a structure with `helix_pct=80` and `longest_alpha_helix=200` indicates that nearly the entire structure is one continuous helix.
-
-## Toolkit Notes
-
-<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
-
-These apply to every Structure Metrics tool in this toolkit (`structure-metrics`).
-
-- **Outputs are returned as typed metric objects.** Each `StructureQualityMetrics` entry carries `longest_alpha_helix` (integer residue count), `gyration_radius` (Å), `helix_pct`, `sheet_pct`, and `loop_pct` (all on the 0 to 100 scale). Results can be exported to CSV or JSON through the standard export method.
-- **The tool implementation runs entirely in-process and uses CPU only.** Computation is performed in pure Python through Biotite, with no standalone environment or separate program invoked. Per-structure runtime is sub-second for typical protein sizes and scales linearly with the number of input structures.
 
 ## Hardware Compatibility
 

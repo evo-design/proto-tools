@@ -131,6 +131,8 @@ proto_tools/tools/{category}/{toolkit}/
   __init__.py
   {tool_key_snake}.py
   README.md
+  AGENTS.md                # usage tips and toolkit notes for agents
+  CLAUDE.md                # symlink to AGENTS.md
   cite.bib
   license.yaml
   links.yaml

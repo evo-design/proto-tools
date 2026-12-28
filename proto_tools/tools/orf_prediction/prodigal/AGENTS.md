@@ -1,0 +1,21 @@
+# Prodigal
+
+## Toolkit Notes
+
+These apply to every Prodigal tool in this toolkit (`prodigal-prediction`).
+
+- **Prodigal is appropriate for prokaryotic genomes only.** The scoring model is calibrated for bacterial and archaeal gene structure, and the program does not handle introns. Eukaryotic gene prediction requires a dedicated eukaryotic gene finder.
+- **Input sequences are accepted as a single string or a list of strings and are normalised to uppercase before gene calling.** IUPAC ambiguity codes are permitted in the input. The validator raises an error when the input contains characters that are not recognised DNA nucleotides or IUPAC codes.
+- **`num_threads` controls the parallelism used to process multiple input sequences.** Each input sequence is processed by an independent worker, so increasing the thread count benefits batches of many sequences but has no effect on a single input. The default automatically detects the number of available CPU cores.
+- **Position fields are 1-indexed to match standard biological residue numbering conventions.** Gene start and end positions on the parent sequence follow the conventions used in GenBank annotations and the published literature, so positions can be compared directly against external references without conversion.
+
+## Tools
+
+### Prodigal ORF Prediction (`prodigal-prediction`)
+
+- **`meta_mode` selects the operating mode and is the most consequential setting.** The default of `meta_mode=True` applies a panel of pre-trained parameters that is appropriate for short contigs, draft assemblies, and metagenomic samples. A value of `meta_mode=False` instead trains scoring parameters on the input sequence itself and requires at least approximately 100 kilobases of input for reliable training. The single-genome mode is appropriate for complete or near-complete genomes when sufficient training sequence is available.
+- **`translation_table` selects the [genetic code](https://en.wikipedia.org/wiki/Genetic_code) and is only consulted in single-genome mode.** In meta mode the pre-trained metagenomic models carry their own internal translation tables, and this parameter has no effect on the output. The default value of `"bacterial"` corresponds to NCBI table 11 (bacterial, archaeal, and plant plastid code). A value of `"mycoplasma"` selects NCBI table 4 (Mycoplasma and Spiroplasma), and `"standard"` selects NCBI table 1 (the standard genetic code). Additional supported NCBI tables are appropriate for organisms that use the corresponding alternative codes.
+- **`closed_ends` controls whether partial genes at sequence boundaries are reported.** The default of `closed_ends=False` allows partial genes at the 5' and 3' ends of each input sequence, which is appropriate for linear contigs and draft assemblies in which real genes may extend across the assembly boundary. A value of `closed_ends=True` prevents partial-gene predictions and is appropriate for complete circular genomes such as bacterial chromosomes and plasmids, in which there are no true sequence ends.
+- **`min_gene` is the minimum gene length in nucleotides and defaults to 90.** This corresponds to approximately 30 amino acids. Lower values can be considered for draft assemblies in which short gene fragments are expected at contig boundaries, while higher values are appropriate when only larger, well-defined genes are of interest.
+- **`mask=True` excludes regions of unresolved nucleotides from gene calling.** When the input contains runs of `N` characters representing low-quality or gap regions, a value of `mask=True` prevents Prodigal from calling genes that span those regions, which is appropriate for draft assemblies with significant unresolved sequence content.
+- **Partial-gene status is reported as a two-digit code on each predicted gene.** A status of `00_00` indicates a complete gene with both a start and a stop codon present in the input. A status of `10_00` indicates a gene that is truncated at the 5' end of the input, `00_01` indicates truncation at the 3' end, and `10_01` indicates truncation at both ends. Partial genes commonly represent real coding sequences that extend beyond the boundary of the input and should not be excluded from downstream analyses without consideration.

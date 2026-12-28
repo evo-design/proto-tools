@@ -207,16 +207,14 @@ def test_get_input_doc_excludes_output_metadata_fields() -> None:
 # ── Badge linkification ─────────────────────────────────────────────────────
 
 
-def test_extracted_toolkit_notes_have_no_badge_html() -> None:
+def test_extracted_sections_have_no_badge_html() -> None:
     """Badge <a><img></a> HTML is collapsed to markdown links in extracted text."""
-    entry = get_tool_docs("esm2-embedding")
-    assert entry is not None
-    notes = entry.toolkit_notes or ""
-    assert "<img" not in notes
-    assert "shields.io" not in notes
+    tools = get_readme_section("esm2-embedding", "Tools") or ""
+    assert "<img" not in tools
+    assert "shields.io" not in tools
     # The four guide links survive as markdown links.
-    assert "[Tool Persistence guide](https://proto.evodesign.org/docs/tools/guides/tool-persistence)" in notes
-    assert "[Cloud Inference guide](https://proto.evodesign.org/docs/tools/guides/cloud-inference)" in notes
+    assert "[Tool Persistence guide](https://proto.evodesign.org/docs/tools/guides/tool-persistence)" in tools
+    assert "[Cloud Inference guide](https://proto.evodesign.org/docs/tools/guides/cloud-inference)" in tools
 
 
 def test_raw_get_readme_preserves_badge_html() -> None:

@@ -90,7 +90,7 @@ ToolRegistry.get_config_doc("esm2-embedding")
 ToolRegistry.get_output_doc("esm2-embedding")
 ```
 
-`get_tool_docs()` returns one registered tool's README section plus toolkit notes and parsed license metadata by default. Pass `include_toolkit_notes=False` when only tool-specific prose is needed.
+`get_tool_docs()` returns one registered tool's README section with its usage tips, plus toolkit notes and parsed license metadata by default. The usage tips and toolkit notes come from the toolkit's `AGENTS.md`. Pass `include_toolkit_notes=False` when only tool-specific prose is needed.
 
 ## Schemas and Examples
 

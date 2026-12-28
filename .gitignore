@@ -40,6 +40,8 @@ tests/logs/
 
 # Documentation override file
 CLAUDE.md
+# Toolkit CLAUDE.md files are tracked symlinks to their AGENTS.md
+!proto_tools/tools/*/*/CLAUDE.md
 
 # pytest
 .pytest_cache/

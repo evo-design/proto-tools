@@ -26,6 +26,8 @@ AlphaGenome ([Avsec et al., 2026](https://doi.org/10.1038/s41586-025-10014-0)) i
 
 ## Tools
 
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+
 ### Predict Intervals (`alphagenome-predict-intervals`)
 
 Predicts base-resolution regulatory signal tracks for one or more genomic intervals specified by chromosome and coordinates.
@@ -33,11 +35,6 @@ Predicts base-resolution regulatory signal tracks for one or more genomic interv
 #### Applications
 
 This tool surveys predicted chromatin accessibility, expression, transcription factor binding, and histone marks across a locus of interest, and supports comparison of predicted regulatory activity between cell types or tissues by restricting the prediction to chosen ontology terms. The resulting profiles also serve as references that later variant or mutagenesis analyses can be compared against.
-
-#### Usage Tips
-
-- **The requested outputs are configurable.** Any combination of the available output types may be requested together in a single call.
-- **Center the feature of interest.** The model has the most flanking context in both directions at the center of the requested interval, so predictions are best supported there.
 
 ### Predict Sequences (`alphagenome-predict-sequences`)
 
@@ -47,11 +44,6 @@ Predicts the same regulatory signal tracks directly from raw DNA sequences rathe
 
 This tool scores synthetic or edited sequences, such as designed promoters and enhancers, that do not correspond to a reference genome position, and it is well suited to evaluating candidate sequences from a generative model before committing to laboratory synthesis.
 
-#### Usage Tips
-
-- **Raw sequences are not resized.** Each sequence must already be exactly one of the supported context lengths (16,384 / 131,072 / 524,288 / 1,048,576 bp). To score a shorter region, pad it with flanking context up to the nearest supported length, or use **Predict Intervals** with genomic coordinates, which fetches and resizes the reference context automatically.
-- **Only DNA bases are accepted.** Sequences may contain only the bases A, C, G, T, and N.
-
 ### Predict Variants (`alphagenome-predict-variants`)
 
 Predicts regulatory signal tracks for both the reference and alternate alleles of a variant within its surrounding interval.
@@ -59,11 +51,6 @@ Predicts regulatory signal tracks for both the reference and alternate alleles o
 #### Applications
 
 This tool shows how a non-coding variant reshapes predicted accessibility, expression, or splicing across a region, and it reveals the spatial extent of a variant's predicted effect rather than reducing it to a single number.
-
-#### Usage Tips
-
-- **The variant must lie within the interval.** A wider interval captures more of the distal regulatory consequences of the variant.
-- **Use variant scoring for a ranked summary.** When only effect-size magnitudes are needed, the variant scoring operation is more direct than reading the raw tracks.
 
 ### Score Variants (`alphagenome-score-variants`)
 
@@ -73,11 +60,6 @@ Summarizes variant effects into per-track records using the model's recommended 
 
 This tool prioritizes candidate causal variants from a fine-mapping or [genome-wide association study](https://en.wikipedia.org/wiki/Genome-wide_association_study) and annotates lists of non-coding variants with predicted effects across many assays at once.
 
-#### Usage Tips
-
-- **`variant_scorers` defaults to the full recommended set.** Leaving it unset gives broad coverage but takes longer, while naming individual scorers restricts the analysis to the assays that matter for the question.
-- **The `_ACTIVE` suffix changes what is measured.** Standard scorers report the directional change between alleles (the log fold change of the alternate against the reference), whereas `_ACTIVE` scorers report the absolute activity level of the stronger allele and are non-directional.
-
 ### Score Intervals (`alphagenome-score-intervals`)
 
 Produces gene-level RNA-seq expression scores summarizing predicted activity across one or more genomic intervals.
@@ -86,10 +68,6 @@ Produces gene-level RNA-seq expression scores summarizing predicted activity acr
 
 This tool estimates predicted expression for genes overlapping a region of interest and compares predicted activity across a panel of intervals on a common scale.
 
-#### Usage Tips
-
-- **Interval scoring is gene-centric.** It depends on a wide region of context, so intervals must be large enough to contain the surrounding gene. Very short intervals are not suitable.
-
 ### Score ISM Variants Batch (`alphagenome-score-ism-variants-batch`)
 
 Performs in silico mutagenesis by scoring every single-base substitution across a chosen sub-window and returning the effects as per-track records.
@@ -97,20 +75,6 @@ Performs in silico mutagenesis by scoring every single-base substitution across 
 #### Applications
 
 This tool maps which exact positions within a promoter or enhancer drive a predicted regulatory signal and produces per-base importance profiles suitable for visualization as sequence logos.
-
-#### Usage Tips
-
-- **Keep the mutagenesis window narrow.** The sub-window must lie fully inside the surrounding interval, and because the number of scored substitutions grows with its width, windows of tens to low hundreds of bases keep each run tractable.
-- **An existing variant can be applied first.** A known variant may be set before mutagenesis to explore how it changes the local sensitivity landscape.
-
-## Toolkit Notes
-
-<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
-
-- **The model weights are gated.** Running any tool requires accepting the AlphaGenome Terms of Use and authenticating with a HuggingFace access token, and use is restricted to non-commercial scientific research.
-- **Coordinates are 0-based and half-open.** Genomic intervals follow the [BED](https://en.wikipedia.org/wiki/BED_(file_format)) convention used throughout genome browsers, where the start is inclusive and the end is exclusive.
-- **Context lengths are fixed.** AlphaGenome operates at 16,384, 131,072, 524,288, and 1,048,576 base pairs. Intervals that do not already match one of these lengths are centered and resized up to the smallest supported length that contains them, and longer windows capture more distal regulation at higher compute cost.
-- **Output can be filtered by tissue and organism.** The prediction tools restrict their tracks to particular cell types or tissues through ontology CURIEs such as [UBERON](https://en.wikipedia.org/wiki/Uberon), CL, and EFO terms, and every tool runs against either the human or mouse genome through the organism setting.
 
 ## Hardware Compatibility
 

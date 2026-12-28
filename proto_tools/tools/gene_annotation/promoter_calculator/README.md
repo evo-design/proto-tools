@@ -25,6 +25,8 @@ The reference Python implementation used here is the [barricklab/promoter-calcul
 
 ## Tools
 
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+
 ### Salis Lab Promoter Calculator (`promoter-calculator`)
 
 Scans one or more DNA sequences on both strands for every candidate σ70 transcription start site and returns, per sequence, a list of `PromoterPrediction` rows. Each row carries the predicted TSS position and strand, the binding free energy `dG_total` (kcal/mol), the transcription initiation rate `Tx_rate` (arbitrary units), the DNA spanning the predicted promoter, and the start and end positions of the UP, −35, spacer, −10, and discriminator elements.
@@ -32,24 +34,6 @@ Scans one or more DNA sequences on both strands for every candidate σ70 transcr
 #### Applications
 
 Use this to quantify σ70 promoter strength when designing or analysing *E. coli* expression cassettes. Common workflows include ranking a synthetic library such as the [Anderson collection](https://parts.igem.org/Promoters/Catalog/Anderson) of J231xx variants by predicted `Tx_rate` to pick a target strength, sweeping a candidate construct to flag unintended cryptic promoters that could drive off-target transcription before ordering DNA, and annotating native intergenic regions across an *E. coli* genome to estimate baseline σ70 activity. Pair the predicted transcription rate with downstream [ribosome binding site](https://en.wikipedia.org/wiki/Shine-Dalgarno_sequence) strength and plasmid copy number when projecting end-to-end protein expression.
-
-#### Usage Tips
-
-- **Set `circular=True` for plasmids and bacterial chromosomes.** Linear scanning of a circular sequence cannot see candidates that span the wraparound origin. When the input is circular, the calculator examines the junction explicitly and recovers any promoter that straddles it.
-- **Short inputs need flanking context to score.** The element scan needs roughly 20 nucleotides on either side of the promoter region. Sequences shorter than the scan window return no predictions. Pad with neutral flanking sequence when scoring a single promoter element in isolation.
-- **Predictions are calibrated for *E. coli* σ70 only.** Applying the model to other organisms or to alternative sigma factors (σS, σ32, σ54, σ28) is not validated. Treat any cross-organism output as a relative ranking, not as a calibrated rate.
-- **`Tx_rate` is transcription initiation, not protein expression.** The model captures RNA polymerase binding and open-complex formation. End-to-end expression also depends on the ribosome binding site, mRNA stability, copy number, and growth state, none of which the calculator sees.
-- **The model does not see transcription factors, attenuation, or anti-σ factors.** Repression by a TF bound near the promoter, riboswitch attenuation, and anti-σ sequestration all reduce in vivo output without changing the predicted `Tx_rate`. Use the prediction as the unregulated upper bound.
-
-## Toolkit Notes
-
-<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
-
-These apply to every Promoter Calculator tool in this toolkit (`promoter-calculator`).
-
-- **Runs on CPU only.** The model is a Ridge-regression sum over 346 coefficients that ship with the Python source. No neural network is loaded at inference time, and there is no GPU acceleration to enable.
-- **Self-contained after install.** The standalone setup builds a Python virtual environment and pulls dependencies once. Subsequent runs need no further network access and no model-weight downloads.
-- **`threads` parallelises the internal TSS scan within a single sequence.** Raising it shortens wall-clock time on long inputs but does not change the predictions. Across input sequences the wrapper itself runs sequentially.
 
 ## Hardware Compatibility
 

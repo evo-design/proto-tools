@@ -27,6 +27,8 @@ These tools expose the per-tissue **splice-site probability** score, the same P(
 
 ## Tools
 
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+
 ### Pangolin Splice-Site Prediction (`pangolin-predict`)
 
 Predicts per-position, tissue-specific splice-site probability scores along one or more DNA sequences.
@@ -35,12 +37,6 @@ Predicts per-position, tissue-specific splice-site probability scores along one 
 
 Use this to scan a gene, transcript, or designed sequence for where splice sites are predicted and how strongly, resolved by tissue. Typical workflows include mapping the donor/acceptor splice-score landscape of a locus, comparing predicted scores across heart/liver/brain/testis to find tissue-specific sites, and generating per-position tracks for downstream visualization or differential analysis.
 
-#### Usage Tips
-
-- **Each sequence needs 5,000 bp of flanking context on each side** (`PANGOLIN_FLANK`). A length-`N` sequence yields predictions for the central `N - 10000` positions, so the minimum input is 10,001 bp. The `output_start` field reports the input index (always `5000`) of the first scored position.
-- **`tissues`** selects which of `HEART`, `LIVER`, `BRAIN`, `TESTIS` are ensembled (default: all four). The score columns are emitted in the order given by `tissues`, so request only the tissues you need and read columns by that order.
-- Inputs accept a single sequence string (auto-wrapped) or a list; outputs are 1:1 with inputs. Sequences are validated as DNA (A/C/G/T/N, uppercased) before scoring.
-
 ### Pangolin Variant Splice Scoring (`pangolin-score-variants`)
 
 Scores the splicing gain/loss effect of variants by comparing the predicted splice-site probability between the reference and alternate sequence.
@@ -48,23 +44,6 @@ Scores the splicing gain/loss effect of variants by comparing the predicted spli
 #### Applications
 
 Use this to prioritize candidate splice-altering variants - SNVs and simple indels - by how much they are predicted to increase (gain) or decrease (loss) the splice-site probability near the variant. It suits variant-interpretation pipelines and saturation/screen analyses where each variant is supplied with its local reference window.
-
-#### Usage Tips
-
-- **Variant scoring is sequence-centric: no genome FASTA is required.** Provide each variant's reference window (`sequence`), the 0-based `variant_position`, and the `reference_bases`/`alternate_bases` alleles. The reference allele must match the window at that position, and the variant needs **5,000 bp of flank on each side** (`PANGOLIN_FLANK`).
-- **`distance`** (default `50`) sets the ± reporting window around the variant. To report scores over the full window the sequence should provide `PANGOLIN_FLANK + distance` bp of flank on each side; with less context the reporting window is clipped to the available flank.
-- **`tissues`** behaves as in prediction: gain and loss are reduced (max increase / max decrease) across the selected tissues. `max_gain`/`max_loss` summary metrics and the `increase_position`/`decrease_position` peaks are reported relative to the variant in bp.
-- **Annotation-based score masking (the upstream CLI `--mask` option) is not supported**, because it requires exon annotations; raw gain/loss scores are returned.
-
-## Toolkit Notes
-
-<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
-
-These apply to both tools in this toolkit (`pangolin-predict`, `pangolin-score-variants`).
-
-- **GPU recommended.** Pangolin runs on GPU (default `device="gpu"`) for practical throughput. CPU works but is slow, especially for long sequences or many variants.
-- **Model weights ship inside the pip package** (~180 MB) and are installed automatically with the standalone environment - no separate weight download or gated access is required.
-- **Deterministic outputs.** Pangolin inference is deterministic. The same sequence and tissue selection produce the same scores, so results are cacheable and reproducible.
 
 ## Hardware Compatibility
 

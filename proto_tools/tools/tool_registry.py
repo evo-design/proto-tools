@@ -1955,8 +1955,8 @@ class ToolRegistry:
         """Return the tool's H3 subsection from its toolkit README.
 
         When ``include_toolkit_notes`` is True (default), the returned entry's
-        ``toolkit_notes`` field is also populated from the toolkit's
-        ``## Toolkit Notes`` section, since those tips apply to every tool in
+        ``toolkit_notes`` field is also populated from the ``## Toolkit Notes``
+        section of the toolkit's ``AGENTS.md``, since those tips apply to every tool in
         the toolkit. When ``include_license`` is True (default), the entry's
         ``license`` field is populated from the toolkit's ``license.yaml`` so
         gating and usage terms come back in the same call. See

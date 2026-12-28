@@ -25,6 +25,8 @@ MAFFT exposes several algorithm variants that differ in pairwise scoring and ref
 
 ## Tools
 
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+
 ### MAFFT Alignment (`mafft-align`)
 
 Performs multiple sequence alignment over two or more input sequences using the bundled `mafft` command-line program. The selected algorithm variant is controlled by the `align_method` configuration field. The tool returns a typed `MSA` object containing the aligned sequences and their identifiers, with helpers for column statistics and serialisation to FASTA or A3M.
@@ -32,22 +34,6 @@ Performs multiple sequence alignment over two or more input sequences using the 
 #### Applications
 
 This tool is appropriate for any analysis that benefits from a multiple sequence alignment of homologous protein or nucleotide sequences. Common downstream uses include phylogenetic-tree inference, conservation analysis over alignment columns to identify functionally important residues, homology modelling against a related reference, motif and domain discovery across a protein family, and variant-effect analysis in the context of the conserved structural and functional positions revealed by the alignment.
-
-#### Usage Tips
-
-- **`align_method="auto"` is the default and lets MAFFT select an algorithm based on input size.** Use `localpair` for sequences with a single conserved domain flanked by variable regions, `globalpair` for full-length homologs of similar length, and `genafpair` for multi-domain sequences separated by long unalignable regions. The `*pair` variants run in O(N^2) time and are appropriate for up to a few hundred sequences.
-- **`max_iterations=0` (the default) skips iterative refinement.** Raise it to enable the full `*-INS-i` refinement pipeline when paired with one of the `*pair` methods. A value around `1000` is appropriate for high-accuracy alignments of small to medium datasets.
-- **`threads=1` is the default; raise it on large alignments.** MAFFT parallelises both the all-against-all distance computation and the iterative refinement passes, so increasing the thread count yields substantial wall-time reductions on alignments of hundreds of sequences or longer.
-- **Inputs must contain at least two non-empty sequences.** The input validator hard-errors otherwise. Auto-generated identifiers default to `seq_0`, `seq_1`, and so on when `sequence_ids` is omitted.
-- **`extra_args` accepts verbatim `mafft` CLI tokens.** Pass any CLI flag not exposed as a typed field through this list (for example `["--retree", "3", "--reorder"]` to control the guide-tree rebuild schedule). Tokens are inserted before the input FASTA path and take precedence over MAFFT's own defaults.
-
-## Toolkit Notes
-
-<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
-
-These apply to every MAFFT tool in this toolkit (`mafft-align`).
-
-- **Outputs are returned as typed `MSA` objects.** The `msa` field of `MafftOutput` exposes the aligned sequences, their identifiers, alignment dimensions, column-level conservation statistics, and gap-statistics properties. The result serialises to FASTA or A3M through the standard export interface.
 
 ## Hardware Compatibility
 

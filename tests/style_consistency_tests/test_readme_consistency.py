@@ -30,7 +30,6 @@ _REQUIRED_SECTIONS = [
     "Overview",
     "Background",
     "Tools",
-    "Toolkit Notes",
 ]
 
 # Overview section length cap (characters of body text, excluding the heading).
@@ -220,7 +219,7 @@ def test_has_doc_badge(readme: Path) -> None:
 # pinned here.
 _VIEW_DOCS_BADGE_IMG = '<img align="right" src="https://img.shields.io/badge/View_Docs-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="View Docs">'
 _EXAMPLE_NOTEBOOK_BADGE = '<a href="examples/example.ipynb"><img align="right" src="https://img.shields.io/badge/Example_Notebook-2e7d32?style=flat-square&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik0yIDNoNmE0IDQgMCAwIDEgNCA0djE0YTMgMyAwIDAgMC0zLTNIMnoiLz48cGF0aCBkPSJNMjIgM2gtNmE0IDQgMCAwIDAtNCA0djE0YTMgMyAwIDAgMSAzLTNoN3oiLz48L3N2Zz4=" alt="Example Notebook"></a>'
-_TOOLKIT_NOTES_GUIDE_BADGES = '<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>'
+_GUIDE_BADGES = '<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>'
 
 
 @pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
@@ -242,22 +241,19 @@ def test_badges_are_canonical(readme: Path) -> None:
     """Tool READMEs must use the exact canonical markup for every fixed badge.
 
     Pins the View Docs ``<img>``, the Example Notebook anchor, and the four
-    Toolkit Notes guide badges byte-for-byte so they are identical catalog-wide.
-    The guide badges must sit inside ``## Toolkit Notes``: Tool Persistence, Device
+    guide badges byte-for-byte so they are identical catalog-wide. The guide badges
+    must sit at the top of ``## Tools``, before the first tool: Tool Persistence, Device
     Management, Parallel Execution, and Cloud Inference apply to every tool at
-    runtime, so the toolkit-level notes must surface them. The Proto badge is
-    capability-gated and verified in ``test_proto_tools_badge_matches_remote_capability``.
+    runtime. The Proto badge is capability-gated and verified in
+    ``test_proto_tools_badge_matches_remote_capability``.
     """
     text = readme.read_text()
-    notes = re.search(r"^## Toolkit Notes\s*\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    tools = re.search(r"^## Tools\s*\n(.*?)(?=^##+ |\Z)", text, re.MULTILINE | re.DOTALL)
 
     canonical = {
         "View Docs badge <img>": (_VIEW_DOCS_BADGE_IMG, text),
         "Example Notebook badge": (_EXAMPLE_NOTEBOOK_BADGE, text),
-        "Toolkit Notes guide badges (inside '## Toolkit Notes')": (
-            _TOOLKIT_NOTES_GUIDE_BADGES,
-            notes.group(1) if notes else "",
-        ),
+        "guide badges (under '## Tools', before the first tool)": (_GUIDE_BADGES, tools.group(1) if tools else ""),
     }
     missing = [name for name, (markup, scope) in canonical.items() if markup not in scope]
     assert not missing, (
@@ -497,36 +493,6 @@ def test_license_section_matches_yaml(readme: Path) -> None:
 
 
 @pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_gated_weights_noted_in_toolkit_notes(readme: Path) -> None:
-    """Toolkits with gated weights must flag it in ``## Toolkit Notes``.
-
-    Agents pull the Toolkit Notes section via get_tool_docs, so an access
-    restriction declared by ``weights.access`` must be visible there too, not
-    only in the License callout.
-    """
-    text = readme.read_text()
-
-    license_path = readme.parent / "license.yaml"
-    if not license_path.exists():
-        return
-    lic = yaml.safe_load(license_path.read_text())
-    weights = lic.get("weights")
-    access = weights.get("access") if isinstance(weights, dict) else None
-    if not access:
-        return
-
-    match = re.search(r"^## Toolkit Notes\s*\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
-    assert match, (
-        f"{_tool_id(readme)}/README.md declares weights.access='{access}' but has no "
-        f"'## Toolkit Notes' section to flag it for agents."
-    )
-    assert "gated" in match.group(1).lower(), (
-        f"{_tool_id(readme)}/README.md declares weights.access='{access}' but its '## Toolkit Notes' "
-        f"section does not mention the gating; agents pulling tool docs won't see it."
-    )
-
-
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
 def test_has_required_sections(readme: Path) -> None:
     """README must contain all required H2 sections (exact match)."""
     text = readme.read_text()
@@ -626,10 +592,9 @@ def _tools_section_h3_bodies(text: str) -> dict[str, str]:
     return bodies
 
 
-# Per-tool subsection contract for polished READMEs. Each H3 tool entry must
-# follow the three-section pattern: an overview paragraph directly under the
-# H3, then `#### Applications`, then `#### Usage Tips`.
-_REQUIRED_TOOL_H4S = ("Applications", "Usage Tips")
+# Per-tool subsection contract. Each H3 tool entry has an overview paragraph directly under the H3, then
+# `#### Applications`. Its usage tips live in the toolkit's AGENTS.md.
+_REQUIRED_TOOL_H4S = ("Applications",)
 
 
 @pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
@@ -639,12 +604,8 @@ def test_tools_section_lists_all_tools(readme: Path) -> None:
     Each H3 must reference the tool's registry key as inline code (e.g. ``### BLAST Search
     (`blast-search`)``). H3 entries that don't correspond to a registered tool are rejected.
 
-    Polished READMEs (those that have started using ``#### Applications`` or
-    ``#### Usage Tips`` H4s under any tool) must additionally follow the three-section
-    pattern under every H3: an overview paragraph directly under the header, then
-    ``#### Applications`` and ``#### Usage Tips`` H4 subsections in that order, each
-    with a non-empty body. READMEs that have not started the migration are exempted
-    from the three-section check; see the TODO note below.
+    Every H3 must also have an overview paragraph directly under the header, then a non-empty
+    ``#### Applications`` H4 subsection.
     """
     keys = _toolkit_keys(readme)
     assert keys, f"{_tool_id(readme)} has no registered tools — toolkit may not export anything"
@@ -695,8 +656,8 @@ def test_tools_section_lists_all_tools(readme: Path) -> None:
                 pattern_issues.append(f"  `{key}`: `#### {h4_names[i]}` has no body")
 
     assert not pattern_issues, (
-        f"{_tool_id(readme)}/README.md tool entries don't follow the three-section pattern "
-        f"(overview paragraph, `#### Applications`, `#### Usage Tips`):\n" + "\n".join(pattern_issues)
+        f"{_tool_id(readme)}/README.md tool entries don't follow the pattern "
+        f"(overview paragraph, then `#### Applications`):\n" + "\n".join(pattern_issues)
     )
 
 

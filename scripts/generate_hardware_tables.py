@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Regenerate the hardware compatibility section of every toolkit README. Run after editing a ``platforms.yaml``.
 
-Each toolkit README has a generated ``## Hardware Compatibility`` section directly after ``## Toolkit Notes``. It says
+Each toolkit README has a generated ``## Hardware Compatibility`` section directly after ``## Tools``. It says
 whether the toolkit's environment is verified on, untested on or incompatible with each platform, with any build note
 or reason, from the ``platforms.yaml`` in its ``standalone/`` (see ``notes/tool-environments.md``). A toolkit without its own environment runs in the main process, so it runs
 wherever proto-tools does.
@@ -90,20 +90,20 @@ def section_body(text: str) -> str | None:
 
 
 def _with_section(text: str, body: str) -> str:
-    """Return the README with its hardware section set to ``body``, added after ``## Toolkit Notes`` if absent."""
+    """Return the README with its hardware section set to ``body``, added after ``## Tools`` if absent."""
     section = f"{HEADING}\n\n{body}\n"
     current = re.search(rf"^{HEADING}\s*\n.*?(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
     if current is not None:
         rest = text[current.end() :]
         gap = "\n" if rest else ""
         return f"{text[: current.start()]}{section}{gap}{rest}"
-    notes = re.search(r"^## Toolkit Notes\s*$", text, re.MULTILINE)
-    if notes is None:
-        raise ValueError("README has no '## Toolkit Notes' section to place the hardware section after")
-    following = re.search(r"^## ", text[notes.end() :], re.MULTILINE)
+    tools = re.search(r"^## Tools\s*$", text, re.MULTILINE)
+    if tools is None:
+        raise ValueError("README has no '## Tools' section to place the hardware section after")
+    following = re.search(r"^## ", text[tools.end() :], re.MULTILINE)
     if following is None:
         return f"{text.rstrip()}\n\n{section}"
-    cut = notes.end() + following.start()
+    cut = tools.end() + following.start()
     return f"{text[:cut].rstrip()}\n\n{section}\n{text[cut:]}"
 
 

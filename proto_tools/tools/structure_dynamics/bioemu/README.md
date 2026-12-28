@@ -23,6 +23,8 @@ BioEmu ([Lewis et al., 2025](https://doi.org/10.1126/science.adv9817)) approache
 
 ## Tools
 
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+
 ### Conformational Ensemble Sampling (`bioemu-sample`)
 
 Samples a conformational ensemble of protein backbone structures for one or more single-chain protein sequences. Each sequence yields an independent ensemble whose members represent distinct conformations drawn from the model's learned equilibrium distribution.
@@ -32,22 +34,6 @@ Samples a conformational ensemble of protein backbone structures for one or more
 - Surveying the conformational flexibility of a protein, including the relative populations of folded and alternative states.
 - Revealing functional motions such as cryptic pocket opening, local unfolding, and domain rearrangements that a single predicted structure does not show.
 - Generating a structural ensemble for downstream analysis such as clustering into metastable states or estimating per-residue flexibility.
-
-#### Usage Tips
-
-- **The input must be a single-chain monomer of standard amino acids.** Multi-chain complexes, non-protein chains, and non-standard residues are rejected, and sequences beyond roughly 500 residues raise a warning because quality and cost both degrade with length.
-- **`num_samples` sets the size of the ensemble.** A few tens of samples give a quick read on conformational diversity, while several hundred or more give the coverage needed to estimate state populations or free-energy differences.
-- **`filter_samples` removes unphysical structures.** Leaving it enabled drops samples with steric clashes or broken chain geometry, so the returned ensemble may hold fewer structures than `num_samples` requested. Disabling it returns the raw samples for inspection.
-- **`model_name` selects the checkpoint.** The default `bioemu-v1.1` matches the published Science paper. `bioemu-v1.2` is trained on additional molecular dynamics and folding free-energy data and is preferable when folding-state thermodynamics matter, while `bioemu-v1.0` reproduces the earlier preprint.
-- **`denoiser_config` enables physical steering.** Pointing it at a steering configuration biases sampling toward more physically plausible structures and overrides `denoiser_type`, which otherwise selects the deterministic `dpm` or stochastic `heun` sampler.
-
-## Toolkit Notes
-
-<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
-
-- **A multiple sequence alignment is always required.** Each sequence is searched against the ColabFold MMseqs2 server during preprocessing to build its alignment, unless an alignment is supplied directly on the input, so network access is needed when alignments are not provided.
-- **Sampling is stochastic and seeded.** Results depend on the configured seed, so repeating a run with the same seed reproduces the ensemble while changing it explores new conformations.
-- **Output is backbone only and runs on GPU.** The model returns backbone coordinates without side chains and requires a CUDA GPU, since diffusion sampling is impractical on CPU.
 
 ## Hardware Compatibility
 

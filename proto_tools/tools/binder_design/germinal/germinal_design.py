@@ -469,7 +469,7 @@ class GerminalConfig(GPUToolConfig):
         structure_model (Literal["chai", "af3", "protenix"]): Cofolding backend
             for structure validation. Default ``"chai"`` (auto-installed);
             ``"af3"`` and ``"protenix"`` require user-provisioned weights/env
-            (see README → Toolkit Notes).
+            (see AGENTS.md → Toolkit Notes).
         plddt_threshold (float | None): Override final ``external_plddt``
             (VHH: ``> 0.87``, scFv: ``> 0.85``). Distinct from upstream's
             in-loop ``plddt_threshold`` save filter — use ``germinal_overrides``.

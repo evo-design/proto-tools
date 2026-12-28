@@ -26,6 +26,8 @@ Internally, the tool strips and uppercases the supplied accession, builds the Al
 
 ## Tools
 
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+
 ### AlphaMissense DB Fetch (`alphamissense-db-fetch`)
 
 Retrieves the complete AlphaMissense prediction set for a single human UniProt accession and returns every per-substitution prediction, the prediction count, the mean pathogenicity score, and the source CSV URL. The `coordinate_system` configuration selects the protein-coordinate grid of every possible substitution or one of the genomic-coordinate tables, which are limited to substitutions reachable by a single-nucleotide change. The genomic tables additionally populate chromosome, position, reference allele, alternate allele, and transcript identifier on each prediction.
@@ -33,22 +35,6 @@ Retrieves the complete AlphaMissense prediction set for a single human UniProt a
 #### Applications
 
 Use this to pull model-based missense pathogenicity into a pipeline: triage missense variants of uncertain significance from clinical sequencing, prioritize candidate disease-causing variants from case cohorts, avoid disruptive substitutions during sequence design or optimization, or apply a per-residue pathogenicity penalty in a generative-design loop. The accession can come from the [UniProt](https://proto.evodesign.org/docs/tools/database-retrieval/uniprot) tool, which resolves a gene symbol and organism to a canonical reviewed human accession. The same accession also drives the [AlphaFold DB](https://proto.evodesign.org/docs/tools/database-retrieval/alphafold-db) tool, aligning per-residue pathogenicity scores with predicted backbone coordinates.
-
-#### Usage Tips
-
-- **The tool always returns the entire prediction set.** There is no server-side filtering on the static CSV. Filter the returned `predictions` list in your own code by position, score, or classification.
-- **Cache the output once per accession.** A typical protein has roughly 7,000 to 20,000 substitution rows. Fetch once and reuse the result rather than refetching inside tight loops.
-- **Group by `position` for hotspot analysis.** `mean_pathogenicity` over a wide region is a coarse summary. Inspect predictions grouped by residue position to surface hotspots.
-- **Coverage is human canonical isoforms only.** Non-canonical isoforms and non-human accessions return a 404 and surface as a clear error. Resolve the accession with the UniProt tool first if the organism is uncertain.
-
-## Toolkit Notes
-
-<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
-
-These apply to every AlphaMissense DB tool in this toolkit (`alphamissense-db-fetch`).
-
-- **Requires network access.** The tool downloads the AlphaMissense CSV from the AlphaFold Protein Structure Database. It does not run offline and keeps no local copy of the predictions.
-- **Subject to EMBL-EBI fair use.** The CSV is an anonymous static download from AlphaFold DB with no API key or account. Observe the [EMBL-EBI terms of use](https://www.ebi.ac.uk/about/terms-of-use/) and space out high-volume requests.
 
 ## Hardware Compatibility
 
