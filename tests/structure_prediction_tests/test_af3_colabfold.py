@@ -116,12 +116,6 @@ def test_a_ligand_needs_a_ccd_code_as_on_the_reference(sent):
         run_alphafold3(AlphaFold3Input(complexes=complexes), AlphaFold3Config(backend="colabfold", use_msa=False))
 
 
-@pytest.mark.parametrize("setting", [{"sif_path": "/images/af3.sif"}, {"output_dir": "/results/run"}])
-def test_colabfold_refuses_the_references_image_and_output_folder(setting):
-    with pytest.raises(ValueError, match="is not implemented for backend 'colabfold'"):
-        AlphaFold3Config(backend="colabfold", **setting)
-
-
 def test_each_complex_gets_its_own_seeds(sent):
     """As on the reference: one seed for each entry of ``seeds``, shifted for each complex."""
     complexes = [Complex(chains=[Chain(sequence=_A, entity_type="protein")])] * 2

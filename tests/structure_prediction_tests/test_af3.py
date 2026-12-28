@@ -21,11 +21,8 @@ from proto_tools.tools.structure_prediction import (
     Complex,
     run_alphafold3,
 )
+from proto_tools.tools.structure_prediction.alphafold3.alphafold3 import OUTPUT_DIR_ENV_VAR
 from proto_tools.tools.structure_prediction.shared_data_models import ComplexMSAs
-from proto_tools.utils.standalone_helpers_source.standalone_helpers.containers import (
-    ContainerRuntime,
-    ResolvedExecutable,
-)
 from tests._structure_fixtures import synthetic_cif
 from tests.conftest import benchmark_twice, make_persistent_fixture
 from tests.structure_prediction_tests._fasta_helpers import load_benchmark_complex
@@ -47,86 +44,19 @@ def _load_af3_standalone_module(monkeypatch):
     return module
 
 
-def test_af3_sif_command_normalizes_relative_bind_destinations(tmp_path, monkeypatch):
-    """Nested Apptainer binds remain valid when a caller supplies relative paths."""
+def test_af3_command_normalizes_relative_paths(tmp_path, monkeypatch):
+    """run_alphafold.py runs as a subprocess, so a caller's relative paths are resolved first."""
     module = _load_af3_standalone_module(monkeypatch)
 
     monkeypatch.chdir(tmp_path)
-    executable = tmp_path / "apptainer"
-    executable.write_text("#!/bin/sh\nexit 0\n")
-    executable.chmod(0o755)
-    image = tmp_path / "alphafold3.sif"
-    image.write_bytes(b"image")
     model = module.AlphaFold3Model()
     model.model_dir = "weights"
-    model.sif_path = str(image)
-    model.container_runtime = ContainerRuntime(
-        executable=ResolvedExecutable(
-            path=executable,
-            name="apptainer",
-            source="configured_path",
-        ),
-        image_path=image,
-    )
+    model.repo_path = str(tmp_path / "repo")
     command = model._build_cmd("inputs/job.json", "outputs", 2, 1)
 
-    bind_specs = [command[index + 1] for index, value in enumerate(command) if value == "--bind"]
-    assert bind_specs
-    for bind_spec in bind_specs:
-        source, destination = bind_spec.split(":", 1)
-        assert Path(source).is_absolute()
-        assert Path(destination).is_absolute()
     assert f"--json_path={tmp_path / 'inputs/job.json'}" in command
     assert f"--output_dir={tmp_path / 'outputs'}" in command
     assert f"--model_dir={tmp_path / 'weights'}" in command
-
-
-def test_af3_load_uses_host_singularity(tmp_path, monkeypatch):
-    """An explicit image resolves against host Singularity with no tool venv present."""
-    module = _load_af3_standalone_module(monkeypatch)
-    singularity = tmp_path / "singularity"
-    singularity.write_text("#!/bin/sh\nexit 0\n")
-    singularity.chmod(0o755)
-    image = tmp_path / "alphafold3.sif"
-    image.write_bytes(b"image")
-    weights = tmp_path / "weights"
-    weights.mkdir()
-    (weights / "af3.bin.zst").write_bytes(b"weights")
-    for name in ("VIRTUAL_ENV", "TOOL_VENV_PATH", "VENV_PATH"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(
-        "shutil.which",
-        lambda name: str(singularity) if name == "singularity" else None,
-    )
-    monkeypatch.setattr(module, "resolve_weights_dir", lambda _tool: str(weights))
-
-    model = module.AlphaFold3Model()
-    model.load(sif_path=str(image))
-
-    assert model.container_runtime is not None
-    assert model.container_runtime.executable.name == "singularity"
-    assert model.container_runtime.executable.source == "PATH"
-    assert model.container_runtime.image_path == image.resolve()
-
-
-def test_af3_load_reports_missing_container_runtime(tmp_path, monkeypatch):
-    """A configured image without a runtime fails before inference with guidance."""
-    module = _load_af3_standalone_module(monkeypatch)
-    image = tmp_path / "alphafold3.sif"
-    image.write_bytes(b"image")
-    weights = tmp_path / "weights"
-    weights.mkdir()
-    (weights / "af3.bin").write_bytes(b"weights")
-    for name in ("VIRTUAL_ENV", "TOOL_VENV_PATH", "VENV_PATH"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr("shutil.which", lambda _name: None)
-    monkeypatch.setattr(module, "resolve_weights_dir", lambda _tool: str(weights))
-
-    with pytest.raises(
-        FileNotFoundError,
-        match="no Apptainer or Singularity executable is available",
-    ):
-        module.AlphaFold3Model().load(sif_path=str(image))
 
 
 # ── Module-level constants ────────────────────────────────────────────────────
@@ -150,12 +80,13 @@ def mock_af3_inference(tmp_path, monkeypatch):
     dummy_cif_file.write_text(synthetic_cif(["A"]))
     mock_metrics = {"avg_plddt": 0.95, "ptm": 0.8}
 
-    captured_data = {}
+    captured_data = {"dispatches": []}
 
     def mock_dispatch(toolkit, input_data, **kwargs):
         with open(input_data["input_json_path"]) as f:
             captured_data["input_json"] = json.load(f)
         captured_data["input_data"] = input_data
+        captured_data["dispatches"].append((input_data["output_dir"], Path(input_data["output_dir"]).exists()))
         return {
             "structure_cif": str(dummy_cif_file),
             "metrics": mock_metrics,
@@ -195,6 +126,57 @@ def test_af3_ligand_and_nucleic_acids(mock_af3_inference):
 
     assert sequences[2]["ligand"]["id"] == "C"
     assert sequences[2]["ligand"]["ccdCodes"] == ["EOH"]
+
+
+def test_the_kept_root_gets_one_run_folder_per_complex(mock_af3_inference, tmp_path, monkeypatch):
+    """Set, the override roots every run folder, and the index in the name keeps complexes apart."""
+    kept = tmp_path / "kept"
+    monkeypatch.setenv(OUTPUT_DIR_ENV_VAR, str(kept))
+    complexes = [Complex(chains=[Chain(sequence="MVLSPADKTN", entity_type="protein")])] * 2
+
+    result = run_alphafold3(AlphaFold3Input(complexes=complexes), AlphaFold3Config(name="af3_job", use_msa=False))
+    assert result.success
+
+    run_folders = [folder for folder, _existed in mock_af3_inference["dispatches"]]
+    assert run_folders == [str(kept / "af3_job_0_af3_results"), str(kept / "af3_job_1_af3_results")]
+    # The worker bumps a run folder that already exists to .1, so the host must pre-create none of them.
+    assert not any(existed for _folder, existed in mock_af3_inference["dispatches"]), (
+        "the host created a run folder before dispatch, so the worker writes to af3_job_0_af3_results.1 instead"
+    )
+
+
+@pytest.mark.parametrize("raw_root", ["~/af3_out", "af3_out", "  ~/af3_out  "])
+def test_the_kept_root_is_resolved_on_the_host(mock_af3_inference, tmp_path, monkeypatch, raw_root):
+    """A tilde or a relative root resolves here, so the worker never resolves one against its own cwd."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(home)  # cwd is HOME, so the relative and tilde forms name one directory
+    monkeypatch.setenv(OUTPUT_DIR_ENV_VAR, raw_root)
+    complexes = [Complex(chains=[Chain(sequence="MVLSPADKTN", entity_type="protein")])]
+
+    result = run_alphafold3(AlphaFold3Input(complexes=complexes), AlphaFold3Config(name="af3_job", use_msa=False))
+    assert result.success
+
+    assert mock_af3_inference["dispatches"][0][0] == str(home / "af3_out" / "af3_job_0_af3_results")
+
+
+@pytest.mark.parametrize("raw_root", [None, "   "])
+def test_without_the_override_the_run_folder_does_not_outlive_the_call(mock_af3_inference, monkeypatch, raw_root):
+    """Unset or blank, the run folder sits in a temp dir that is cleaned up once the metrics are read."""
+    if raw_root is None:
+        monkeypatch.delenv(OUTPUT_DIR_ENV_VAR, raising=False)
+    else:
+        monkeypatch.setenv(OUTPUT_DIR_ENV_VAR, raw_root)
+    complexes = [Complex(chains=[Chain(sequence="MVLSPADKTN", entity_type="protein")])]
+
+    result = run_alphafold3(AlphaFold3Input(complexes=complexes), AlphaFold3Config(use_msa=False))
+    assert result.success
+
+    run_folder = Path(mock_af3_inference["input_data"]["output_dir"])
+    # A blank value is not a root: joining it would hand the worker a path relative to its own cwd.
+    assert run_folder.is_absolute()
+    assert not run_folder.exists()
 
 
 def test_af3_common_seed_overrides_model_seeds(mock_af3_inference):

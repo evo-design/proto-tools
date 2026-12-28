@@ -2801,7 +2801,7 @@ def test_eject_standalone_excludes_tool_implementation(tmp_path):
 
 
 def test_eject_standalone_keeps_non_python_env_definition(tmp_path):
-    """Non-Python env-def files (Singularity.def, filter JSON) stay editable."""
+    """Non-Python env-def files, such as a filter JSON, stay editable."""
     src, _ = ToolInstance._packaged_env_def(_OVERRIDE_TOOLKIT)
     (src_extra := src / "extra_env_asset.json").write_text("{}\n")
     try:

@@ -7,13 +7,14 @@ These apply to every AlphaFold3 tool in this toolkit (`alphafold3-prediction`).
 - **Requires a GPU.** AlphaFold3 needs an NVIDIA GPU; CPU execution is not practical.
 - **Model weights download automatically.** `setup.sh` fetches the parameters DeepMind publishes at `https://storage.googleapis.com/alphafold3/af3.bin.zst` into the resolved weights directory on first env build (~1 GB, kept compressed, and AF3 reads `.bin.zst` directly). Point `PROTO_ALPHAFOLD3_WEIGHTS_DIR` at an existing copy to reuse shared storage and skip the download.
 - **Also supports the `colabfold` backend** (`cf-af3`), a native CUDA/Metal port for NVIDIA GPUs and Apple silicon (`mps`). It is the default on Apple silicon; pass `backend="colabfold"` on Linux to opt in. On first use it downloads its own ~350 MB copy of the parameters under the same non-commercial terms (logged on acceptance). See **Backend Differences** below.
+- **`PROTO_ALPHAFOLD3_OUTPUT_DIR` keeps AlphaFold3's own run folder.** Each complex writes a `{name}_{index}_af3_results` subfolder under it, holding the mmCIF, the confidence JSONs and whatever else AlphaFold3 leaves behind. Unset or blank, each run goes to a temp directory that is deleted once the structures and metrics have been read. It is read and resolved on the host, so `~` and a relative path resolve against your shell rather than the worker's working directory, and a remote device ignores it.
 - **Non-commercial weights license.** An unrestricted download is not an unrestricted license: DeepMind's [AlphaFold 3 Model Parameters Terms of Use](https://github.com/google-deepmind/alphafold3/blob/main/WEIGHTS_TERMS_OF_USE.md) limit the parameters to non-commercial use by non-commercial organizations, forbid redistributing them, and forbid using outputs to train other models. Check those terms before using this tool in a commercial setting.
 
 ## Backend Differences
 
 Known differences when running on the `colabfold` backend:
 
-- **No Apptainer image or output folder.** `sif_path` and `output_dir` are rejected.
+- **No kept run folder.** `PROTO_ALPHAFOLD3_OUTPUT_DIR` is ignored, because this backend runs no AlphaFold 3 install.
 - **All-gap paired MSA rows are reordered.** Paired rows that are all gaps in one chain are moved below other paired rows; because MSA rows are sampled randomly each pass, this order does not affect results.
 - **Separate weight cache.** Stores its own weights and caches in `colabfold/` under the toolkit's weights directory (must be writable) rather than reading `reference` files.
 

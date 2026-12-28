@@ -15,6 +15,9 @@ logger = logging.getLogger(__name__)
 # MSA rows the Evoformer keeps after shuffling the featurized MSA (its Config.num_msa).
 ALPHAFOLD3_NUM_MSA = 1024
 
+# Set this to keep AlphaFold3's own run folder; unset, each run goes to a temp dir and is discarded.
+OUTPUT_DIR_ENV_VAR = "PROTO_ALPHAFOLD3_OUTPUT_DIR"
+
 from proto_tools.backends import REFERENCE, BackendDevices
 from proto_tools.backends.colabfold import COLABFOLD
 from proto_tools.entities.msa import MSA
@@ -41,7 +44,6 @@ from proto_tools.tools.structure_prediction.shared_data_models import (
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import ConfigField, ToolInstance
-from proto_tools.utils.device import RemoteDevice
 from proto_tools.utils.tool_io import Metrics, MetricSpec
 
 
@@ -164,20 +166,6 @@ class AlphaFold3Config(MSAStructurePredictionConfig):
             seeds are required for complex docking tasks, such as
             antibody-antigen docking.
 
-        output_dir (str | None): Path prefix for the AlphaFold3 output directory.
-            Appends ``_af3_results`` to the provided string. If ``None`` (default),
-            uses a temporary directory that is automatically cleaned up after inference.
-            If specified, creates a persistent directory at the given path that will
-            NOT be automatically deleted. Default: ``None``.
-
-        sif_path (str | None): Optional path to a pre-built AlphaFold3 Apptainer
-            image (``.sif``). When set, the tool runs ``apptainer exec`` or
-            ``singularity exec`` against this image instead of
-            the in-env Python install. When ``None`` (default), inference.py looks
-            for ``$VENV_PATH/alphafold3.sif`` (provisioned by setup.sh) and falls
-            back to the env-based install if absent.
-            Default: ``None``.
-
         num_recycles (int): Recycling iterations.
         num_diffusion_samples (int): Diffusion samples per seed;
             total candidates = len(seeds) * num_diffusion_samples.
@@ -219,18 +207,6 @@ class AlphaFold3Config(MSAStructurePredictionConfig):
         description="Number of random seeds AlphaFold3 runs when the common seed field is unset.",
     )
 
-    output_dir: str | None = ConfigField(
-        title="Output Directory Prefix",
-        default=None,
-        description="Prefix for the AlphaFold3 output directory. If None, uses temp directory with auto-cleanup.",
-    )
-
-    sif_path: str | None = ConfigField(
-        title="AlphaFold3 Apptainer Image",
-        default=None,
-        description="Pre-built AlphaFold3 .sif image. If unset, prefers provisioned sif then env.",
-    )
-
     num_recycles: int = ConfigField(
         title="Recycling Iterations",
         default=10,
@@ -243,22 +219,6 @@ class AlphaFold3Config(MSAStructurePredictionConfig):
         ge=1,
         description="Diffusion samples per seed; best by ranking score is kept. Total = len(seeds) x samples.",
     )
-
-    def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
-        """Reject reference-only ``sif_path`` and ``output_dir`` on the ``colabfold`` backend."""
-        if backend == COLABFOLD:
-            for name in ("sif_path", "output_dir"):
-                if getattr(self, name) is not None:
-                    return f"{name} is not implemented for backend 'colabfold', which runs no AlphaFold 3 install"
-        return super().incompatible_backend_reason(backend, device)
-
-    def remote_unsupported_reason(self, device: RemoteDevice) -> str | None:
-        """Local paths (``sif_path``, ``output_dir``) don't exist on a remote worker."""
-        if self.sif_path:
-            return f"sif_path points to a local Apptainer image not available on device='{device}'. Unset it, or run locally with device='gpu'."
-        if self.output_dir:
-            return f"output_dir writes to a local directory the caller cannot reach on device='{device}'. Unset it, or run locally with device='gpu'."
-        return None
 
     @classmethod
     def minimal(cls, **kwargs: Any) -> "AlphaFold3Config":
@@ -310,6 +270,11 @@ def run_alphafold3(
 ) -> AlphaFold3Output:
     """Predict protein 3D structures using AlphaFold3."""
     output_structures: list[Structure] = []
+    # Resolved here, so a tilde or a relative root never resolves against the worker's cwd.
+    raw_output_root = (os.environ.get(OUTPUT_DIR_ENV_VAR) or "").strip()
+    kept_output_root = os.path.abspath(os.path.expanduser(raw_output_root)) if raw_output_root else None
+    if kept_output_root and config.backend == COLABFOLD:
+        logger.warning("%s is ignored on backend 'colabfold', which runs no AlphaFold 3 install", OUTPUT_DIR_ENV_VAR)
 
     # Seeded: single seed; unseeded: fresh random seeds, count taken from config.seeds for AF3 seed-averaging.
     if config.seed is not None:
@@ -338,16 +303,12 @@ def run_alphafold3(
             continue
 
         with tempfile.TemporaryDirectory() as temp_dir:
-            # Determine output directory
-            if config.output_dir is None:
-                # Create inside temp directory for auto-cleanup
-                output_dir = os.path.join(temp_dir, f"{config.name}_{dispatch_idx}_af3_results")
-            else:
-                # Create at specified path (persists after execution)
-                output_dir = f"{config.output_dir}_af3_results"
+            # A kept root survives the call; the temp dir is cleaned up with everything under it.
+            output_dir = os.path.join(kept_output_root or temp_dir, f"{config.name}_{dispatch_idx}_af3_results")
 
-            # Create input directory for MSAs
-            input_dir = os.path.join(output_dir, "af3_inputs")
+            # The worker bumps its output dir to .1 if it already exists, so the inputs sit
+            # beside the run folder in the temp dir rather than inside it.
+            input_dir = os.path.join(temp_dir, "af3_inputs")
             os.makedirs(input_dir, exist_ok=True)
 
             # Write pre-computed MSAs to A3M files (per-complex slice).
@@ -365,12 +326,10 @@ def run_alphafold3(
             with open(input_json_path, "w") as f:
                 json.dump(input_json, f, indent=2)
 
-            # Worker uses sif_path (or $VENV_PATH/alphafold3.sif) if present, else the conda env.
             input_data = {
                 "input_json_path": input_json_path,
                 "output_dir": output_dir,
                 "device": config.device,
-                "sif_path": config.sif_path,
                 "verbose": config.verbose,
                 "include_pae_matrix": config.include_pae_matrix,
                 "num_recycles": config.num_recycles,

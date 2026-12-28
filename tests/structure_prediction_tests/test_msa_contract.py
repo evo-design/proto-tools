@@ -95,7 +95,10 @@ def _cif_reply(cif_key: str, metrics: dict[str, Any], metrics_key: str = "metric
 
 
 def _alphafold3_reply(payload: dict[str, Any], sequences: list[str]) -> dict[str, Any]:
-    path = Path(payload["output_dir"]) / "stub.cif"
+    # The worker creates its own output dir, so the stub does too rather than assume one.
+    out = Path(payload["output_dir"])
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / "stub.cif"
     path.write_text(synthetic_cif(_chain_ids(sequences)))
     return {"structure_cif": str(path), "metrics": {"avg_plddt": 0.9, "ptm": 0.8}}
 

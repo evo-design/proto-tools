@@ -2,8 +2,7 @@
 
 Delegates to proto-tools ``run_alphafold3`` for parameter validation,
 environment setup, and model inference. The build-time warmup builds the
-env-path install (the sif path needs apptainer, which a container cannot run)
-and downloads the model parameters onto the Modal volume via
+tool environment and downloads the model parameters onto the Modal volume via
 ``PROTO_MODEL_CACHE``. The parameters are fetched from DeepMind's public URL
 into the deploying workspace's own volume; they are never baked into the image.
 """
@@ -33,7 +32,7 @@ def _warmup() -> None:
 
 image = (
     with_proto_tools(GPU_BASE)
-    .env({**env_for(), "ALPHAFOLD3_BUILD_SIF": "0"})
+    .env(env_for())
     .run_function(
         _warmup, gpu=GPU_DEFAULT, volumes={"/weights": MODEL_CACHE}, secrets=[HF_TOKEN_SECRET], include_source=False
     )
