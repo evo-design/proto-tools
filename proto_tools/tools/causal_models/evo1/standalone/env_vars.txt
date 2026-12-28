@@ -1,2 +1,5 @@
+[passthrough]
+FLASH_ATTN_CUDA_ARCHS
+
 [set]
 LD_LIBRARY_PATH=${VENV_PATH}/cuda_env/lib:${VENV_PATH}/cuda_env/lib64

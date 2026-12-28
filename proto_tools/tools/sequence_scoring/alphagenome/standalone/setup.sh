@@ -37,6 +37,12 @@ fi
 echo "Checking out pinned alphagenome_research commit ${ALPHAGENOME_COMMIT}..."
 git -C "$REPO_DIR" fetch origin "$ALPHAGENOME_COMMIT"
 git -C "$REPO_DIR" checkout "$ALPHAGENOME_COMMIT"
+if [ "$(uname -m)" = "aarch64" ]; then
+  # pybigwig (an alphagenome_research dependency) has no aarch64 wheel; its source build needs libcurl headers.
+  "$MAMBA_BIN" install -p "$VENV_PATH" -c conda-forge -y libcurl
+  export CPATH="$VENV_PATH/include${CPATH:+:$CPATH}"
+  export LIBRARY_PATH="$VENV_PATH/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+fi
 echo "Installing alphagenome_research from local clone..."
 # alphagenome_research declares a bare ``alphagenome``. alphagenome 2.0.0 (2026-11-11) removed
 # ``alphagenome.models.interval_scorers``, which inference.py imports, so keep the 0.x client.

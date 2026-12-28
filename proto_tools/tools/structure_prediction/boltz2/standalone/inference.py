@@ -2,6 +2,7 @@
 
 import json
 import os
+import platform
 import shutil
 import sys
 import tarfile
@@ -79,6 +80,26 @@ def _install_checkpoint_cache() -> None:
 
     Boltz2.load_from_checkpoint = cached_load_from_checkpoint
     _checkpoint_cache_installed = True
+
+
+_warned_no_forked_workers = False
+
+
+def _dataloader_workers(requested: int) -> int:
+    """Return how many DataLoader workers this host can fork safely.
+
+    On linux-aarch64 torch's CPU matmul runs through the Arm Compute Library, which opens its own
+    libgomp parallel region. A DataLoader worker forked from this already-threaded process inherits
+    libgomp's pool without its threads, so its first featurization matmul (``torch.cdist``) waits on
+    them forever. There featurization runs in this process instead, with a warning once per worker.
+    """
+    global _warned_no_forked_workers
+    if requested and sys.platform == "linux" and platform.machine() == "aarch64":
+        if not _warned_no_forked_workers:
+            logger.warning("boltz2: num_workers is set to 0 on linux-aarch64 (forked workers deadlock in libgomp)")
+            _warned_no_forked_workers = True
+        return 0
+    return requested
 
 
 def _install_msa_row_logging() -> None:
@@ -328,7 +349,7 @@ class Boltz2Model:
             "max_msa_seqs": max_msa_seqs,
             "subsample_msa": subsample_msa,
             "num_subsampled_msa": num_subsampled_msa,
-            "num_workers": num_workers,
+            "num_workers": _dataloader_workers(num_workers),
             "output_format": "mmcif",
             "seed": seed,
         }

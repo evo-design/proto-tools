@@ -6,10 +6,10 @@ source standalone_helpers.sh
 echo "Setting up RoseTTAFold3 standalone environment..."
 
 # Check platform support before installing rc-foundry[rf3]. It pulls cuequivariance_ops_cu12, whose wheels are
-# Linux x86_64 + CUDA 12 only. Refuse to set up on unsupported platforms with a
+# Linux x86_64 and aarch64 only. Refuse to set up on unsupported platforms with a
 # clear message rather than a downstream wheel-install failure.
-if [ "$(uname -s)" != "Linux" ] || [ "$(uname -m)" != "x86_64" ]; then
-    echo "RF3 requires Linux x86_64 (cuequivariance_ops_cu12 wheel constraint)." >&2
+if [ "$(uname -s)" != "Linux" ] || { [ "$(uname -m)" != "x86_64" ] && [ "$(uname -m)" != "aarch64" ]; }; then
+    echo "RF3 requires Linux x86_64 or aarch64 (cuequivariance_ops_cu12 wheel constraint)." >&2
     echo "Detected: $(uname -s) $(uname -m)" >&2
     exit 1
 fi

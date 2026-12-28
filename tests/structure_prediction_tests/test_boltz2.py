@@ -625,3 +625,17 @@ def test_boltz2_truncated_ccd_tar_is_downloaded_again(boltz_cache):
 
     assert sorted(p.name for p in (cache / "mols").iterdir() if not p.name.startswith(".")) == ["ALA.pkl", "GLY.pkl"]
     assert downloads == ["mols.tar"]
+
+
+@pytest.mark.parametrize(
+    ("system", "machine", "expected"),
+    [("linux", "aarch64", 0), ("linux", "x86_64", 4), ("darwin", "arm64", 4)],
+)
+def test_boltz2_forks_no_dataloader_workers_on_linux_aarch64(monkeypatch, system, machine, expected):
+    """Forked DataLoader workers deadlock in libgomp on linux-aarch64, so featurization stays in-process there only."""
+    from proto_tools.tools.structure_prediction.boltz2.standalone import inference
+
+    monkeypatch.setattr(inference.sys, "platform", system)
+    monkeypatch.setattr(inference.platform, "machine", lambda: machine)
+
+    assert inference._dataloader_workers(4) == expected

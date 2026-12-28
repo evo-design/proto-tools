@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+source standalone_helpers.sh
 
 echo "Setting up Protenix standalone environment..."
 
@@ -15,81 +16,30 @@ else
     echo "Detected CUDA ${DETECTED_CUDA_MAJOR} — using CUDA toolkit ${CUDA_TOOLKIT_VERSION}"
 fi
 
-# Install CUDA toolkit locally in the venv via micromamba
-# Pin cuda-version so the solver cannot pull CUDA 13 sub-packages next to the 12.x toolkit.
-echo "Installing CUDA toolkit ${CUDA_TOOLKIT_VERSION} locally via micromamba..."
-if ! "$MAMBA_BIN" create -y -p "$VENV_PATH/cuda_env" -c nvidia -c conda-forge \
-    "cuda-version=${CUDA_TOOLKIT_VERSION}" \
-    "cuda-toolkit=${CUDA_TOOLKIT_VERSION}" \
-    "cuda-nvcc=${CUDA_TOOLKIT_VERSION}" \
-    "cuda-cudart-dev=${CUDA_TOOLKIT_VERSION}" \
-    "gcc=12.*" "gxx=12.*" "sysroot_linux-64=2.17"; then
-    echo "ERROR: protenix setup: micromamba CUDA toolkit install failed (network/availability of CUDA ${CUDA_TOOLKIT_VERSION}/disk space)" >&2
-    exit 1
+# cu130 has no torch 2.7.1: override to its first torch, swap cuequivariance ops for the CUDA 13
+# build, use a CUDA 13 toolkit, and drop torchvision/torchaudio (unused, no aarch64 cu130 build).
+OVERRIDE_ARGS=()
+CU13_ARGS=()
+if [[ "${RECOMMENDED_TORCH_INDEX:-}" == */cu130 ]]; then
+    CUDA_TOOLKIT_VERSION="13.0"
+    OVERRIDE_ARGS=(--override "$(proto_uv_override_file "$(proto_torch_spec "torch==2.7.1")" "triton==3.5.1" \
+        'torchvision; sys_platform == "never"' 'torchaudio; sys_platform == "never"' \
+        'cuequivariance-ops-torch-cu12; sys_platform == "never"')")
+    CU13_ARGS=("cuequivariance-ops-torch-cu13==0.8.0")
+    echo "cu130 index: overriding protenix's torch 2.7.1 stack to torch ${RECOMMENDED_TORCH_FLOOR:-} with CUDA toolkit 13.0"
 fi
 
-# Set CUDA_HOME to the local micromamba installation
-export CUDA_HOME="$VENV_PATH/cuda_env"
-echo "Using local CUDA installation at: $CUDA_HOME"
-
-# Auto-detect CUDA target directory (e.g., x86_64-linux, aarch64-linux, sbsa-linux)
-# The conda CUDA toolkit uses different target names depending on version and arch.
-CUDA_TARGET=$(ls "$CUDA_HOME/targets/" 2>/dev/null | head -1)
-if [ -z "$CUDA_TARGET" ]; then
-    echo "ERROR: protenix setup: no CUDA target directory under $CUDA_HOME/targets/" >&2
-    exit 1
-fi
-echo "Detected CUDA target: $CUDA_TARGET"
-
-# Symlink all CUDA headers from targets/ into include/
-# PyTorch's cpp_extension only looks in CUDA_HOME/include for JIT compilation
-CUDA_TARGETS_DIR="$CUDA_HOME/targets/${CUDA_TARGET}/include"
-if [ -d "$CUDA_TARGETS_DIR" ]; then
-    for item in "$CUDA_TARGETS_DIR"/*; do
-        name=$(basename "$item")
-        if [ ! -e "$CUDA_HOME/include/$name" ]; then
-            ln -s "$item" "$CUDA_HOME/include/$name"
-        fi
-    done
-    echo "Symlinked CUDA headers from $CUDA_TARGETS_DIR"
-fi
-
-# Fix broken libcudart.so symlink (micromamba may install different version than requested)
-# Find the actual libcudart.so.* file and link to it
-if [ -L "$CUDA_HOME/lib/libcudart.so" ] && [ ! -e "$CUDA_HOME/lib/libcudart.so" ]; then
-    # Symlink is broken, recreate it
-    rm -f "$CUDA_HOME/lib/libcudart.so"
-    ACTUAL_CUDART=$(ls "$CUDA_HOME/lib"/libcudart.so.12* 2>/dev/null | head -1)
-    if [ -n "$ACTUAL_CUDART" ]; then
-        ln -s "$(basename "$ACTUAL_CUDART")" "$CUDA_HOME/lib/libcudart.so"
-        echo "Fixed libcudart.so symlink to point to $(basename "$ACTUAL_CUDART")"
-    fi
-fi
-
-# Set up CUDA environment variables for PyTorch JIT compilation
-CUDA_INCLUDE_PATH="$CUDA_HOME/include"
-CUDA_TARGETS_INCLUDE="$CUDA_HOME/targets/${CUDA_TARGET}/include"
-CUDA_LIB_PATH="$CUDA_HOME/lib"
-
-# Add venv bin directory to PATH first so ninja and other tools are available
-export PATH="$VENV_PATH/bin:$CUDA_HOME/bin:$PATH"
-export CPATH="${CPATH:+$CPATH:}$CUDA_INCLUDE_PATH:$CUDA_TARGETS_INCLUDE"
-export CXXFLAGS="${CXXFLAGS:-} -I$CUDA_INCLUDE_PATH -I$CUDA_TARGETS_INCLUDE"
-export LDFLAGS="${LDFLAGS:-} -L$CUDA_LIB_PATH"
-export LIBRARY_PATH="${LIBRARY_PATH:+$LIBRARY_PATH:}$CUDA_LIB_PATH"
-export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$CUDA_LIB_PATH"
-
-echo "Added CUDA headers from: $CUDA_INCLUDE_PATH"
-echo "Added CUDA libraries from: $CUDA_LIB_PATH"
-echo "NVCC location: $(which nvcc)"
-echo "CC: $(which gcc) ($(gcc --version | head -1))"
+# The toolkit and gcc 12 compile protenix's CUDA extensions at setup and at run time.
+# torch's wheels bring their own cudnn
+proto_install_cuda_toolkit "$CUDA_TOOLKIT_VERSION" --no-cudnn "cuda-nvcc=${CUDA_TOOLKIT_VERSION}" "gcc=12.*" "gxx=12.*" "sysroot_linux-64=2.17"
+proto_cuda_build_env
 
 # Install protenix with CUDA-aware PyTorch wheels. unsafe-best-match is required
 # because uv's default index strategy treats the PyTorch index as authoritative for
 # common packages like tqdm that exist on both indices, causing resolution failures.
 # The version floor (>=1.0.0) prevents silent fallback to the empty 0.0.1 placeholder.
 echo "Installing protenix (platform: ${DETECTED_COMPUTE_PLATFORM:-unknown})..."
-uv pip install -r requirements.txt \
+uv pip install -r requirements.txt ${CU13_ARGS[@]+"${CU13_ARGS[@]}"} ${OVERRIDE_ARGS[@]+"${OVERRIDE_ARGS[@]}"} \
     --extra-index-url "${RECOMMENDED_TORCH_INDEX}" \
     --index-strategy unsafe-best-match
 
@@ -131,6 +81,11 @@ content = re.sub(
     content,
 )
 
+# protenix 2.x picks its gencode flags from a _wanted table that stops at sm_100; add this GPU's arch
+gpu = '${GPU_ARCH//./}'
+if '_wanted = [' in content and f'(\"{gpu}\", \"{gpu}\")' not in content:
+    content = content.replace('_wanted = [', f'_wanted = [\n        (\"{gpu}\", \"{gpu}\"),', 1)
+
 # Write a new file and swap it in: uv hardlinks installed files across envs, so an in-place write
 # would patch every env sharing this one
 with open('$COMPILE_PY.proto-patch', 'w') as f:
@@ -148,7 +103,7 @@ import os
 
 cuda_home = "$CUDA_HOME"
 venv_bin = "$VENV_PATH/bin"
-cuda_targets_include = cuda_home + "/targets/${CUDA_TARGET}/include"
+cuda_targets_include = "$CUDA_TARGETS_INCLUDE"
 
 # Set CUDA environment variables
 os.environ["CUDA_HOME"] = cuda_home

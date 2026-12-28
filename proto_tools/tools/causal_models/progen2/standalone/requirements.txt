@@ -1,4 +1,4 @@
-torch==2.2.2
+torch==2.2.2; platform_machine != "aarch64"  # no aarch64 CUDA wheel; aarch64 keeps proto_install_pytorch's torch
 numpy<2
 tqdm
 transformers==4.38.2

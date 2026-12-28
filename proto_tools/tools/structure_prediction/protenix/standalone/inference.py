@@ -19,11 +19,17 @@ LOAD_BACKOFF_BASE_S = 2.0
 def _cuequivariance_available() -> bool:
     """Check if cuequivariance kernels are installed."""
     try:
-        import cuequivariance_ops_torch_cu12  # noqa: F401
+        # The cu12 and cu13 distributions both install this module.
+        import cuequivariance_ops_torch  # type: ignore[import-not-found]  # noqa: F401
 
         return True
     except ImportError:
         return False
+
+
+def _select_kernel(device: str) -> str:
+    """Return the triangle kernel for ``device``: cuequivariance's CUDA-only one where installed, else torch."""
+    return "cuequivariance" if device.startswith("cuda") and _cuequivariance_available() else "torch"
 
 
 def validate_checkpoint(checkpoint_path: Path) -> bool:
@@ -226,9 +232,11 @@ class ProtenixModel:
         cleanup_corrupted_checkpoints(checkpoint_dir, model_name)
 
         log = logger.info if verbose else logger.debug
-        log(f"Protenix prediction: model={model_name}, input={input_json_path}, output={output_dir}, device={device}")
-
-        kernel = "cuequivariance" if _cuequivariance_available() else "torch"
+        kernel = _select_kernel(device)
+        log(
+            f"Protenix prediction: model={model_name}, input={input_json_path}, output={output_dir}, "
+            f"device={device}, kernel={kernel}"
+        )
         new_key = (model_name, kernel, num_pairformer_cycles, num_diffusion_steps, num_diffusion_samples, use_msa)
 
         from configs.configs_inference import inference_configs  # type: ignore[import-not-found]

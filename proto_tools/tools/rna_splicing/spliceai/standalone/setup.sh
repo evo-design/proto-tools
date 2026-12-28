@@ -9,7 +9,9 @@ echo "Setting up SpliceAI standalone environment..."
 # only (see python_version.txt). DETECTED_COMPUTE_PLATFORM is injected by
 # compute_deps.py before this script runs.
 TF_SPEC="${SPLICEAI_TF_SPEC:-tensorflow~=2.15.0}"
-if [ "${DETECTED_COMPUTE_PLATFORM:-cpu}" = "cuda" ]; then
+# TF 2.15 has no aarch64 CUDA build (its and-cuda extra pins x86-only NVIDIA wheels),
+# so aarch64 always takes the CPU branch.
+if [ "${DETECTED_COMPUTE_PLATFORM:-cpu}" = "cuda" ] && [ "$(uname -m)" != "aarch64" ]; then
     echo "GPU detected; installing tensorflow[and-cuda]~=2.15.0"
     uv pip install "tensorflow[and-cuda]~=2.15.0"
 else

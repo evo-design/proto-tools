@@ -8,6 +8,11 @@ echo "Setting up LigandMPNN standalone environment..."
 proto_install_pytorch
 
 echo "Installing remaining dependencies..."
+if [ "$(uname -m)" = "aarch64" ]; then
+    # biotite 1.4.0 (pinned by atomworks) has no aarch64 wheel. Build it from PyPI alone first: with
+    # the torch index added, uv picks a hatchling too old to build it.
+    uv pip install "biotite==1.4.0"
+fi
 uv pip install -r requirements.txt --extra-index-url "${RECOMMENDED_TORCH_INDEX}"
 
 # Download the bundled weights, the published LigandMPNN checkpoints trained with 0.10 Å and 0.20 Å

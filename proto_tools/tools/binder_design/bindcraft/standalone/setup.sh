@@ -23,11 +23,14 @@ uv pip install --no-deps "colabdesign @ git+https://github.com/sokrypton/ColabDe
 # core.pose.DockingPartners for InterfaceAnalyzerMover.set_interface(), while the pinned
 # BindCraft passes the string form ("A_B") its functions/pyrosetta_utils.py has always used.
 # 2024.42 is contemporaneous with BindCraft v1.2.0 and accepts that string.
+# linux-aarch64's newest build, 2023.11, accepts it too.
+BINDCRAFT_PYROSETTA_DEFAULT=2024.42
+[ "$(uname -m)" = "aarch64" ] && BINDCRAFT_PYROSETTA_DEFAULT=2023.11
 echo "Installing PyRosetta via conda channel..."
 "$MAMBA_BIN" install -y -p "$VENV_PATH" \
     -c https://conda.rosettacommons.org \
     -c conda-forge \
-    "pyrosetta=${BINDCRAFT_PYROSETTA_VERSION:-2024.42}"
+    "pyrosetta=${BINDCRAFT_PYROSETTA_VERSION:-$BINDCRAFT_PYROSETTA_DEFAULT}"
 
 # AF2 weights are shared with the alphafold2 toolkit (~5.3 GB, downloaded once).
 proto_ensure_af2_params
@@ -46,28 +49,10 @@ echo "BindCraft pinned to ${BINDCRAFT_COMMIT}"
 
 chmod +x "$BINDCRAFT_DIR/functions/dssp" "$BINDCRAFT_DIR/functions/DAlphaBall.gcc"
 
-# DAlphaBall bundled binary is x86_64-only; rebuild on aarch64.
-ARCH=$(uname -m)
-if [ "$ARCH" = "aarch64" ]; then
-    echo "Rebuilding DAlphaBall for aarch64..."
-    (
-        set +e
-        "$MAMBA_BIN" install -y -p "$VENV_PATH" -c conda-forge gfortran gmp 2>/dev/null
-        DALPHABALL_DIR=$(mktemp -d)
-        git clone --depth 1 https://github.com/outpace-bio/DAlphaBall.git "$DALPHABALL_DIR" 2>&1
-        cd "$DALPHABALL_DIR/src" && make 2>&1
-        if [ -f DAlphaBall.gcc ]; then
-            cp DAlphaBall.gcc "$BINDCRAFT_DIR/functions/DAlphaBall.gcc"
-            chmod +x "$BINDCRAFT_DIR/functions/DAlphaBall.gcc"
-            echo "DAlphaBall rebuilt for aarch64 successfully."
-        else
-            echo "WARNING: DAlphaBall aarch64 rebuild failed."
-            echo "Buried unsatisfied H-bond metrics may not be computed correctly."
-        fi
-        rm -rf "$DALPHABALL_DIR"
-    ) || {
-        echo "WARNING: DAlphaBall aarch64 rebuild failed."
-    }
+# The bundled dssp and DAlphaBall are x86_64-only; build both on aarch64 (BUNS filtering needs DAlphaBall).
+if [ "$(uname -m)" = "aarch64" ]; then
+    proto_install_mkdssp "$BINDCRAFT_DIR/functions/dssp"
+    proto_build_dalphaball "$BINDCRAFT_DIR/functions/DAlphaBall.gcc"
 fi
 
 # Wrap DAlphaBall.gcc (run by Rosetta for the BUNS surf_vol calc) so it finds libgfortran.so.5 in

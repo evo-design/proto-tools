@@ -3,18 +3,17 @@
 set -euo pipefail
 source standalone_helpers.sh
 
-ARCH=$(uname -m)
-if [ "$ARCH" = "aarch64" ]; then
-    echo "ERROR: chai1 setup: not supported on aarch64 (chai_lab==0.6.1 pins torch<2.7 lacks sm_121 + ships x86_64-only TorchScript ESM2)" >&2
-    exit 1
-fi
-
 echo "Setting up Chai1 standalone environment..."
 
 proto_install_pytorch
 
 echo "Installing remaining dependencies..."
-uv pip install -r requirements.txt
+# chai_lab caps torch<2.7, which has no aarch64 CUDA wheel; override it there to keep the torch above.
+if [ "$(uname -m)" = "aarch64" ]; then
+    uv pip install -r requirements.txt --override "$(proto_uv_override_file torch)"
+else
+    uv pip install -r requirements.txt
+fi
 
 # torch 2.6 pins triton 3.2.0, which breaks on conda-forge Python 3.12 (PY_SSIZE_T_CLEAN, and
 # "libcuda.so not found"), so that triton alone is replaced, after every other install so uv cannot

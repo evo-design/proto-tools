@@ -5,9 +5,9 @@ source standalone_helpers.sh
 
 echo "Setting up RFD4-Proteina standalone environment..."
 
-# rfd4-proteina and the CUDA wheels its all-cuda12 extra pulls are Linux x86_64 only.
-if [ "$(uname -s)" != "Linux" ] || [ "$(uname -m)" != "x86_64" ]; then
-    echo "RFD4-Proteina requires Linux x86_64 (tmol / cuequivariance CUDA wheel constraint)." >&2
+# rfd4-proteina and the CUDA wheels its all-cuda12 extra pulls exist for Linux x86_64 and aarch64 only.
+if [ "$(uname -s)" != "Linux" ] || { [ "$(uname -m)" != "x86_64" ] && [ "$(uname -m)" != "aarch64" ]; }; then
+    echo "RFD4-Proteina requires Linux x86_64 or aarch64 (cuequivariance CUDA wheel constraint)." >&2
     echo "Detected: $(uname -s) $(uname -m)" >&2
     exit 1
 fi

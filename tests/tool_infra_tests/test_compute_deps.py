@@ -3,12 +3,15 @@
 Tests for centralized compute dependency detection.
 """
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+import proto_tools
 from proto_tools.utils import system_info
 from proto_tools.utils.compute_deps import detect_compute_environment
+from proto_tools.utils.persistent_worker import _build_subprocess_env, _parse_env_vars_file
 from proto_tools.utils.system_info import GPUDevice, GPUInfo, get_gpu_info
 from tests._gpu_mocks import install_fake_gpus
 
@@ -30,6 +33,25 @@ def test_flash_attn_builds_target_the_detected_gpu_family_on_aarch64(machine, fl
     ):
         env = detect_compute_environment()
     assert env.get("FLASH_ATTN_CUDA_ARCHS") == flash_attn_archs
+
+
+@pytest.mark.parametrize("toolkit", ["evo1", "progen3"])
+@pytest.mark.parametrize(("user_value", "archs"), [(None, "120"), ("80;90", "80;90")])
+def test_a_users_flash_attn_archs_reach_the_source_builds(monkeypatch, toolkit, user_value, archs):
+    """The toolkits that compile flash-attn on linux-aarch64 get the user's own archs, else this GPU's."""
+    if user_value is None:
+        monkeypatch.delenv("FLASH_ATTN_CUDA_ARCHS", raising=False)
+    else:
+        monkeypatch.setenv("FLASH_ATTN_CUDA_ARCHS", user_value)
+    env_vars = _parse_env_vars_file(
+        Path(proto_tools.__file__).parent / "tools" / "causal_models" / toolkit / "standalone" / "env_vars.txt"
+    )
+    with (
+        patch("proto_tools.utils.system_info.get_gpu_info", return_value=_AARCH64_GPU_INFO),
+        patch("proto_tools.utils.compute_deps.platform.machine", return_value="aarch64"),
+    ):
+        env = _build_subprocess_env("cpu", tool_env_vars=env_vars, toolkit=toolkit)
+    assert env.get("FLASH_ATTN_CUDA_ARCHS") == archs
 
 
 # ── detect_compute_environment ───────────────────────────────────────────────

@@ -3,10 +3,25 @@
 set -euo pipefail
 source standalone_helpers.sh
 
-ARCH=$(uname -m)
-if [ "$ARCH" = "aarch64" ]; then
-    echo "ERROR: progen3 setup: not supported on aarch64 (flash-attn has no aarch64 wheels)" >&2
-    exit 1
+# Upstream's torch 2.5 and flash-attn pins have no aarch64 CUDA wheels, so aarch64 uses torch 2.9.1 on
+# cu129 (megablocks fails to build on CUDA 13) and compiles flash-attn.
+PROGEN3_CUDA_TOOLKIT="12.4.*"
+PROGEN3_TORCH_SPEC="torch>=2.5.0,<2.5.2"
+PROGEN3_TORCH_INDEX="https://download.pytorch.org/whl/cu124"
+FLASH_ATTN_VERSION="2.7.4.post1"
+OVERRIDE_ARGS=()
+PROGEN3_MAX_JOBS=4
+if [ "$(uname -m)" = "aarch64" ]; then
+    # Parallel flash-attn compile like flash-attn's own default: min(cores/2, free GB/9)
+    _avail_gb=$(awk '/MemAvailable/ {print int($2/1048576)}' /proc/meminfo)
+    PROGEN3_MAX_JOBS=$(( $(nproc) / 2 < _avail_gb / 9 ? $(nproc) / 2 : _avail_gb / 9 ))
+    [ "$PROGEN3_MAX_JOBS" -ge 1 ] || PROGEN3_MAX_JOBS=1
+    PROGEN3_CUDA_TOOLKIT="12.9.*"
+    PROGEN3_TORCH_SPEC="torch==2.9.1"
+    PROGEN3_TORCH_INDEX="https://download.pytorch.org/whl/cu129"
+    FLASH_ATTN_VERSION="2.8.3.post2"
+    # megablocks pins torch<2.5.2; keep the torch installed above
+    OVERRIDE_ARGS=(--override "$(proto_uv_override_file "$PROGEN3_TORCH_SPEC")")
 fi
 
 echo "Setting up ProGen3 standalone environment..."
@@ -22,32 +37,13 @@ uv cache clean megablocks 2>/dev/null || true
 # Pin CUDA 12.4 to match cu124 torch wheels. cuda-version pin (via conda-forge)
 # forces sub-packages to align, preventing nvJitLink symbol errors from mismatched
 # system CUDA on LD_LIBRARY_PATH.
-proto_install_cuda_toolkit "12.4.*" cuda-nvcc cuda-nvtx "gcc=13.*" "gxx=13.*"
-
-export CUDA_HOME="$VENV_PATH/cuda_env"
-echo "Using local CUDA installation at: $CUDA_HOME"
-
-# Auto-detect CUDA target directory (e.g., x86_64-linux, aarch64-linux)
-CUDA_TARGET=$(ls "$CUDA_HOME/targets/" 2>/dev/null | head -1)
-if [ -z "$CUDA_TARGET" ]; then
-    echo "ERROR: progen3 setup: no CUDA target directory under $CUDA_HOME/targets/" >&2
-    exit 1
+proto_install_cuda_toolkit "$PROGEN3_CUDA_TOOLKIT" cuda-nvcc cuda-nvtx "gcc=13.*" "gxx=13.*"
+if [ "$(uname -m)" = "aarch64" ]; then
+    # Triton's bundled ptxas can reject newer GPU architectures; use the env's CUDA 12.9 ptxas
+    proto_use_cuda_env_ptxas
 fi
-echo "Detected CUDA target: $CUDA_TARGET"
 
-# ============================================================================
-# Create header symlinks for PyTorch's cpp_extension builds
-# ============================================================================
-CUDA_TARGETS_DIR="$CUDA_HOME/targets/${CUDA_TARGET}/include"
-if [ -d "$CUDA_TARGETS_DIR" ]; then
-    for item in "$CUDA_TARGETS_DIR"/*; do
-        name=$(basename "$item")
-        if [ ! -e "$CUDA_HOME/include/$name" ]; then
-            ln -s "$item" "$CUDA_HOME/include/$name"
-        fi
-    done
-    echo "Symlinked CUDA headers from $CUDA_TARGETS_DIR"
-fi
+proto_cuda_build_env
 
 # nvtx3 headers may be installed under nsight-compute; symlink to standard include path
 if [ ! -e "$CUDA_HOME/include/nvtx3" ]; then
@@ -58,29 +54,6 @@ if [ ! -e "$CUDA_HOME/include/nvtx3" ]; then
     fi
 fi
 
-# Fix broken libcudart.so symlink (micromamba may install different version)
-if [ -L "$CUDA_HOME/lib/libcudart.so" ] && [ ! -e "$CUDA_HOME/lib/libcudart.so" ]; then
-    rm -f "$CUDA_HOME/lib/libcudart.so"
-    ACTUAL_CUDART=$(ls "$CUDA_HOME/lib"/libcudart.so.12* 2>/dev/null | head -1)
-    if [ -n "$ACTUAL_CUDART" ]; then
-        ln -s "$(basename "$ACTUAL_CUDART")" "$CUDA_HOME/lib/libcudart.so"
-        echo "Fixed libcudart.so symlink -> $(basename "$ACTUAL_CUDART")"
-    fi
-fi
-
-# Set compilation environment variables.
-# PREPEND cuda_env/lib to LD_LIBRARY_PATH so local CUDA is found before system CUDA.
-export PATH="$VENV_PATH/bin:$CUDA_HOME/bin:$PATH"
-CUDA_TARGETS_INCLUDE="$CUDA_HOME/targets/${CUDA_TARGET}/include"
-export CPATH="${CPATH:+$CPATH:}$CUDA_HOME/include:$CUDA_TARGETS_INCLUDE"
-export CXXFLAGS="${CXXFLAGS:-} -I$CUDA_HOME/include -I$CUDA_TARGETS_INCLUDE"
-export LDFLAGS="${LDFLAGS:-} -L$CUDA_HOME/lib"
-export LIBRARY_PATH="${LIBRARY_PATH:+$LIBRARY_PATH:}$CUDA_HOME/lib"
-export LD_LIBRARY_PATH="$CUDA_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-
-echo "NVCC: $(which nvcc) ($(nvcc --version | tail -1))"
-echo "CC: $(which gcc) ($(gcc --version | head -1))"
-
 # ============================================================================
 # Install Python packages
 # ============================================================================
@@ -90,30 +63,30 @@ echo "Installing torch..."
 # Upstream uses cu124 wheels; torch 2.5.x is not on the cu126 index.
 # torch 2.5.x pins nvidia-cudnn-cu12==9.1.0.70, which the cu124 index no longer carries; without
 # this uv's first-index default refuses to source it from PyPI, where it remains.
-uv pip install "torch>=2.5.0,<2.5.2" --extra-index-url "https://download.pytorch.org/whl/cu124" --index-strategy unsafe-best-match --refresh
+uv pip install "$PROGEN3_TORCH_SPEC" --extra-index-url "$PROGEN3_TORCH_INDEX" --index-strategy unsafe-best-match --refresh
 
 echo "Installing build dependencies..."
 uv pip install psutil ninja packaging setuptools wheel numpy
 
 echo "Installing flash-attn..."
 # Matches upstream progen3 setup.sh: flash-attn==2.7.4.post1
-MAX_JOBS=4 uv pip install --no-build-isolation flash-attn==2.7.4.post1 --refresh
+MAX_JOBS="${MAX_JOBS:-$PROGEN3_MAX_JOBS}" uv pip install --no-build-isolation "flash-attn==${FLASH_ATTN_VERSION}" --refresh ${OVERRIDE_ARGS[@]+"${OVERRIDE_ARGS[@]}"}
 
-# Validate flash-attn ABI compatibility
-if ! python -c "import flash_attn_2_cuda" 2>/dev/null; then
+# Check flash-attn's extension loads. It links torch's libraries, so import torch first.
+if ! python -c "import torch, flash_attn_2_cuda" 2>/dev/null; then
     echo "flash-attn wheel has ABI mismatch, rebuilding from source..."
-    MAX_JOBS=4 uv pip install --no-build-isolation --no-binary flash-attn --reinstall-package flash-attn flash-attn==2.7.4.post1
+    MAX_JOBS="${MAX_JOBS:-$PROGEN3_MAX_JOBS}" uv pip install --no-build-isolation --no-binary flash-attn --reinstall-package flash-attn "flash-attn==${FLASH_ATTN_VERSION}" ${OVERRIDE_ARGS[@]+"${OVERRIDE_ARGS[@]}"}
 fi
 
 echo "Installing megablocks..."
 # Matches upstream progen3 setup.sh: megablocks[gg]==0.7.0
-uv pip install --no-build-isolation "megablocks[gg]==0.7.0" --refresh
+uv pip install --no-build-isolation "megablocks[gg]==0.7.0" --refresh ${OVERRIDE_ARGS[@]+"${OVERRIDE_ARGS[@]}"}
 
 echo "Installing progen3..."
-uv pip install "progen3 @ git+https://github.com/Profluent-AI/progen3.git@5c8c88c10b369a8c3044e11d586266f68dfca0bf"
+uv pip install "progen3 @ git+https://github.com/Profluent-AI/progen3.git@5c8c88c10b369a8c3044e11d586266f68dfca0bf" ${OVERRIDE_ARGS[@]+"${OVERRIDE_ARGS[@]}"}
 
 echo "Installing remaining dependencies..."
-uv pip install -r requirements.txt
+uv pip install -r requirements.txt ${OVERRIDE_ARGS[@]+"${OVERRIDE_ARGS[@]}"}
 
 # Validate progen3 import
 if ! python -c "from progen3.modeling import ProGen3ForCausalLM; print('ProGen3 import OK')"; then

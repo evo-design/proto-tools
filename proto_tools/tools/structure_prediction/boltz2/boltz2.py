@@ -203,6 +203,8 @@ class Boltz2Config(MSAStructurePredictionConfig):
         num_workers (int): Number of dataloader workers for prediction.
             Automatically set to the minimum of available CPU cores or 4.
             Must be at least 1. Default: ``min(cpu_count, 4)``.
+            On linux-aarch64 featurization runs in the worker process
+            instead, since forked dataloader workers deadlock there.
 
         use_msa (bool): Whether to generate and use Multiple Sequence Alignments (MSAs)
             for protein chains using MMseqs2 homology search. Supplied MSAs are always

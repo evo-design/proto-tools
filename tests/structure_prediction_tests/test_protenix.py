@@ -3,6 +3,7 @@
 Tests for Protenix.
 """
 
+import importlib.util
 import json
 from pathlib import Path
 
@@ -373,3 +374,26 @@ def test_protenix_reported_msa_depth_matches_data_config():
 
     code = "from configs.configs_data import data_configs\nprint(data_configs['msa']['max_size']['test'])"
     assert int(run_in_env("protenix", code=code, timeout=1800).strip().splitlines()[-1]) == PROTENIX_MSA_MAX_ROWS
+
+
+@pytest.mark.parametrize(("device", "kernel"), [("cuda:0", "cuequivariance"), ("cpu", "torch")])
+def test_protenix_uses_the_cuequivariance_kernel_only_on_cuda(monkeypatch, device, kernel):
+    """A CPU call takes the torch path even in an env with cuequivariance, whose kernels are CUDA-only."""
+    path = ToolInstance._find_tool_dir("protenix") / "standalone" / "inference.py"
+    spec = importlib.util.spec_from_file_location("_protenix_inference_for_tests", path)
+    assert spec is not None and spec.loader is not None
+    inference = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(inference)
+    monkeypatch.setattr(inference, "_cuequivariance_available", lambda: True)
+    assert inference._select_kernel(device) == kernel
+
+
+@pytest.mark.uses_env
+def test_protenix_selects_the_cuequivariance_kernel():
+    """Protenix's env installs cuequivariance, so its kernel check must select it."""
+    from proto_tools.utils import run_in_env
+
+    check = Path(__file__).resolve().parent / "_protenix_kernel_env_check.py"
+    inference = ToolInstance._find_tool_dir("protenix") / "standalone" / "inference.py"
+    output = run_in_env("protenix", script=str(check), args=[str(inference)], timeout=1800)
+    assert "PROTENIX_CUEQUIVARIANCE_KERNEL_OK" in output, output

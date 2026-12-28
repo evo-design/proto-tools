@@ -64,9 +64,26 @@ for bin_name in dssp sc FASPR; do
     fi
 done
 
-ARCH=$(uname -m)
-if [ "$ARCH" = "aarch64" ]; then
-    echo "WARNING: FreeBindCraft binaries are x86_64; aarch64 hosts must rebuild sc/FASPR or expect placeholder values."
+# The bundled dssp, sc-rs and FASPR binaries are x86_64-only. On aarch64, dssp comes from conda-forge
+# and FASPR and sc-rs build from the commits FreeBindCraft's install_apple_silicon.sh pins.
+if [ "$(uname -m)" = "aarch64" ]; then
+    proto_install_mkdssp "$BINDCRAFT_DIR/functions/dssp"
+
+    BUILD_DIR=$(mktemp -d)
+    # The path is fixed now, so nothing that later sets BUILD_DIR can redirect the removal.
+    trap "rm -rf -- $(printf %q "$BUILD_DIR")" EXIT
+    git clone https://github.com/tommyhuangthu/FASPR.git "$BUILD_DIR/FASPR"
+    git -C "$BUILD_DIR/FASPR" checkout 0d55732fd6307f373018c6bddd842291c355c5f7
+    g++ -w -O3 -ffast-math -o "$BUILD_DIR/FASPR/FASPR" "$BUILD_DIR"/FASPR/src/*.cpp
+    install -m 755 "$BUILD_DIR/FASPR/FASPR" "$BINDCRAFT_DIR/functions/FASPR"
+
+    "$MAMBA_BIN" create -y -p "$BUILD_DIR/rust" -c conda-forge "rust=1.89"
+    git clone https://github.com/cytokineking/sc-rs.git "$BUILD_DIR/sc-rs"
+    git -C "$BUILD_DIR/sc-rs" checkout befcc6cf2d8d143ffd56219f9c92aff67485ad93
+    install -m 644 "$BINDCRAFT_DIR/installation/sc-rs-Cargo.lock" "$BUILD_DIR/sc-rs/Cargo.lock"
+    CARGO_HOME="$BUILD_DIR/cargo" PATH="$BUILD_DIR/rust/bin:$PATH" cargo build --locked --release \
+        --manifest-path "$BUILD_DIR/sc-rs/Cargo.toml"
+    install -m 755 "$BUILD_DIR/sc-rs/target/release/sc" "$BINDCRAFT_DIR/functions/sc"
 fi
 
 echo "FreeBindCraft setup complete!"
