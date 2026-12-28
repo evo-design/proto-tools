@@ -10,6 +10,7 @@ Usage (called by ToolInstance, not directly):
 import functools
 import json
 import sys
+from pathlib import Path
 from typing import Any, Literal
 
 import torch
@@ -20,6 +21,7 @@ from standalone_helpers import (
     move_model_to_device,
     serialize_output,
     set_torch_seed,
+    warm_weights,
 )
 from tqdm import tqdm
 
@@ -267,7 +269,9 @@ class Evo1Model:
 
         def _filtered_snapshot_download(*args: Any, **kwargs: Any) -> Any:
             kwargs.setdefault("ignore_patterns", ["*.bin", "*.pt"])
-            return _orig_snapshot_download(*args, **kwargs)
+            snapshot = _orig_snapshot_download(*args, **kwargs)
+            warm_weights(*Path(snapshot).glob("*.safetensors"), name=self.model_name)
+            return snapshot
 
         huggingface_hub.snapshot_download = _filtered_snapshot_download
 

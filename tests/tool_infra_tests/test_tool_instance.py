@@ -1418,7 +1418,9 @@ def test_failure_writes_status_and_raises(tmp_path: Path):
     assert f"uv={UV_VERSION}" in commands[0], "every setup.sh relies on the env being created with pinned uv"
 
 
-def _rebuild_case(tmp_path: Path, setup_returncode: int, raises: BaseException | None = None) -> ToolInstance:
+def _rebuild_case(
+    tmp_path: Path, setup_returncode: int, raises: BaseException | None = None, no_passthrough: list[str] | None = None
+) -> ToolInstance:
     """Rebuild a working env whose setup files changed, with setup.sh exiting ``setup_returncode`` or raising."""
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = "fake_tool"
@@ -1429,7 +1431,7 @@ def _rebuild_case(tmp_path: Path, setup_returncode: int, raises: BaseException |
     inst.setup_script = tmp_path / "setup.sh"
     inst.setup_script.write_text("#!/bin/bash\n")
     (tmp_path / "python_version.txt").write_text("default: 3.12\n")
-    inst._tool_env_vars = {"passthrough": [], "set": [], "no_passthrough": []}
+    inst._tool_env_vars = {"passthrough": [], "set": [], "no_passthrough": no_passthrough or []}
     inst.env_path.mkdir()
     (inst.env_path / "STATUS.txt").write_text("SUCCESS\nSetup hash: old\nLast failed setup hash: earlier\n")
     (inst.env_path / "marker").write_text("working env")
@@ -1481,6 +1483,13 @@ def test_setup_script_shares_protos_micromamba_cache(tmp_path: Path, monkeypatch
     monkeypatch.setenv("MAMBA_ROOT_PREFIX", str(tmp_path / "users_own_root"))
     inst = _rebuild_case(tmp_path, setup_returncode=0)
     assert inst.setup_env["MAMBA_ROOT_PREFIX"] == str(ToolInstance._get_micromamba_root())
+
+
+def test_setup_script_keeps_the_parent_library_path_a_toolkit_blocks_at_runtime(tmp_path: Path, monkeypatch):
+    """setup.sh runs host tools such as git, whose libraries may come only from the parent's LD_LIBRARY_PATH."""
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/modules/curl/lib")
+    inst = _rebuild_case(tmp_path, setup_returncode=0, no_passthrough=["LD_LIBRARY_PATH"])
+    assert "/modules/curl/lib" in inst.setup_env["LD_LIBRARY_PATH"].split(":")
 
 
 @pytest.mark.parametrize("raises", [KeyboardInterrupt(), OSError(errno.ETXTBSY, "Text file busy")])

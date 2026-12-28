@@ -21,6 +21,7 @@ Do not use the full dotted path to this directory.
   - `seeding.py` — `get_random_int`, `set_torch_seed`, `set_jax_seed`
   - `weights.py` — `resolve_weights_dir`
   - `compression.py` — `compress_array`, `is_compressed_array` (large-array IPC wire format)
+  - `page_cache.py` — `warm_weights` (pre-read a checkpoint before it is memory-mapped, only where page faults are slow and it is not cached yet; the host's env warm-up uses the same measurements)
   - `recovery.py` — `is_checkpoint_corruption_error`, `retry_on_checkpoint_corruption` (re-download truncated checkpoints)
   - `__init__.py` — re-exports every public name for backward compat
 

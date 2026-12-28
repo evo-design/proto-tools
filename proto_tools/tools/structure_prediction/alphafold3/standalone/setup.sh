@@ -200,10 +200,22 @@ if [ "$USE_SIF" -eq 0 ]; then
   export CPLUS_INCLUDE_PATH="$VENV_PATH/include:${CPLUS_INCLUDE_PATH:-}"
   export C_INCLUDE_PATH="$VENV_PATH/include:${C_INCLUDE_PATH:-}"
   export LIBRARY_PATH="$VENV_PATH/lib:${LIBRARY_PATH:-}"
+  # cifpp's CMake downloads the CCD through CMake's own curl, which trusts only the host CA bundle,
+  # and a bundle older than files.wwpdb.org's root fails the build. Trust the first host bundle
+  # found (keeps any site CA) plus certifi's current one (covers roots the host lacks).
+  uv pip install certifi
+  AF3_CA_BUNDLE="$VENV_PATH/af3-build-ca-bundle.pem"
+  {
+    for ca in "${SSL_CERT_FILE:-}" /etc/ssl/certs/ca-certificates.crt \
+        /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
+      if [ -n "$ca" ] && [ -f "$ca" ]; then cat "$ca"; break; fi
+    done
+    cat "$("$VENV_PATH/bin/python" -c 'import certifi; print(certifi.where())')"
+  } > "$AF3_CA_BUNDLE"
   # CMake 4.x (bundled by uv's build isolation) rejects sub-projects declaring
   # cmake_minimum_required(VERSION < 3.5). The forward-compat shim restores the
   # old policy defaults for AF3's FetchContent'd deps (cifpp, pybind11, catch2).
-  CMAKE_POLICY_VERSION_MINIMUM=3.5 uv pip install "$AF3_REPO_DIR"
+  SSL_CERT_FILE="$AF3_CA_BUNDLE" CMAKE_POLICY_VERSION_MINIMUM=3.5 uv pip install "$AF3_REPO_DIR"
 
   # AF3's install may pull a jax/jaxlib that conflicts with our CUDA plugin; re-apply pin
   echo "Re-applying JAX spec after AlphaFold3 install..."

@@ -67,6 +67,7 @@ from .device import (
 from .memory import get_jax_memory_stats, get_pytorch_memory_stats
 from .msa_usage import count_a3m_rows, report_msa_rows_loaded
 from .oom import GpuOutOfMemoryError, is_gpu_oom, oom_guard, raise_oom, release_gpu_memory
+from .page_cache import warm_weights
 from .recovery import is_checkpoint_corruption_error, retry_on_checkpoint_corruption
 
 # ``iterative_sampling`` is not re-exported: it imports torch at module level, so keeping it off the package init lets torch-less envs (CI) import this package. Standalones import the submodule directly.
@@ -132,6 +133,8 @@ __all__ = [
     "oom_guard",
     "raise_oom",
     "release_gpu_memory",
+    # page cache
+    "warm_weights",
     # checkpoint recovery
     "is_checkpoint_corruption_error",
     "retry_on_checkpoint_corruption",

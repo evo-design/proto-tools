@@ -1,5 +1,7 @@
 """Protenix inference implementation."""
 
+import functools
+import importlib.util
 import json
 import logging
 import os
@@ -16,15 +18,32 @@ LOAD_MAX_ATTEMPTS = 3
 LOAD_BACKOFF_BASE_S = 2.0
 
 
+@functools.cache
 def _cuequivariance_available() -> bool:
-    """Check if cuequivariance kernels are installed."""
+    """Check if cuequivariance kernels are installed and loadable, once per worker.
+
+    ``libcue_ops.so`` needs ``libcublas``, which it finds only through torch: setup.sh's
+    ``sitecustomize.py`` adds ``cuda_env/lib`` to ``os.environ`` after the process has started,
+    where the dynamic loader no longer reads it, and the wheel carries no path to it. So torch is
+    imported first, to load its own ``libcublas``, on a host that has none of its own.
+
+    A missing package means the torch kernel, silently. An installed one that fails to load
+    means a broken env, so it warns, once per worker since the result is cached, and still runs
+    on the torch kernel.
+    """
+    # The cu12 and cu13 distributions both install cuequivariance_ops_torch.
+    if importlib.util.find_spec("cuequivariance_ops_torch") is None:
+        return False
     try:
-        # The cu12 and cu13 distributions both install this module.
+        # isort: off
+        import torch  # noqa: F401
         import cuequivariance_ops_torch  # type: ignore[import-not-found]  # noqa: F401
 
-        return True
-    except ImportError:
+        # isort: on
+    except ImportError as error:
+        logger.warning("cuequivariance is installed but failed to load; using the slower torch kernel: %s", error)
         return False
+    return True
 
 
 def _select_kernel(device: str) -> str:

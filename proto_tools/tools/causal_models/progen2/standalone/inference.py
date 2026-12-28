@@ -16,6 +16,7 @@ from standalone_helpers import (
     move_model_to_device,
     serialize_output,
     set_torch_seed,
+    warm_weights,
 )
 from tqdm import tqdm
 
@@ -52,6 +53,17 @@ PROGEN2_MODEL_CHECKPOINTS = Literal[
 ]
 
 
+def _cached_snapshot(repo_id: str) -> str | None:
+    """Return the local snapshot of ``repo_id`` if it is already downloaded, else ``None``."""
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.utils import LocalEntryNotFoundError
+
+    try:
+        return snapshot_download(repo_id, local_files_only=True)
+    except LocalEntryNotFoundError:  # from_pretrained downloads it, and fresh files need no warming
+        return None
+
+
 class ProGen2Model:
     """ProGen2 model wrapper for protein sequence generation.
 
@@ -85,6 +97,9 @@ class ProGen2Model:
         from transformers import AutoModelForCausalLM
 
         model_path = self.local_path or f"{HUGGINGFACE_REPO_PREFIX}/{self.model_checkpoint}"
+        checkpoint = self.local_path or _cached_snapshot(model_path)
+        if checkpoint:
+            warm_weights(checkpoint, name=self.model_checkpoint)
 
         try:
             self.model = (

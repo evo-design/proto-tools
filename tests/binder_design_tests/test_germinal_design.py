@@ -354,7 +354,9 @@ def test_germinal_design_e2e_vhh_pd_l1(tmp_path):
     if result.designs:
         export_dir = tmp_path / "germinal_export"
         result.export(name="pdl1", export_path=str(export_dir), file_format="pdb")
-        assert sorted(p.name for p in export_dir.glob("*.pdb")) == sorted(f"{d.design_id}.pdb" for d in result.designs)
+        assert sorted(p.name for p in (export_dir / "pdl1").glob("*.pdb")) == sorted(
+            f"{d.design_id}.pdb" for d in result.designs
+        )
 
 
 @pytest.mark.uses_gpu

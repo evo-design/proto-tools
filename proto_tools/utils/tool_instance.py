@@ -3632,10 +3632,13 @@ class ToolInstance:
         # foundation_env.host_has_foundation_tools for the contract.
         foundation_path = self._ensure_foundation_env()
 
+        # [no_passthrough] guards the worker's libraries at runtime. Setup builds with host tools such as
+        # git, whose libraries may come only from the parent's LD_LIBRARY_PATH (a cluster's module-loaded
+        # git), so it runs with the same environment every other toolkit's setup already gets
         env = _build_subprocess_env(
             self.device,
             tool_env_path=self.env_path,
-            tool_env_vars=self._tool_env_vars,
+            tool_env_vars={**self._tool_env_vars, "no_passthrough": []},
             toolkit=self.toolkit,
         )
 

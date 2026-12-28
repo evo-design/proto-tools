@@ -131,3 +131,20 @@ def test_repo_metrics_declare_direction(metrics_subclass: type[Metrics]) -> None
             f"{metrics_subclass.__qualname__}.metric_spec[{metric_name!r}] is missing a valid "
             f"better_values_are (got {direction!r}); must be one of {sorted(_VALID_BETTER_VALUES)}"
         )
+
+
+@pytest.mark.parametrize("metrics_subclass", _METRIC_SUBCLASSES, ids=_IDS)
+def test_a_spec_metric_is_not_also_a_declared_field(metrics_subclass: type[Metrics]) -> None:
+    """No ``metric_spec`` entry is declared as a Pydantic field, which would hide it from the container.
+
+    ``Metrics`` stores metrics as extras, and ``items``, ``keys``, ``__contains__`` and
+    ``primary_value`` walk those alone. Declared fields are for raw model output (logits, vocab)
+    that must stay out of metric iteration, so a declared metric reads as an attribute while the
+    container holds nothing and ``validate_against_spec`` calls it missing.
+    """
+    declared = set(metrics_subclass.model_fields) - set(Metrics.model_fields)
+    shadowed = sorted(declared & set(metrics_subclass.metric_spec))
+    assert not shadowed, (
+        f"{metrics_subclass.__qualname__} declares {shadowed} as Pydantic field(s) and in metric_spec; "
+        "drop the field declaration so the value is stored as a metric"
+    )

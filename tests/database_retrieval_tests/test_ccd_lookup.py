@@ -361,6 +361,7 @@ def test_identifier_type_auto_does_not_warn_for_an_unambiguous_code():
 
 @pytest.mark.skip_ci
 @pytest.mark.uses_env
+@pytest.mark.network
 def test_ccd_lookup_network_enrichment():
     """UniChem maps ATP to canonical external compound IDs; RCSB lists HEM in thousands of PDB entries."""
     result = run_ccd_lookup(

@@ -12,8 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from proto_tools.backends import backend_names, standalone_dir_name
+from proto_tools.backends import backend_names, platform_key, standalone_dir_name
 from proto_tools.tools.tool_registry import ToolRegistry, ToolSpec
+from proto_tools.utils.platforms import read_platforms, toolkit_platforms_dir
 from proto_tools.utils.tool_instance import ToolInstance
 from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.pytest_helpers import (
@@ -54,6 +55,8 @@ def _build_tool_params() -> list:
     Marks applied per-param:
     - ``include_in_env_report(tool=..., category=..., backend=...)`` for report collection
     - ``uses_gpu`` / ``uses_gpu(n)`` based on device_count
+    - ``skip`` with the toolkit's reason where its ``platforms.yaml`` marks this platform incompatible.
+      The report tries unverified platforms, but an incompatible one cannot work.
     """
     specs_by_dir: dict[Path, list[ToolSpec]] = {}
     for spec in sorted(ToolRegistry.list_all(), key=lambda s: (_gpus_needed(s), s.key)):
@@ -75,6 +78,10 @@ def _build_tool_params() -> list:
                 marks.append(pytest.mark.uses_gpu(_gpus_needed(spec)))
             if tool_dir.name in SKIP_CI_TOOLKITS:
                 marks.append(pytest.mark.skip_ci)
+            platforms_dir = toolkit_platforms_dir(tool_dir.name, backend)
+            here = platform_key()
+            if platforms_dir is not None and (reason := read_platforms(platforms_dir).incompatible.get(here)):
+                marks.append(pytest.mark.skip(reason=f"{tool_dir.name} is incompatible with {here}: {reason}"))
 
             params.append(pytest.param(spec, backend, id=f"{spec.key}-{backend}", marks=marks))
 
@@ -102,6 +109,17 @@ def test_env_report_params_cover_every_standalone_tool_dir() -> None:
 
     extra = sorted(f"{_tool_dir_id(tool_dir)} ({backend})" for tool_dir, backend in covered_pairs - expected_pairs)
     assert not extra, f"env-report selected non-standalone dir(s) or backend(s): {extra}"
+
+
+@pytest.mark.parametrize(
+    ("platform", "skipped"), [("linux-aarch64", True), ("linux-x86_64", False)], ids=["incompatible", "verified"]
+)
+def test_a_row_skips_on_a_platform_its_toolkit_marks_incompatible(monkeypatch, platform, skipped) -> None:
+    """--env-report tries unverified platforms, but one marked incompatible cannot work, so its row skips with why."""
+    monkeypatch.setattr(f"{__name__}.platform_key", lambda: platform)
+    (param,) = [param for param in _build_tool_params() if param.id == "crispr-tracr-rna-reference"]
+    reasons = [mark.kwargs["reason"] for mark in param.marks if mark.name == "skip"]
+    assert (reasons and "vmatch" in reasons[0]) if skipped else not reasons
 
 
 # ============================================================================
