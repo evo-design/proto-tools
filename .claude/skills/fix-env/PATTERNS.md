@@ -244,7 +244,7 @@ if [ "${DETECTED_COMPUTE_PLATFORM:-cpu}" = "cuda" ]; then
 fi
 ```
 
-See `alphagenome/standalone/setup.sh` and the `proto_install_jax` helper in `proto_tools/utils/standalone_helpers_source/standalone_helpers.sh`.
+See `alphagenome/standalone/setup.sh` and the `proto_install_jax` helper in `proto_tools/utils/standalone_helpers_source/shell/compute.sh`.
 
 ---
 

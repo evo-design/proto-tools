@@ -465,7 +465,7 @@ fi
 # proto_check_gated_hf_repo "org/model-name" "https://huggingface.co/org/model-name"
 ```
 
-**Available functions** (see `utils/standalone_helpers_source/standalone_helpers.sh`):
+**Available functions** (listed in `utils/standalone_helpers_source/standalone_helpers.sh`, defined in its `shell/` files):
 - `proto_install_pytorch [spec] [extras...]` — install PyTorch via RECOMMENDED_TORCH_SPEC, with optional version-matched extras (e.g., `torchvision`)
 - `proto_install_jax [TOOL_PREFIX]` — install JAX with tool-specific overrides
 - `proto_install_cuda_toolkit [constraint] [extras...]` — micromamba CUDA toolkit
