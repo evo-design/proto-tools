@@ -1,0 +1,3 @@
+linux-x86_64:
+linux-aarch64:
+  incompatible: Needs vmatch, which is closed source and only distributed for Linux x86_64 and macOS.

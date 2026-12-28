@@ -1,0 +1,3 @@
+linux-x86_64:
+linux-aarch64:
+  build_note: Compiles dssp and DAlphaBall from source. Creating the environment may take longer on this platform.

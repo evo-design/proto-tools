@@ -37,6 +37,7 @@ The setting applies to the whole process. There is no per-call argument.
 | Tool raises `MissingAssetError`, any mode | call raises, env var ignored |
 | Call matches a declared outage, any mode | call raises `OutageError` before dispatch, env var ignored |
 | No backend or device can run the call, any mode | call raises a `BackendUnavailableError` before dispatch, env var ignored |
+| Unverified platform with `PROTO_STRICT_PLATFORMS=1`, any mode | call raises `UnverifiedPlatformWarning`, env var ignored |
 
 Use these fields to inspect failures in capture mode. With the default behavior,
 a failed call raises instead of returning an output, so every returned output

@@ -134,6 +134,7 @@ from proto_tools.utils.fanout import (
 )
 from proto_tools.utils.http_session import provider_failure
 from proto_tools.utils.outage import Outage, OutageError, active_outage
+from proto_tools.utils.platforms import UnverifiedPlatformWarning
 from proto_tools.utils.progress import (
     reset_current_tool_function,
     set_current_tool_function,
@@ -1665,6 +1666,11 @@ class ToolRegistry:
                                     _inv_token = _current_tool_invocation.set(invocation)
                                     try:
                                         result = func(inputs, config, instance)
+                                    except BaseException:
+                                        # A warning raised before the failure often explains it
+                                        for recorded in _kept_warnings(warning_list):
+                                            logger.warning(f"Tool {key}: {recorded.message}")
+                                        raise
                                     finally:
                                         _current_tool_invocation.reset(_inv_token)
 
@@ -1678,14 +1684,7 @@ class ToolRegistry:
 
                                     # Add captured warnings to the result (filtered)
                                     if warning_list:
-                                        # Filter out ignored warnings
-                                        filtered_warnings = [
-                                            w
-                                            for w in warning_list
-                                            if not any(
-                                                ignored in str(w.message) for ignored in IGNORED_WARNING_SUBSTRINGS
-                                            )
-                                        ]
+                                        filtered_warnings = _kept_warnings(warning_list)
 
                                         if filtered_warnings:
                                             captured_warnings = [str(w.message) for w in filtered_warnings]
@@ -2524,6 +2523,11 @@ def _make_error_output(
     )
 
 
+def _kept_warnings(warning_list: list[warnings.WarningMessage]) -> list[warnings.WarningMessage]:
+    """Return the recorded warnings a tool call reports, dropping those in ``IGNORED_WARNING_SUBSTRINGS``."""
+    return [w for w in warning_list if not any(ignored in str(w.message) for ignored in IGNORED_WARNING_SUBSTRINGS)]
+
+
 def _make_error_output_or_raise(
     output_class: type[BaseToolOutput],
     key: str,
@@ -2535,7 +2539,8 @@ def _make_error_output_or_raise(
 ) -> BaseToolOutput:
     """Capture or re-raise a tool exception based on the active capture policy.
 
-    ``MissingAssetError`` always re-raises (the pytest skip hook depends on it).
+    ``MissingAssetError`` and a strict-mode ``UnverifiedPlatformWarning`` always re-raise (the pytest
+    skip hooks depend on them).
     A failure a third-party service caused becomes :class:`ProviderUnavailableError`, named
     from the ``services`` map in ``links.yaml``. Otherwise the env var decides: capture into a
     ``success=False`` output, or re-raise.
@@ -2556,7 +2561,7 @@ def _make_error_output_or_raise(
         ProviderUnavailableError: When a third-party service caused the failure and capture is disabled.
         Exception: The original exception otherwise, when capture is disabled.
     """
-    if isinstance(exception, MissingAssetError):
+    if isinstance(exception, MissingAssetError | UnverifiedPlatformWarning):
         raise exception
     error = provider_failure(exception, functools.partial(_service_name, key)) or exception
     if _should_capture_errors():

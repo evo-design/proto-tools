@@ -1,0 +1,3 @@
+linux-x86_64:
+linux-aarch64:
+  build_note: Compiles flash-attn from source. Creating the environment may take longer on this platform.

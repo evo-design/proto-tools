@@ -52,6 +52,7 @@ from proto_tools.utils.device import (
     with_kind,
 )
 from proto_tools.utils.file_inputs import coerce_path_field, coerce_path_values
+from proto_tools.utils.platforms import verified_here
 from proto_tools.utils.tool_io import (
     BaseToolInput,
     _extra_dict,
@@ -656,12 +657,18 @@ class BaseConfig(BaseModel):
         return None
 
     def _candidates(self) -> list[str]:
-        """Return the backends a call tries, in order: explicit, or else preferred here, then ``reference``."""
+        """Return the backends a call tries, in order: explicit, or else preferred here, then ``reference``.
+
+        Without an explicit backend, those whose environment is verified on this platform go first,
+        each group keeping that order.
+        """
         if self.backend is not None:
             return [self.backend]
         here = platform_key()
         automatic = [name for name in self.supported_backend_devices if here in get_backend(name).preferred_on]
-        return list(dict.fromkeys([*automatic, REFERENCE]))
+        automatic = list(dict.fromkeys([*automatic, REFERENCE]))
+        verified = [name for name in automatic if verified_here(type(self).tool_key, name)]
+        return verified + [name for name in automatic if name not in verified]
 
     def _resolve_on(
         self,
@@ -701,7 +708,8 @@ class BaseConfig(BaseModel):
         unset ``backend`` takes ``PROTO_BACKEND`` when this tool has that backend; if it cannot run the
         call, a warning names why and resolution continues as if it were unset. Otherwise the
         candidates are the explicit ``backend`` alone, or else the backends preferred on this
-        platform, then ``reference``. For each one, the device's kind is resolved
+        platform, then ``reference``, with those whose environment is verified on this platform moved
+        ahead of the rest. For each one, the device's kind is resolved
         against that backend's table and the devices visible here: a ``gpu`` form takes the first
         listed kind that is visible, and a concrete kind must be listed and visible. The first
         candidate whose settings, device and hardware checks pass wins.

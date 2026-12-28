@@ -402,6 +402,30 @@ default: 0.11.33
 
 It uses the same keyed format and platform lookup as `python_version.txt`; values must be `major.minor.patch`. The file's content and resolved version are part of the setup hash, so adding or editing it rebuilds that tool's env. Bumping `UV_VERSION` itself rebuilds nothing: uv runs only while an env is built, so a finished env does not depend on it. Parser unit tests live in `tests/tool_infra_tests/test_uv_version_files.py`.
 
+## Verified platforms
+
+Each backend of a toolkit has an optional `platforms.yaml` listing the platforms that toolkit is verified to build and run on with that backend, keyed by `platform_key()` (`linux-x86_64`, `linux-aarch64`, `darwin-arm64`). A missing file means `linux-x86_64` only. The file lives in the backend's folder, which is `standalone/` for `reference`. A toolkit in a shared env keeps its own file there beside `shared_env.txt`, because two models can share a working env while only one of them runs on a platform. Shared env directories hold none. A `PROTO_<TOOLKIT>_STANDALONE_DIR` override is read in place of `standalone/`. The mock toolkits under `tools/testing/` list all three platforms.
+
+```yaml
+linux-x86_64:
+linux-aarch64:
+  build_note: Compiles flash-attn from source. Creating the environment may take longer on this platform.
+darwin-arm64:
+  incompatible: Needs vmatch, which is closed source and only distributed for Linux x86_64.
+```
+
+A verified platform maps to nothing, or to a `build_note` for a build known to be slow there. The note is logged as a warning when the env starts building on that platform, so it shows on a first build or a rebuild and never on an ordinary call.
+
+A build note is user-facing and general. It names what is compiled and ends with `Creating the environment may take longer on this platform.` It gives no build times and never mentions the hardware it was verified on.
+
+A platform the toolkit cannot run on maps to an `incompatible` reason instead, such as a dependency distributed only for other platforms. Mark one only after the failure is understood and cannot be fixed in setup; a build bug is fixed, not marked. The reason is user-facing and general like a build note. An incompatible platform is unverified, so it gets the warning below, which names the reason.
+
+On a platform it marks incompatible, `ToolInstance` warns with `UnverifiedPlatformWarning` before it builds or launches the env, once per toolkit per process. On any other platform it does not verify, it logs the same message at INFO instead. Either way the build proceeds, and this covers tool calls and `run_in_env`. The warning reaches the logs and the output's `warnings`. With `PROTO_STRICT_PLATFORMS=1` it raises the warning instead, before any build, and always re-raises regardless of the error-capture policy. Only `ToolInstance` reads the variable, before it starts a worker, so workers never see it.
+
+Backend resolution tries an explicit `backend` or `PROTO_BACKEND` first, then the other candidates whose env is verified on this platform, in their usual order, and keeps the rest as a last resort. Every backend runs the toolkit's `standalone/` worker today. A backend with its own folder will name it in `toolkit_platforms_dir` in `proto_tools/utils/platforms.py`, and its `platforms.yaml` goes in that folder. A tool without an env is verified everywhere.
+
+To verify a toolkit on a new platform, run its tests there with `--try-unverified-platforms` (see `notes/testing.md`), then add the platform to its `platforms.yaml`, with a `build_note` when the build is slow. `tests/style_consistency_tests/test_platforms_files.py` checks that every file lists only known keys and sits in a toolkit's `standalone/`.
+
 ## Shared Environments
 
 Multiple tools may rely on the same dependencies. For example, ESM3 and ESM C, which both come from `Biohub/esm`, can share a single micromamba environment on disk, which avoids duplicating environments when adding a sibling model.

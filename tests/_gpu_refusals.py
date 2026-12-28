@@ -1,6 +1,7 @@
 """tests/_gpu_refusals.py.
 
-Skip a ``uses_gpu`` test that was refused only because its GPU kinds are not visible here.
+Skip a ``uses_gpu`` test that was refused only because its GPU kinds are not visible here, and a
+``uses_env`` test whose environment is not verified on this platform.
 
 A test without a ``kind`` runs on any machine with a GPU, so a tool whose backends run only on cuda
 refuses it on a Mac. That refusal skips the test. A refusal on a kind that is visible fails it, so a
@@ -17,6 +18,7 @@ import pytest
 
 from proto_tools.backends import NoCompatibleBackendError, NoVisibleDeviceError, find_backend_error
 from proto_tools.utils.device import visible_gpus
+from proto_tools.utils.platforms import UnverifiedPlatformWarning
 
 PLUGIN_NAME = "gpu_refusals"
 
@@ -50,8 +52,12 @@ def invisible_kind_refusal(exc: BaseException) -> str | None:
 def _skip_refused(item: pytest.Item, exc: Exception) -> None:
     """Skip ``item`` if it was refused for reasons of this machine alone.
 
-    A ``uses_gpu`` test without a kind skips when ``exc`` refused it only for kinds not visible here.
+    A ``uses_env`` test (every ``uses_gpu`` test is one) skips on an :class:`UnverifiedPlatformWarning`,
+    which ``PROTO_STRICT_PLATFORMS`` raises. A ``uses_gpu`` test without a kind skips when ``exc``
+    refused it only for kinds not visible here.
     """
+    if isinstance(exc, UnverifiedPlatformWarning) and item.get_closest_marker("uses_env") is not None:
+        pytest.skip(str(exc))
     markers = list(item.iter_markers("uses_gpu"))
     pinned = any(marker.kwargs.get("kind") for marker in markers)
     if markers and not pinned and (refusal := invisible_kind_refusal(exc)) is not None:

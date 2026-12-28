@@ -2701,6 +2701,13 @@ def test_eject_then_override_round_trip(tmp_path, monkeypatch):
     assert env_def_dir == dest
 
 
+def test_ejected_env_keeps_the_toolkits_verified_platforms(tmp_path):
+    """A shared env def holds no platforms.yaml, so ejecting a toolkit that uses one copies the toolkit's own."""
+    packaged = ToolInstance._find_tool_dir("esmc") / "standalone" / "platforms.yaml"
+    dest = ToolInstance.eject_standalone("esmc", tmp_path)
+    assert (dest / "platforms.yaml").read_text() == packaged.read_text()
+
+
 def test_eject_standalone_refuses_existing_dest(tmp_path):
     ToolInstance.eject_standalone(_OVERRIDE_TOOLKIT, tmp_path)
     with pytest.raises(FileExistsError):

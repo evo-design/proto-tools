@@ -1,4 +1,4 @@
-"""Tests for how ``uses_gpu`` reads its kind: the GPU-count skip and the auto-skip on refusals for GPU kinds not visible here."""
+"""Tests for how ``uses_gpu`` reads its kind and the auto-skip on refusals for invisible GPU kinds and unverified platforms."""
 
 import types
 
@@ -12,6 +12,7 @@ _INNER_TESTS = f'''
 import pytest
 
 from proto_tools.backends import IncompatibleDeviceError, NoCompatibleBackendError, NoVisibleDeviceError
+from proto_tools.utils.platforms import UnverifiedPlatformWarning
 from tests._gpu_mocks import install_fake_gpus
 
 
@@ -64,13 +65,22 @@ def test_kind_pinned(monkeypatch):
 def test_unmarked(monkeypatch):
     install_fake_gpus(monkeypatch, 0)
     raise _refusal()
+
+
+@pytest.mark.uses_env
+def test_unverified_platform():
+    raise UnverifiedPlatformWarning("mock is verified on linux-x86_64; this machine is darwin-arm64")
+
+
+def test_unverified_platform_unmarked():
+    raise UnverifiedPlatformWarning("mock is verified on linux-x86_64; this machine is darwin-arm64")
 '''
 
 
 def test_skips_only_refusals_of_this_machine(pytester: pytest.Pytester) -> None:
     pytester.makepyfile(test_inner=_INNER_TESTS)
     result = pytester.runpytest("-p", "tests._gpu_refusals", "-p", "no:randomly", "-v")
-    result.assert_outcomes(skipped=3, failed=4)
+    result.assert_outcomes(skipped=4, failed=5)
     result.stdout.fnmatch_lines_random(
         [
             "*test_invisible_kind SKIPPED*",
@@ -80,6 +90,8 @@ def test_skips_only_refusals_of_this_machine(pytester: pytest.Pytester) -> None:
             "*test_device_refusal FAILED*",
             "*test_kind_pinned FAILED*",
             "*test_unmarked FAILED*",
+            "*test_unverified_platform SKIPPED*",
+            "*test_unverified_platform_unmarked FAILED*",
         ]
     )
 

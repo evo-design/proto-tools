@@ -282,7 +282,7 @@ Then launch all 5 subagents simultaneously:
 
 ### Subagent 1: Standalone Environment
 
-**What it produces:** `standalone/inference.py` (or `run.py`), `standalone/setup.sh`, `standalone/requirements.txt`, `standalone/python_version.txt`, optionally `standalone/env_vars.txt`
+**What it produces:** `standalone/inference.py` (or `run.py`), `standalone/setup.sh`, `standalone/requirements.txt`, `standalone/python_version.txt`, optionally `standalone/env_vars.txt`. Add `standalone/platforms.yaml` only after the toolkit is verified on a platform besides `linux-x86_64`, also when it runs in a shared env (see "Verified platforms" in `notes/tool-environments.md`).
 
 **Prompt template:**
 ```

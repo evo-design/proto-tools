@@ -61,11 +61,13 @@ import subprocess
 import sys
 import tempfile
 import threading
+import warnings
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from proto_tools.backends import REFERENCE
 from proto_tools.utils.base_config import DEFAULT_TIMEOUT, BaseConfig
 from proto_tools.utils.dependency_caps import write_env_caps
 from proto_tools.utils.device import is_accelerator, parse_device_string, resolve_device
@@ -81,6 +83,14 @@ from proto_tools.utils.persistent_worker import (
     _drain_subprocess_stderr,
     _parse_env_vars_file,
     _stderr_buffer_lines,
+)
+from proto_tools.utils.platforms import (
+    PLATFORMS_FILE,
+    build_note,
+    incompatible_here,
+    strict_platforms,
+    toolkit_platforms_dir,
+    unverified_platform_warning,
 )
 from proto_tools.utils.progress import get_current_tool_function, has_active_progress_bar, progress_bar, set_substatus
 from proto_tools.utils.tool_io import MissingAssetError
@@ -499,6 +509,8 @@ class ToolInstance:
     _tool_dir_cache: ClassVar[dict[str, Path] | None] = None
     _build_failures: ClassVar[dict[str, str]] = {}
     _env_build_locks: ClassVar[dict[str, threading.Lock]] = {}
+    # Toolkits already warned about running on a platform their env is not verified on.
+    _platform_warned: ClassVar[set[str]] = set()
 
     # ------------------------------------------------------------------
     # Factory
@@ -982,10 +994,15 @@ class ToolInstance:
         Fails fast if this tool already failed to build in this process.
         On a cross-session failure (FAILED STATUS.txt from a previous run),
         logs a warning and retries the build.
+
+        Raises:
+            UnverifiedPlatformWarning: Under ``PROTO_STRICT_PLATFORMS=1``, when the env is not
+                verified on this platform.
         """
         self._purge_legacy_helper_copies()
         if getattr(self, "_env_ready", False):
             return
+        self._check_platform()
         if self.toolkit in self._build_failures:
             tail = self._build_failures[self.toolkit]
             sentinel = self._parse_asset_sentinel(tail)
@@ -1091,6 +1108,29 @@ class ToolInstance:
             # it once: the rest find it cached.
             self._warm_shared_libraries()
         self._env_ready = True
+
+    def _check_platform(self) -> None:
+        """Note once per toolkit that its env is not verified on this platform, or raise in strict mode.
+
+        A platform its ``platforms.yaml`` marks incompatible warns; an untested one logs at INFO.
+
+        Raises:
+            UnverifiedPlatformWarning: Under ``PROTO_STRICT_PLATFORMS=1``, when the env is not
+                verified on this platform.
+        """
+        strict = strict_platforms()
+        if not strict and self.toolkit in self._platform_warned:
+            return
+        platforms_dir = toolkit_platforms_dir(self.toolkit, REFERENCE)
+        if platforms_dir is None or (warning := unverified_platform_warning(self.toolkit, platforms_dir)) is None:
+            return
+        if strict:
+            raise warning
+        self._platform_warned.add(self.toolkit)
+        if incompatible_here(platforms_dir):
+            warnings.warn(warning, stacklevel=3)
+        else:
+            logger.info("%s", warning)
 
     def _warm_shared_libraries(self) -> None:
         """Pre-read this env's large shared libraries, where that is worth doing.
@@ -2703,6 +2743,11 @@ class ToolInstance:
         if dest.exists():
             raise FileExistsError(f"{dest} already exists; remove it or pass a different --dir.")
         shutil.copytree(src, dest, ignore=cls._eject_ignore)
+        # A shared env def holds no platforms.yaml; keep the toolkit's own so the override stays verified
+        tool_dir = cls._find_tool_dir(toolkit)
+        platforms = None if tool_dir is None else tool_dir / "standalone" / PLATFORMS_FILE
+        if platforms is not None and platforms.is_file() and not (dest / PLATFORMS_FILE).exists():
+            shutil.copy2(platforms, dest / PLATFORMS_FILE)
         return dest
 
     @classmethod
@@ -3271,6 +3316,8 @@ class ToolInstance:
         env on PATH, and writes STATUS.txt to record success or failure.
         """
         status_file = self.env_path / "STATUS.txt"
+        if (platforms_dir := toolkit_platforms_dir(self.toolkit, REFERENCE)) and (note := build_note(platforms_dir)):
+            logger.warning("Building %s's environment: %s", self.toolkit, note)
 
         # Ensure micromamba is available
         mamba_bin = self._ensure_micromamba()

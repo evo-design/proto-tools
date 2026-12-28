@@ -1,0 +1,3 @@
+linux-x86_64:
+linux-aarch64:
+  build_note: Compiles FlashInfer kernels on the first run. The first run may take longer on this platform.

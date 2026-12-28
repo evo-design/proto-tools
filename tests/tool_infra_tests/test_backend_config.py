@@ -43,7 +43,7 @@ from proto_tools.modal.fingerprint import schema_hash
 from proto_tools.tools.testing.mock_mps_tool import MockMPSToolConfig
 from proto_tools.tools.testing.mock_mps_tool._backend import MOCK_METAL
 from proto_tools.tools.tool_registry import _CAPTURE_ERRORS_ENV_VAR, ToolRegistry
-from proto_tools.utils import BaseConfig, BaseToolInput, ConfigField, GPUToolConfig
+from proto_tools.utils import BaseConfig, BaseToolInput, ConfigField, GPUToolConfig, base_config
 from proto_tools.utils.tool_cache import ToolCache, _program_tool_cache
 from tests._gpu_mocks import fake_gpus, install_fake_gpus
 from tests._mock_backend import MOCKBE_SPEC, MOCKBE_STATE
@@ -128,6 +128,22 @@ def test_resolve_execution(monkeypatch, mock_backend, config, env, preferred, ha
         _prefer_mockbe_here(mock_backend)
     mock_backend["reason"] = hardware_reason
     assert _Config(**config).resolve_execution(device, cpu_fallback=False) == (expected, device, False)
+
+
+@fake_gpus(1)
+def test_resolution_tries_backends_verified_here_first(monkeypatch, mock_backend):
+    _prefer_mockbe_here(mock_backend)
+    monkeypatch.setattr(base_config, "verified_here", lambda _tool, backend: backend == REFERENCE)
+    assert _Config().resolve_execution("cuda", cpu_fallback=False).backend == REFERENCE
+    monkeypatch.setattr(base_config, "verified_here", lambda _tool, _backend: False)
+    assert _Config().resolve_execution("cuda", cpu_fallback=False).backend == "mockbe"
+
+
+@fake_gpus(1)
+def test_proto_backend_goes_first_even_when_unverified_here(monkeypatch, mock_backend):
+    monkeypatch.setenv(BACKEND_ENV_VAR, "mockbe")
+    monkeypatch.setattr(base_config, "verified_here", lambda _tool, backend: backend == REFERENCE)
+    assert _Config().resolve_execution("cuda", cpu_fallback=False).backend == "mockbe"
 
 
 @fake_gpus(1)
@@ -930,6 +946,7 @@ def test_registering_an_identical_backend_again_does_nothing(mock_backend):
 def on_apple_silicon(monkeypatch):
     """Make this machine an Apple silicon Mac for preference and mock_metal's hardware check."""
     monkeypatch.setattr("proto_tools.utils.base_config.platform_key", lambda: "darwin-arm64")
+    monkeypatch.setattr("proto_tools.utils.platforms.platform_key", lambda: "darwin-arm64")
     monkeypatch.setattr("proto_tools.tools.testing.mock_mps_tool._backend.platform_key", lambda: "darwin-arm64")
     monkeypatch.delenv(BACKEND_ENV_VAR, raising=False)
 

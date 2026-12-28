@@ -132,8 +132,9 @@ before any cache key, and stamps the result on its copy of the config, so the ca
 2. An explicit `backend` is the only candidate. An unset `backend` takes `PROTO_BACKEND` when the
    tool has that backend, as if it were set (an unregistered name raises). If the tool lacks it, or
    it cannot run the call, a warning says why and resolution continues as if it were unset: the
-   candidates are backends in the table whose `preferred_on` holds this platform, then `reference`.
-   `PROTO_BACKEND` is read per call and never written to the config.
+   candidates are backends in the table whose `preferred_on` holds this platform, then `reference`,
+   with those verified on this platform first. `PROTO_BACKEND` is read per call and never written
+   to the config.
 3. Each candidate places the device against its own table row and the devices visible here. A
    `gpu` form takes the first listed kind with a visible device, in `ACCELERATOR_KINDS` order
    (`gpu:1` becomes `cuda:1`). A concrete kind must be listed and have enough visible devices.

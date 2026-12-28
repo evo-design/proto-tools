@@ -4,7 +4,7 @@ Toolkit versions pinned to a hash of the toolkit's source.
 
 Each toolkit's ``versions.yaml`` maps version to source hash, newest first. The hash
 covers the files a toolkit's results depend on. These include toolkit files
-other than docs, examples, and example data, along with its shared environment,
+other than docs, examples, example data, and ``platforms.yaml``, along with its shared environment,
 category modules, and first-party model definitions. The toolkit
 and category ``__init__.py`` files only re-export tools, so they are left out. Python
 comments and blank lines are ignored, while docstring edits change the hash. See
@@ -52,6 +52,9 @@ _UNHASHED_ENTRIES = frozenset(
 _EXAMPLE_DATA_PREFIX = "example_"
 
 _DOC_SUFFIXES = frozenset({".md", ".ipynb"})
+
+# Files anywhere in a toolkit or shared env that record verification, not behaviour.
+_UNHASHED_NAMES = frozenset({"platforms.yaml"})
 
 
 def defining_files(tool_key: str) -> list[Path]:
@@ -285,7 +288,12 @@ def _walk(root: Path, top_level_skip: frozenset[str] = frozenset()) -> Iterator[
         parts = path.relative_to(root).parts
         if parts[0] in top_level_skip or not path.is_file():
             continue
-        if "__pycache__" in parts or path.name.startswith(".") or path.suffix in {".pyc", *_DOC_SUFFIXES}:
+        if (
+            "__pycache__" in parts
+            or path.name.startswith(".")
+            or path.name in _UNHASHED_NAMES
+            or path.suffix in {".pyc", *_DOC_SUFFIXES}
+        ):
             continue
         yield path
 

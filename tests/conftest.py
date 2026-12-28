@@ -947,6 +947,13 @@ def pytest_addoption(parser):
         help="Skip tests that build or run a tool env (marked uses_env, which every uses_gpu test is too).",
     )
     parser.addoption(
+        "--try-unverified-platforms",
+        action="store_true",
+        default=False,
+        help="Build tool envs on platforms their platforms.yaml does not list, with a warning, instead of "
+        "skipping their uses_env tests (PROTO_STRICT_PLATFORMS stays unset). Implied by --env-report.",
+    )
+    parser.addoption(
         "--extensive",
         "--ext",
         action="store_true",
@@ -1080,6 +1087,14 @@ def pytest_configure(config):
     # Set environment variable to indicate we're in pytest
     # This prevents setup_logging() from creating timestamped files during test imports
     os.environ["PYTEST_RUNNING"] = "1"
+
+    # An env on a platform its platforms.yaml does not list raises before building, so its tests skip
+    from proto_tools.utils.platforms import STRICT_PLATFORMS_ENV_VAR
+
+    if config.getoption("--try-unverified-platforms") or config.getoption("--env-report"):
+        os.environ.pop(STRICT_PLATFORMS_ENV_VAR, None)
+    else:
+        os.environ[STRICT_PLATFORMS_ENV_VAR] = "1"
 
     # Hide every accelerator when --skip-ci is specified to simulate CI environment
     if config.getoption("--skip-ci"):
@@ -1964,14 +1979,25 @@ def _default_raise_mode(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _strict_platforms_only_for_env_tests(request, monkeypatch):
+    """Keep ``PROTO_STRICT_PLATFORMS`` for ``uses_env`` tests only, since the others never build an env."""
+    from proto_tools.utils.platforms import STRICT_PLATFORMS_ENV_VAR
+
+    if request.node.get_closest_marker("uses_env") is None:
+        monkeypatch.delenv(STRICT_PLATFORMS_ENV_VAR, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _forget_device_state(monkeypatch):
     """Start every test with no log-once device notices and no cached GPU report from an earlier test."""
     from proto_tools.tools import tool_registry
     from proto_tools.utils import base_config, device, system_info
+    from proto_tools.utils.tool_instance import ToolInstance
 
     monkeypatch.setattr(tool_registry, "_CPU_NOTICES_LOGGED", set())
     monkeypatch.setattr(device, "_WARNED_CUDA_VISIBLE", set())
     monkeypatch.setattr(base_config, "_ENV_BACKEND_WARNED", set())
+    monkeypatch.setattr(ToolInstance, "_platform_warned", set())
     system_info.get_gpu_info.cache_clear()
     yield
     system_info.get_gpu_info.cache_clear()
