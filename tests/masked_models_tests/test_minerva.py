@@ -50,7 +50,7 @@ def test_minerva_gradient_matches_finite_difference():
     check_gradient_finite_difference("minerva", _CHECKPOINT)
 
 
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 @pytest.mark.slow
 def test_minerva_score_matches_native_upstream():
     check_upstream_pll("minerva", _CHECKPOINT)
@@ -91,7 +91,7 @@ def test_minerva_interactions_benchmark(request):
     benchmark_operation(request, "minerva", _CHECKPOINT, "interactions")
 
 
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 @pytest.mark.slow
 @pytest.mark.parametrize("interaction_layers", [2, 6])
 def test_minerva_interactions_matches_native_upstream(interaction_layers):

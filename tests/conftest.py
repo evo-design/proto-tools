@@ -81,12 +81,19 @@ _CUDA_PROBE = Path(__file__).with_name("_cuda_probe.py")
 
 
 @functools.cache
-def _visible_gpus() -> tuple[int, str]:
-    """Return how many visible GPUs can execute CUDA, with a reason for skip messages.
+def _visible_gpus(kind: str) -> tuple[int, str]:
+    """Return how many visible GPUs of ``kind`` can run work, with a reason for skip messages.
 
-    Runs ``tests/_cuda_probe.py`` in a subprocess so no CUDA context lives in the
-    pytest process while tool workers use the same devices.
+    cuda runs ``tests/_cuda_probe.py`` in a subprocess so no CUDA context lives in the pytest
+    process while tool workers use the same devices. Other kinds ask their torch-free probe.
     """
+    from proto_tools.utils.device import accelerator_probe, hidden_accelerators
+
+    if kind in hidden_accelerators():
+        return 0, f"PROTO_HIDDEN_ACCELERATORS hides {kind}"
+    if kind != "cuda":
+        count = len(accelerator_probe(kind).visible())
+        return count, f"{count} {kind} device(s) visible"
     try:
         result = subprocess.run(
             [sys.executable, str(_CUDA_PROBE)], capture_output=True, text=True, timeout=120, check=False
@@ -100,8 +107,32 @@ def _visible_gpus() -> tuple[int, str]:
 
 
 def _gpu_available() -> bool:
-    """Return whether at least one visible GPU can execute CUDA."""
-    return _visible_gpus()[0] > 0
+    """Return whether a GPU of any kind is visible and can run work."""
+    from proto_tools.utils.device import ACCELERATOR_KINDS
+
+    return any(_visible_gpus(kind)[0] for kind in ACCELERATOR_KINDS)
+
+
+def _gpu_shortfall(item: pytest.Item) -> str | None:
+    """Return why this machine cannot run a ``uses_gpu`` test, or None.
+
+    ``uses_gpu(n)`` (or ``kind=None``) needs ``n`` visible GPUs of one kind, and ``uses_gpu(n, kind="cuda")`` of that kind.
+    """
+    from proto_tools.utils.device import ACCELERATOR_KINDS
+
+    for marker in item.iter_markers("uses_gpu"):
+        required = marker.args[0] if marker.args else 1
+        kind = marker.kwargs.get("kind")
+        kinds = (kind,) if kind else ACCELERATOR_KINDS
+        if unknown := set(kinds) - set(ACCELERATOR_KINDS):
+            raise pytest.UsageError(
+                f"{item.nodeid}: uses_gpu(kind=...) must be one of {ACCELERATOR_KINDS}, not {unknown}"
+            )
+        found = {kind: _visible_gpus(kind) for kind in kinds}
+        if all(count < required for count, _ in found.values()):
+            reasons = "; ".join(f"{kind}: {reason}" for kind, (_, reason) in found.items())
+            return f"Requires {required} GPUs of one kind ({'/'.join(kinds)}): {reasons}"
+    return None
 
 
 def _all_subclasses(cls: type) -> set[type]:
@@ -1007,10 +1038,14 @@ def pytest_configure(config):
     if hasattr(config.option, "randomly_reorganize"):
         config.option.randomly_reorganize = bool(config.getoption("--random-order"))
 
-    from tests import _warm_workers
+    from tests import _gpu_refusals, _warm_workers
 
     if not config.pluginmanager.has_plugin(_warm_workers.PLUGIN_NAME):
         config.pluginmanager.register(_warm_workers.WarmWorkersPlugin(config), _warm_workers.PLUGIN_NAME)
+    if not config.pluginmanager.has_plugin(_gpu_refusals.PLUGIN_NAME):
+        config.pluginmanager.register(_gpu_refusals, _gpu_refusals.PLUGIN_NAME)
+    if not config.pluginmanager.has_plugin("pytester"):
+        config.pluginmanager.import_plugin("pytester")
     config.addinivalue_line(
         "markers", "toolkit(name): the toolkit a test runs, for run ordering when it cannot be inferred"
     )
@@ -1415,8 +1450,6 @@ def pytest_collection_modifyitems(config, items):
     if config.getoption("--env-report"):
         skip_ci_mark = pytest.mark.skip(reason="--env-report: skip_ci honored under GitHub Actions / --skip-ci")
         in_ci = os.getenv("GITHUB_ACTIONS") == "true" or config.getoption("--skip-ci")
-        visible_gpus, gpu_reason = _visible_gpus()
-        gpu_available = visible_gpus > 0
 
         selected = []
         deselected = []
@@ -1428,21 +1461,10 @@ def pytest_collection_modifyitems(config, items):
                 # normal-mode handler below, just reachable from this early-return path.
                 item.add_marker(skip_ci_mark)
                 selected.append(item)
-            elif "uses_gpu" in item.keywords and not gpu_available:
-                # Skip GPU tests on platforms without GPU, but still include in report
-                item.add_marker(pytest.mark.skip(reason=f"--env-report: GPU not available: {gpu_reason}"))
-                selected.append(item)
             else:
-                # Check multi-GPU requirements (e.g., uses_gpu(2) on a 1-GPU machine)
-                for marker in item.iter_markers("uses_gpu"):
-                    required = marker.args[0] if marker.args else 1
-                    if visible_gpus < required:
-                        item.add_marker(
-                            pytest.mark.skip(
-                                reason=f"--env-report: requires {required} GPUs, only {visible_gpus} visible"
-                            )
-                        )
-                        break
+                # Skip GPU tests this machine cannot run, but still include them in the report
+                if "uses_gpu" in item.keywords and (shortfall := _gpu_shortfall(item)):
+                    item.add_marker(pytest.mark.skip(reason=f"--env-report: {shortfall}"))
                 selected.append(item)
         items[:] = selected
         if deselected:
@@ -1496,8 +1518,8 @@ def pytest_collection_modifyitems(config, items):
                 item.add_marker(skip_ci)
 
     # GPU/CPU dispatch: --cpu-only and --gpu-only are *selection filters* only.
-    # Whether a uses_gpu test runs is decided solely by the CUDA probe below
-    # (tests/_cuda_probe.py). A remote device bypasses every hardware gate because
+    # Whether a uses_gpu test runs is decided solely by the GPU probes below
+    # (_gpu_shortfall). A remote device bypasses every hardware gate because
     # the GPUs live on the server, not on this machine.
     use_remote = config.getoption("--use-modal")
 
@@ -1629,19 +1651,12 @@ def pytest_collection_modifyitems(config, items):
             if current_arch not in allowed:
                 item.add_marker(pytest.mark.skip(reason=f"Requires platform {allowed}, current is {current_arch}"))
 
-    # Skip uses_gpu(n) tests when fewer than n visible GPUs can run CUDA — bypassed
-    # under --use-modal (the GPUs live on the server). The probe only runs when a
-    # GPU test could actually execute here.
+    # Skip uses_gpu(n) tests when no kind has n visible GPUs, bypassed under --use-modal (the GPUs
+    # live on the server). The probes only run when a GPU test could actually execute here.
     gpu_items = [] if use_remote or config.getoption("--cpu-only") else [i for i in items if "uses_gpu" in i.keywords]
-    if gpu_items:
-        visible_gpus, gpu_reason = _visible_gpus()
-        for item in gpu_items:
-            for marker in item.iter_markers("uses_gpu"):
-                required = marker.args[0] if marker.args else 1
-                if visible_gpus < required:
-                    item.add_marker(
-                        pytest.mark.skip(reason=f"Requires {required} GPUs, {visible_gpus} can run CUDA: {gpu_reason}")
-                    )
+    for item in gpu_items:
+        if shortfall := _gpu_shortfall(item):
+            item.add_marker(pytest.mark.skip(reason=shortfall))
 
     # Skip uses_cpu(n) tests when fewer than n CPUs are visible. Bare uses_cpu = count=1.
     from proto_tools.utils.tool_pool import _detect_cpus
@@ -1988,8 +2003,8 @@ def make_persistent_fixture(toolkit: str, *, gpu: bool = True):
         Accepts a registered tool_key too (it will be normalized).
     gpu : bool
         When *True* (default), the fixture skips persistence when no
-        GPU is available: ``--cpu-only`` flag, or no visible GPU can run
-        CUDA (``CUDA_VISIBLE_DEVICES=""``, no driver, or a failed probe).
+        GPU of any kind is available: ``--cpu-only`` flag, or no visible GPU
+        can run work (hidden, no driver, or a failed probe).
         When *False* (CPU-only tools), persistence is always active.
 
     Note:

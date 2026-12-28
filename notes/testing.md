@@ -30,7 +30,7 @@ All tests use **flat functions** (no test classes). Follow these patterns when w
 Canonical reference is `pyproject.toml [tool.pytest.ini_options].markers`. Tool-author cheat sheet:
 
 - **`@pytest.mark.uses_env`**: Tests that build or run a tool env on CPU (`ToolInstance.dispatch()`, `run_in_env`). Run by default. `--no-envs` skips them, as CI's unit jobs do. Every `uses_gpu` test is marked `uses_env` automatically. A test that also calls a live service gets `network` too
-- **`@pytest.mark.uses_gpu`**: Tests calling `ToolInstance.dispatch()` for GPU tools. Auto-skipped when no GPU. Implies environment requirement, and is marked `uses_env` automatically. Do not add it by hand. Optional arg `@pytest.mark.uses_gpu(n)` requires `n` visible GPUs. Mark every test that needs more than one GPU with its count: `--multi-gpu` runs exactly the tests with `n >= 2`, slow ones included, since `-m` cannot select on the count
+- **`@pytest.mark.uses_gpu`**: Tests calling `ToolInstance.dispatch()` for GPU tools. Auto-skipped when no GPU of any kind is visible. Implies environment requirement, and is marked `uses_env` automatically. Do not add it by hand. Optional arg `@pytest.mark.uses_gpu(n)` requires `n` visible GPUs of one kind. Mark every test that needs more than one GPU with its count: `--multi-gpu` runs exactly the tests with `n >= 2`, slow ones included, since `-m` cannot select on the count. See [GPU kinds](#gpu-kinds)
 - **`@pytest.mark.uses_cpu`**: CPU-only test. Optional arg `@pytest.mark.uses_cpu(n)` requires `n` CPUs (matches what `ToolPool._detect_cpus` would see)
 - **`@pytest.mark.requires_credential("ENV_VAR", ...)`**: The test needs these credentials, by the environment variable a `ConfigField(credential=...)` falls back to (`GI_API_KEY`, `NCBI_API_KEY`, `SYNBIOHUB_PASSWORD`, ...). It is skipped at collection unless every one is set, and a blank value counts as unset. Each name must be a credential some tool config declares, so a typo fails the run instead of skipping the test forever. Use it rather than an in-body `os.environ` check. A credential being declared does not make a tool need it (NCBI's key only raises rate limits), so mark only the tests that cannot run without it.
 - **`@pytest.mark.network`**: Tests that call a live external service (NCBI, UniProt, RCSB, EBI, Ensembl, remote Foldseek, ...) rather than a mocked transport. Skipped unless `--network` is passed. Not enabled by `--all` or `--ext`, so an upstream queue or outage never decides how long a run takes. Mark the test (or the module with `pytestmark`) whenever it would fail with the network blocked
@@ -40,6 +40,12 @@ Canonical reference is `pyproject.toml [tool.pytest.ini_options].markers`. Tool-
 - **`@pytest.mark.skip_ci`**: Only for tests requiring optional/external dependencies not in `pyproject.toml`. Do not add for core deps, or for tests that submit jobs to shared public compute services (e.g. EBI Job Dispatcher), whose fair-use policies block automated submitters
 - **`@pytest.mark.include_in_env_report`**: Applied automatically by `test_env_report.py` parametrization. Do not add manually
 - **`@pytest.mark.test_on_platforms('x86_64', ...)`**: Restrict to specific architectures
+
+## GPU kinds
+
+A `uses_gpu` test runs on whichever GPU kind the machine has (cuda or mps), so it passes an explicit `device="gpu"`. Never leave the default: on a Mac it falls back to cpu and runs the real model there. A test about one kind (DeviceManager, multi-GPU, `CUDA_VISIBLE_DEVICES`, pinning, a `run_in_env` call, which resolves `gpu` among cuda only) pins it with `uses_gpu(n, kind="cuda")`. `test_uses_gpu_device_kinds.py` refuses a cuda device argument in a test without a kind. `--skip-ci` hides every kind.
+
+A `uses_gpu` test without a kind skips when its setup or call raises a backend refusal (found with `find_backend_error`) that only says its kinds are not visible here, such as a cuda-only tool on a Mac. Any other refusal fails, including one on a visible kind. A pinned test never skips this way.
 
 ## Upstream outages
 

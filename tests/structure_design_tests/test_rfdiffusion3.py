@@ -707,7 +707,7 @@ def test_rfdiffusion3_standalone_failure_reports_full_subprocess_output(monkeypa
     assert "stdout line 19" in message
 
 
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 def test_rfdiffusion3_precision_site_runs_alignment_under_bf16_autocast():
     """The real sitecustomize, in the rfdiffusion3 env, lets Foundry's rigid alignment run under bf16 autocast.
 

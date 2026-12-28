@@ -29,7 +29,7 @@ _SCORE_MID = _SCORE // 2  # 262_144, centre of the scoring interval
 # ── Model Loading ────────────────────────────────────────────────────────────
 
 
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 def test_model_reload_does_not_download_reference_files():
     """A second model load reads the cached reference tables instead of re-downloading them.
 

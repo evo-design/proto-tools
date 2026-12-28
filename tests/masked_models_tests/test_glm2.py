@@ -38,7 +38,7 @@ def test_glm2_gradient_matches_finite_difference():
     check_gradient_finite_difference("glm2", _CHECKPOINT)
 
 
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 @pytest.mark.slow
 def test_glm2_score_matches_native_upstream():
     check_upstream_pll("glm2", _CHECKPOINT)

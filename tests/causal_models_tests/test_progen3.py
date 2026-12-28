@@ -280,7 +280,7 @@ def test_progen3_score_position_one_is_a_residue_not_the_direction_token():
     assert max(second) - min(second) > 0.05, second
 
 
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 def test_progen3_score_matches_upstream_scorer():
     """The aggregate equals upstream ProGen3Scorer, and each residue's two directions are its own.
 
