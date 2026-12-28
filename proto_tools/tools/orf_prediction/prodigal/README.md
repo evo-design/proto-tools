@@ -53,3 +53,14 @@ These apply to every Prodigal tool in this toolkit (`prodigal-prediction`).
 - **Input sequences are accepted as a single string or a list of strings and are normalised to uppercase before gene calling.** IUPAC ambiguity codes are permitted in the input. The validator raises an error when the input contains characters that are not recognised DNA nucleotides or IUPAC codes.
 - **`num_threads` controls the parallelism used to process multiple input sequences.** Each input sequence is processed by an independent worker, so increasing the thread count benefits batches of many sequences but has no effect on a single input. The default automatically detects the number of available CPU cores.
 - **Position fields are 1-indexed to match standard biological residue numbering conventions.** Gene start and end positions on the parent sequence follow the conventions used in GenBank annotations and the published literature, so positions can be compared directly against external references without conversion.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

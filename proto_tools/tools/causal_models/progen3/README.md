@@ -62,3 +62,14 @@ These apply to every ProGen3 tool in this toolkit (`progen3-sample`, `progen3-sc
 - **Requires a GPU. Memory scales with checkpoint size.** This toolkit exposes the `progen3-112m` through `progen3-3b` checkpoints. Larger checkpoints are more capable but need substantially more GPU memory. `device="cpu"` is rejected: the model code places tensors with `torch.cuda`.
 - **`batch_size` trades memory for throughput across both tools.** It sets how many same-length prompts (`progen3-sample`) or sequences (`progen3-score`) are processed per GPU forward pass. Raise it for higher throughput on many short sequences. Lower it (default `8`) if generation or scoring runs out of GPU memory.
 - **`model_checkpoint` selects the model size.** The default is `progen3-762m`. Smaller checkpoints (`progen3-112m`, `progen3-219m`, `progen3-339m`) are faster and lighter, while `progen3-1b` and `progen3-3b` are more capable at higher memory cost.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td>Compiles flash-attn and megablocks from source. Creating the environment may take longer on this platform.</td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

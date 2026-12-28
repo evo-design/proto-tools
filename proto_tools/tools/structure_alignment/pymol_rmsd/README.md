@@ -47,3 +47,14 @@ These apply to every PyMOL RMSD tool in this toolkit (`pymol-rmsd-alignment`).
 
 - **Outputs are returned as typed metric objects.** Each `PyMOLRMSDMetrics` result carries the post-alignment `rmsd` together with the method-specific metrics described under Usage Tips, and the output's `superposition` field carries the rotation/translation that overlays the mobile structure onto the target (`None` if PyMOL returned no object matrix). The headline `primary_metric` is `rmsd`, and results can be exported to JSON through the standard export method.
 - **Inputs accept a `Structure` object, a file path, or raw PDB or mmCIF content.** Each input is normalised to a `Structure` before scoring, and the corresponding PDB text is passed to PyMOL through a temporary file.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

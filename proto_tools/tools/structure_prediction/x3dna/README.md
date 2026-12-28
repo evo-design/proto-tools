@@ -48,3 +48,14 @@ These apply to the X3DNA Fiber tool in this toolkit (`x3dna-fiber`).
 - **Runs on CPU and is deterministic.** The `fiber` program is a fast command-line builder with no GPU and no random sampling; the same sequence and `form` always yield the same coordinates. Generation is near-instant for typical sequences.
 - **User-provisioned local install only.** X3DNA is gated behind free registration at [x3dna.org](https://x3dna.org/) under CC-BY-NC-4.0 and is not bundled or downloaded automatically. After downloading X3DNA v2.4, place it in the managed cache so `bin/fiber` resolves automatically, or expose it through the `X3DNA` environment variable, `PROTO_X3DNA_WEIGHTS_DIR`, or the `x3dna_dir` config field (see [SETUP.md](SETUP.md)). The tool therefore runs locally with `device='cpu'`.
 - **Produces idealized canonical models, not predictions.** Output is a regular fiber helix with fixed canonical geometry for the chosen form; it does not model sequence-dependent deformation, non-canonical pairing, or energetics. Use a structure-prediction or refinement method when the real conformation of a specific sequence is required.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">–</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

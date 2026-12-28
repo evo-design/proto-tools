@@ -98,3 +98,14 @@ These apply to every ProteinMPNN tool in this toolkit (`proteinmpnn-sample`, `pr
 - **GPU recommended. CPU works but is slower.** ProteinMPNN is a small model and runs on CPU, but a GPU is far faster when sampling or scoring many sequences. Model weights (a few hundred MB across variants) download automatically on first use.
 - **Reproducibility.** `proteinmpnn-sample`, `proteinmpnn-sample-homooligomer` and `proteinmpnn-gradient` are stochastic. Set `seed` for reproducible runs.
 - **Multi-chain designs come back chain by chain.** A design spanning several chains is returned as a complex holding one entry per chain, read through `design.chains` or `design.chain_sequence_map()`, not as one delimited string.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

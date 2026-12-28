@@ -48,3 +48,14 @@ These apply to the MEME FIMO tool in this toolkit (`meme-fimo-scan`).
 - **Runs on CPU.** FIMO scanning is a CPU operation; `pymemesuite` compiles the MEME Suite C library into its wheel, so there is no GPU acceleration to enable and no separate MEME install or PATH lookup is needed.
 - **Motifs are user-supplied.** FIMO ships no motif database; provide your own MEME-format PWM file (e.g. exported from [JASPAR](https://jaspar.elixir.no/)) via `motifs`. Every motif in the file is scanned against every target sequence.
 - **Results are returned per input sequence.** `results[i]` holds the matches found in input sequence `i`, positionally aligned to the input. A sequence with no occurrences yields an empty bundle. Scanning is deterministic. Identical inputs return identical matches on repeated calls.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

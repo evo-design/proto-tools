@@ -95,3 +95,14 @@ These apply to every CodonFM tool in this toolkit (`codonfm-fitness`, `codonfm-s
 - **Inputs are codon-aligned nucleotide sequences.** Each length must be a multiple of 3. RNA `U` is mapped to `T`, while ambiguous bases such as `N` are rejected because upstream tokenization would shift codon positions. Inputs are not checked for a start codon, terminal stop, internal stops, or coding-strand orientation.
 - **Max sequence length is 6138 nt (2046 codons).** Encodon's positional cap is 2048 tokens. Longer inputs raise `ValueError` rather than truncating.
 - **The default checkpoint is `encodon_80m`.** It is the fastest. The 600M/1B checkpoints trade throughput for fidelity. Pick a larger one for final scoring.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

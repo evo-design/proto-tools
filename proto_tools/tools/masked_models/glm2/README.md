@@ -95,3 +95,14 @@ These apply to every gLM2 tool in this toolkit.
 - **Execution defaults to CUDA.** Reduce `batch_size` when memory is limited. Repeated calls with one checkpoint can reuse a persistent worker through the standard `ToolInstance.persist()` API.
 - **The default checkpoint is `tattabio/gLM2_650M`.** Select `tattabio/gLM2_150M` for the smaller model. Both accept at most 4096 model tokens, including strand markers. Longer inputs raise an error rather than truncating.
 - **This toolkit exposes MLM operations.** Upstream categorical-Jacobian interaction analysis is not part of the tool.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

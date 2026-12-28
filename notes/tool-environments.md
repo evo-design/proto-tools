@@ -426,6 +426,8 @@ Backend resolution tries an explicit `backend` or `PROTO_BACKEND` first, then th
 
 To verify a toolkit on a new platform, run its tests there with `--try-unverified-platforms` (see `notes/testing.md`), then add the platform to its `platforms.yaml`, with a `build_note` when the build is slow. `tests/style_consistency_tests/test_platforms_files.py` checks that every file lists only known keys and sits in a toolkit's `standalone/`.
 
+Each toolkit README's `## Hardware Compatibility` section is generated from these files. Run `scripts/generate_hardware_tables.py` after changing one; `tests/style_consistency_tests/test_hardware_tables.py` fails while a section is missing or stale.
+
 ## Shared Environments
 
 Multiple tools may rely on the same dependencies. For example, ESM3 and ESM C, which both come from `Biohub/esm`, can share a single micromamba environment on disk, which avoids duplicating environments when adding a sibling model.

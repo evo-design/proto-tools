@@ -48,3 +48,14 @@ Samples a conformational ensemble of protein backbone structures for one or more
 - **A multiple sequence alignment is always required.** Each sequence is searched against the ColabFold MMseqs2 server during preprocessing to build its alignment, unless an alignment is supplied directly on the input, so network access is needed when alignments are not provided.
 - **Sampling is stochastic and seeded.** Results depend on the configured seed, so repeating a run with the same seed reproduces the ensemble while changing it explores new conformations.
 - **Output is backbone only and runs on GPU.** The model returns backbone coordinates without side chains and requires a CUDA GPU, since diffusion sampling is impractical on CPU.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

@@ -49,3 +49,14 @@ These apply to every AlphaFold DB tool in this toolkit (`alphafold-db-fetch`).
 
 - **Requires network access.** The tool calls the live AlphaFold DB REST API. It does not run offline and keeps no local copy of the database.
 - **Subject to AlphaFold DB rate limits.** The EMBL-EBI API is unauthenticated and applies per-IP fair-use limits ([EMBL-EBI Terms of Use](https://www.ebi.ac.uk/about/terms-of-use/)). Space out high-volume requests.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">✓</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

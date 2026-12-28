@@ -114,3 +114,14 @@ The general Proto guides for tool persistence, device management, parallel execu
 - **Metrics and output filtering.** The implementation disables tagged upstream metrics through `metrics_tags=[]`, preventing the configured AlphaFold2, AlphaFold3, and OpenFold3 refolding oracles from running. Untagged metrics, including the upstream `unknown_residue_filter`, may still be evaluated and recorded in output metadata. The implementation also sets `delete_failing_pre_oracle=False` so designs are not silently removed by that preliminary filter. These metadata should not be interpreted as independent structural validation.
 
 - **Third-party licensing.** The upstream RFD4-Proteina distribution includes optional integrations and container environments for external structure-prediction systems. These components may be subject to licenses and usage conditions that differ from those of RFD4-Proteina itself, including restrictions on particular model weights. The Proto toolkit described here does not invoke these external refolding oracles. Users who enable them independently should review the applicable licenses and distribution terms.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

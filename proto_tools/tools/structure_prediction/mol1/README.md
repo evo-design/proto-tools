@@ -53,3 +53,14 @@ These apply to every Mol-1 tool in this toolkit (`mol1-prediction`).
 - **NVIDIA GPUs are preferred.** Memory depends strongly on token count and chunking. This wrapper accepts CPU and CUDA devices; CPU execution has not been validated here.
 - **Prediction-only scope.** This wrapper disables templates and RNA MSA search, so nucleic-acid chains use their supplied sequences. Upstream constraint-guided modeling and fine-tuning are outside this toolkit's exposed API.
 - **License scope.** The repository declares Apache-2.0 for its code; no separate checkpoint license is stated in the upstream materials. Reference data retain their publishers' terms, and third-party components retain their own notices. Consult the upstream [third-party notices](https://github.com/molence/Mol-1/blob/main/THIRD_PARTY_NOTICES.md) before redistributing those assets.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

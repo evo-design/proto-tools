@@ -92,3 +92,14 @@ These notes apply to all four Paperclip tools.
 - **For interactive or agentic work, use the Paperclip MCP server.** See the [Paperclip install guide](https://paperclip.gxl.ai/install) to connect it to your agent. These tools are for calling Paperclip from Python programs.
 - **Requires authenticated network access.** No literature database is bundled or synchronized locally; every call is an HTTPS request to the Paperclip service.
 - **Runs in process on CPU.** There is no environment to build and no worker to start; runtime is dominated by remote retrieval.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">✓</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

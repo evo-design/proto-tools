@@ -63,3 +63,14 @@ These apply to every ESM-IF1 tool in this toolkit (`esm-if1-sample`, `esm-if1-sc
 
 - **Requires a GPU.** The geometric encoder and autoregressive decoder are not practical on CPU. Model weights download automatically on first use through the `fair-esm` package.
 - **ProteinDPO is the default for both tools.** `esm-if1-sample` and `esm-if1-score` both default `weights_variant` to `protein_dpo`, the stability-aligned variant, so by default designs are biased toward stability and scores reflect predicted stability rather than the original ESM-IF1 likelihood. Set `weights_variant` to `esmif` for the original ESM-IF1 model in either tool.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

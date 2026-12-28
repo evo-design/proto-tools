@@ -62,3 +62,14 @@ These apply to every Evo1 tool in this toolkit (`evo1-sample`, `evo1-score`).
 - **Requires a GPU.** An NVIDIA GPU with at least 24 GB of memory is recommended. CPU execution is possible but very slow and not practical for typical use.
 - **`batch_size` trades memory for throughput across both tools.** It sets how many prompts (`evo1-sample`) or sequences (`evo1-score`) are processed per GPU forward pass. Raise it for higher throughput on many short sequences. Lower it (default `4` for `evo1-sample`, `8` for `evo1-score`) if generation or scoring runs out of GPU memory.
 - **Trained on prokaryotic and phage genomes.** Predictions are most reliable within that domain. For eukaryotic genomes or longer context, use [Evo2](https://proto.evodesign.org/docs/tools/causal-models/evo2).
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td>Compiles flash-attn from source. Creating the environment may take longer on this platform.</td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

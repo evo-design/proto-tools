@@ -2,7 +2,8 @@
 
 Each toolkit ships a ``README.md`` with a canonical three-section structure
 (``## Overview``, ``## Background``, ``## Tools``) plus an optional toolkit-wide
-``## Toolkit Notes`` section. Inside ``## Tools``, every registered tool is its
+``## Toolkit Notes`` section, followed by a ``## Hardware Compatibility`` section that
+``scripts/generate_hardware_tables.py`` generates. Inside ``## Tools``, every registered tool is its
 own H3 subsection with an intro paragraph, ``#### Applications``, and
 ``#### Usage Tips``. The structure is enforced by the README consistency tests
 (see ``tests/style_consistency_tests/test_readme_consistency.py``).

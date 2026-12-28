@@ -69,3 +69,14 @@ These apply to every AutoDock Vina tool in this toolkit (`vina-docking`).
 - **Within one call, ligands are docked one after another.** `cpu` bounds the threads Vina uses for a single ligand's search, so throughput across a set comes from that per-ligand threading rather than from ligands running concurrently. Receptor preparation is hoisted out of the loop and paid once per call. To use more cores than one search can saturate, split the set across parallel calls. `max_chunk_size` caps how many ligands the framework sends to a worker at a time.
 - **The receptor is rigid.** Side-chain or backbone flexibility, covalent docking, explicit-solvent sampling, and induced-fit refinement are outside this tool's scope.
 - **Outputs include complete provenance needed to repeat a run.** The concrete seed, resolved box, effective search controls, Vina, Meeko, and RDKit versions, requested pose count, ligand count, and receptor omissions and template assignments are returned at the top level, while each ligand's minimization convergence, warnings, poses, and SDF/PDBQT payloads live on that ligand's result.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

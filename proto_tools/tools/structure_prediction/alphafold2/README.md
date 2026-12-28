@@ -121,3 +121,14 @@ These apply to every AlphaFold2 tool in this toolkit (`alphafold2-prediction`, `
 - **Runs the original AlphaFold2 through ColabDesign, not the full DeepMind pipeline.** There is no template-search stage; multiple-sequence alignments are optional and are used only by `alphafold2-prediction`.
 - **`num_recycles` (default `3`) applies to every tool here.** Each recycling iteration refines the structure; raising it improves accuracy at higher runtime.
 - **The four gradient tools take `excluded_amino_acids`.** It bars those amino acids from the softmax branch at every designed position, as ColabDesign's `rm_aa` bias, so `hard` sequences never contain them. The raw-input branch (`soft < 1`) still sees the logits as supplied, and probability mode (`temperature=None`) rejects it because that branch is unused.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

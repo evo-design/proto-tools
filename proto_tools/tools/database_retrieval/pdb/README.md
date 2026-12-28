@@ -107,3 +107,14 @@ These apply to every PDB tool in this toolkit (`pdb-fetch-entry`, `pdb-fetch-fas
 - **Requires network access.** The tools call the live RCSB PDB HTTP endpoints. They do not run offline and keep no local copy of the archive.
 - **Subject to RCSB rate limits.** RCSB throttles clients that exceed a few requests per second and returns HTTP 429 when the limit is exceeded. Space out high-volume requests, since no account or API key is available to raise the limit.
 - **Runs on CPU.** There is no model and no GPU. Latency is dominated by the network round-trip.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">✓</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

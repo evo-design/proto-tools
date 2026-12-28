@@ -47,3 +47,14 @@ These apply to every DSSP tool in this toolkit (`dssp-secondary-structure`).
 
 - **Structure inputs accept either typed `Structure` objects or a path / coordinate string.** A field validator normalises raw paths and `Structure`-coercible values into `Structure` instances at input time. The wrapper writes each parsed structure to a temporary PDB file for the DSSP program and removes it after the call.
 - **Outputs are returned as typed metric objects.** Each `DSSPSecondaryStructureMetrics` result carries the analysed chain identifier and the three secondary-structure percentages, with `helix_pct`, `sheet_pct`, and `loop_pct` constrained to the range 0 to 100. Results serialise to CSV or JSON through the standard export interface.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

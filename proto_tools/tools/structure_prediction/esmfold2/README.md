@@ -145,6 +145,17 @@ the same MIT-licensed weights, byte for byte, each pinned to a recorded upstream
 so the inversion configs keep working if Biohub withdraws the experimental release.
 <!-- docs:ignore end -->
 
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.
+
 ## References
 
 - Candido, S. et al. Language Modeling Materializes a World Model of Protein Biology. *Preprint* (2026). [biohub.ai/papers/esm_protein.pdf](https://biohub.ai/papers/esm_protein.pdf)

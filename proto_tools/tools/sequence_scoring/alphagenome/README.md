@@ -111,3 +111,14 @@ This tool maps which exact positions within a promoter or enhancer drive a predi
 - **Coordinates are 0-based and half-open.** Genomic intervals follow the [BED](https://en.wikipedia.org/wiki/BED_(file_format)) convention used throughout genome browsers, where the start is inclusive and the end is exclusive.
 - **Context lengths are fixed.** AlphaGenome operates at 16,384, 131,072, 524,288, and 1,048,576 base pairs. Intervals that do not already match one of these lengths are centered and resized up to the smallest supported length that contains them, and longer windows capture more distal regulation at higher compute cost.
 - **Output can be filtered by tissue and organism.** The prediction tools restrict their tracks to particular cell types or tissues through ontology CURIEs such as [UBERON](https://en.wikipedia.org/wiki/Uberon), CL, and EFO terms, and every tool runs against either the human or mouse genome through the organism setting.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

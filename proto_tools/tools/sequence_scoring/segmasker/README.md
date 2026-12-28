@@ -46,3 +46,14 @@ Applies the SEG algorithm to one or more protein sequences and returns, for each
 
 - **Detection runs on CPU and is deterministic.** Segmasker takes only protein sequences, runs without a GPU, and returns the same values for identical inputs on repeated calls.
 - **Results are index-aligned with the input.** Each result corresponds to the input sequence at the same position, so a batch of sequences returns metrics in the order they were supplied.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

@@ -89,6 +89,17 @@ These apply to every PARADE tool in this toolkit (`parade-activity`, `parade-sta
 - **Weights are provisioned automatically.** `model_checkpoint="parade"` (the default) uses the checkpoints published with the paper, which environment setup downloads from the pinned `autosome-ru/parade` commit into the managed model cache and checks against their SHA-256. Set `model_checkpoint` to your own `.ckpt` path or `https` link to use a different checkpoint.
 - **Predictions are faithful to the reference.** The vendored PARADE model/data modules are the verbatim upstream bodies (with only a provenance/Ruff header added per file), so the published checkpoints load and score exactly as they do upstream.
 
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.
+
 ## References
 
 - Khoroshkin, M. et al. A generative framework for enhanced cell-type specificity in rationally designed mRNAs. *bioRxiv* (2024). DOI: [10.1101/2024.12.31.630783](https://doi.org/10.1101/2024.12.31.630783)

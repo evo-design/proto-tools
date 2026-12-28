@@ -58,3 +58,14 @@ These apply to every ProGen2 tool in this toolkit (`progen2-sample`, `progen2-sc
 - **Requires a GPU. Memory scales with checkpoint size.** The larger checkpoints, up to `progen2-xlarge` at 6.4 billion parameters, need substantially more GPU memory than `progen2-small`. CPU execution is not practical.
 - **`batch_size` trades memory for throughput across both tools.** It sets how many prompts (`progen2-sample`) or sequences (`progen2-score`) are processed per GPU forward pass. Raise it for higher throughput on many short sequences. Lower it (default `8`) if generation or scoring runs out of GPU memory.
 - **`model_checkpoint` selects the training distribution.** The default `progen2-large` and the `small`, `medium`, `base`, and `xlarge` checkpoints are trained on broad natural-protein collections (UniRef90 and BFD). `progen2-BFD90` is trained on the BFD90 set and `progen2-oas` on antibody sequences from the Observed Antibody Space. The choice of model has performance implications for both sampling and scoring.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

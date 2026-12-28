@@ -9,17 +9,13 @@
       <img src="https://raw.githubusercontent.com/evo-design/proto-tools/main/guides/assets/readme/set-up-mcp-light.svg" alt="Set up MCP" height="44">
     </picture>
   </a>
-  <a href="https://pypi.org/project/proto-bio/">
+  <a href="#step-1-install-the-package">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/evo-design/proto-tools/main/guides/assets/readme/pip-install-dark.svg">
       <img src="https://raw.githubusercontent.com/evo-design/proto-tools/main/guides/assets/readme/pip-install-light.svg" alt="pip install proto-bio" height="44">
     </picture>
   </a>
 </p>
-
-```bash
-pip install proto-bio
-```
 
 [![Checks](https://github.com/evo-design/proto-tools/actions/workflows/checks.yml/badge.svg?branch=main&event=push)](https://github.com/evo-design/proto-tools/actions/workflows/checks.yml)
 [![Unit Tests](https://github.com/evo-design/proto-tools/actions/workflows/unit-tests.yml/badge.svg?branch=main&event=push)](https://github.com/evo-design/proto-tools/actions/workflows/unit-tests.yml)
@@ -30,11 +26,6 @@ pip install proto-bio
 [![bioRxiv](https://img.shields.io/badge/bioRxiv-2026.06.22.733870-b31b1b.svg)](https://www.biorxiv.org/content/10.64898/2026.06.22.733870)
 [![Modal](https://img.shields.io/badge/Modal-ready--to--deploy-brightgreen?logo=modal&logoColor=white)](proto_tools/modal/README.md)
 [![Arc Institute blog](https://img.shields.io/badge/Blog-0073E6?logo=data%3Aimage%2Fpng%3Bbase64%2CiVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAQAAAD9CzEMAAADrElEQVR42u2WX4jUVRTHv%2Bf%2BfjM7iqXWmFZGmWEFWiBR%2BxBBsSY9CFKQGT1ElKhsEuRrEVFPGVu2RpsplWGUCWbURpkSYZtDEj4oKmYvGxHUruui7czvz6eHuTPzm3HsaQSD%2BcIMzJl77znf7zn33CN10UUX%2F39YqwFvMS6xZ%2BySMCCnuGqztDMOXObwQFKfftUxHdVxHsYIOiwKxiz%2BoIrvJVyndQ8kdhJRJiZmSYddYBJFxoCUCBiQCNsyDaviYYTNQhIQ4jBcbU12YyixnjJfAxHwJzObqwkjvDgnrLXyWtbiJE7wObcACRHwZDsOXMdjfMprGDN4hRHeoafGg%2FsYosRJfmCQB5rCI5BYDKyUOAxUgIONKDCMhWzkSyYA2CYxDEDKHEliPnuBw6ynn1EANrcKNMQ40zDWAhEJCUt9%2BYoA40HOATBFxEs8BJSBCeZK3MRvwCf%2BtIVMkgArsgkuMMlmCeNqxjyHLQ2RMInZHCChDLzNUeAcE4xSxPEj8DfXSOQJJY4QU%2BHNevwYq4DbJfISW72Dv7iqoSR5iXeBCinjlFjFAuYwV%2BIJIGF3na9xEoD%2BbIJ%2F4oiEI8DorSd6TYZDiPEBMEXKPnIZgUdIgeex6lqM99jPFgqN4xcAT2PkCMlJHPQcSlg90aHE%2B8A%2FwCaJgg%2FnBqZIgNUXVp2rf69VRZ%2FJWWSxRTh9I8mU6i7dLdp0pQKm2FLJ0CL1KG5unbiq81DClBDoKX1hZySu1Uqt0B0KlShUrFDP2CHa3itq%2FXieJCRloq91Y%2Bc%2Fy1XUCyxmj47rOZ1Sv5Zqp9%2F2CEVL%2FvN9cH7lrW3vMoHEML8zxFk%2Bprf%2B5z31RD%2Fr9c%2Fm4C3%2FO5BY5vN1qFZF2eOdxHwmgRGW1KslIMAo%2BY2%2F4LCLOKjunwJi4H6JHq9%2FIHFbddFG4HV%2FdLZi1vgbDfdiBE0OBmsVg5P4jpQKKae4McPgUU6InMRpfq7dwKbGW2Tcc%2FhQIk%2BekO3ewRsEFDAvUh9QIQZG2cCd3EwfA8C6agdM2dW2AecZJaJMhTGu97YdREwSsb3loRoAUsr%2BPTwPwFeS%2BIgEgBKDLPKEHcZytnKaBs6wgWXsyFi%2BZRNF32cDiZeJyGIvs3ChAm1TLGmGisrXithSrtCVOqBhmZAp0XT1aJrO6tV64DM1XYGfoRKcvchuPa5ezdN5HdMe29W54acxlaj5BZGsqXckjXkOp9bHEXGBLclOgDg5pZZWnVlymc%2BEXXTRxeWDfwGkGF0Pfq%2BibAAAAABJRU5ErkJggg%3D%3D)](https://arcinstitute.org/news/proto)
-
-> [!NOTE]
-> **To add a tool, please fork our repo and open a pull request!** We will help you integrate it. See [CONTRIBUTING.md](CONTRIBUTING.md) for layout and conventions.
->
-> [Contact us](https://forms.gle/8PiYPDiuf3YfNxxH8) and let us know how we can help!
 
 `proto-tools` is an open-source Python package that gives computational biology and biological AI tools a common interface. It includes language models, structure prediction, inverse folding, sequence analysis, gene annotation, conformational dynamics, genomic scoring, and more, all available through a single `pip install` command.
 
@@ -83,128 +74,9 @@ deployment, and costs, or work through the [Cloud Inference guide](guides/cloud_
 > [!TIP]
 > **You're all set up!** Start with the [quickstart](guides/quickstart.ipynb), then check out the rest of the [guides](guides/) — short notebooks covering tool environments, persistent execution, device management, parallel multi-GPU runs, and remote execution.
 
-## Available Tools
+## Guides and Documentation
 
-<pre>
-<a href="proto_tools/tools/binder_design/">binder_design/</a>                  # De novo antibody / binder design pipelines
-├── <a href="proto_tools/tools/binder_design/bindcraft/">bindcraft/</a>
-├── <a href="proto_tools/tools/binder_design/freebindcraft/">freebindcraft/</a>
-└── <a href="proto_tools/tools/binder_design/germinal/">germinal/</a>
-<a href="proto_tools/tools/causal_models/">causal_models/</a>                 # Autoregressive sequence models
-├── <a href="proto_tools/tools/causal_models/evo1/">evo1/</a>
-├── <a href="proto_tools/tools/causal_models/evo2/">evo2/</a>
-├── <a href="proto_tools/tools/causal_models/iglm/">iglm/</a>
-├── <a href="proto_tools/tools/causal_models/progen2/">progen2/</a>
-└── <a href="proto_tools/tools/causal_models/progen3/">progen3/</a>
-<a href="proto_tools/tools/database_retrieval/">database_retrieval/</a>             # Sequence and structure database access
-├── <a href="proto_tools/tools/database_retrieval/alphafold_db/">alphafold_db/</a>
-├── <a href="proto_tools/tools/database_retrieval/alphamissense_db/">alphamissense_db/</a>
-├── <a href="proto_tools/tools/database_retrieval/arxiv/">arxiv/</a>
-├── <a href="proto_tools/tools/database_retrieval/biorxiv/">biorxiv/</a>
-├── <a href="proto_tools/tools/database_retrieval/ccd_lookup/">ccd_lookup/</a>
-├── <a href="proto_tools/tools/database_retrieval/encode/">encode/</a>
-├── <a href="proto_tools/tools/database_retrieval/ensembl/">ensembl/</a>
-├── <a href="proto_tools/tools/database_retrieval/europepmc/">europepmc/</a>
-├── <a href="proto_tools/tools/database_retrieval/interproscan/">interproscan/</a>
-├── <a href="proto_tools/tools/database_retrieval/ncbi/">ncbi/</a>
-├── <a href="proto_tools/tools/database_retrieval/paperclip/">paperclip/</a>
-├── <a href="proto_tools/tools/database_retrieval/pdb/">pdb/</a>
-├── <a href="proto_tools/tools/database_retrieval/pubchem/">pubchem/</a>
-├── <a href="proto_tools/tools/database_retrieval/rfam/">rfam/</a>
-├── <a href="proto_tools/tools/database_retrieval/sequence_fetch/">sequence_fetch/</a>
-├── <a href="proto_tools/tools/database_retrieval/synbiohub/">synbiohub/</a>
-└── <a href="proto_tools/tools/database_retrieval/uniprot/">uniprot/</a>
-<a href="proto_tools/tools/epitope_prediction/">epitope_prediction/</a>             # MHC binding and T-cell epitope prediction
-└── <a href="proto_tools/tools/epitope_prediction/netmhcpan/">netmhcpan/</a>
-<a href="proto_tools/tools/gene_annotation/">gene_annotation/</a>                # Sequence annotation
-├── <a href="proto_tools/tools/gene_annotation/crispr_guides/">crispr_guides/</a>
-├── <a href="proto_tools/tools/gene_annotation/crispr_tracr_rna/">crispr_tracr_rna/</a>
-├── <a href="proto_tools/tools/gene_annotation/meme/">meme/</a>
-├── <a href="proto_tools/tools/gene_annotation/minced/">minced/</a>
-├── <a href="proto_tools/tools/gene_annotation/miranda/">miranda/</a>
-├── <a href="proto_tools/tools/gene_annotation/promoter_calculator/">promoter_calculator/</a>
-└── <a href="proto_tools/tools/gene_annotation/pyhmmer/">pyhmmer/</a>
-<a href="proto_tools/tools/inverse_folding/">inverse_folding/</a>                # Sequence design from structures
-├── <a href="proto_tools/tools/inverse_folding/caliby/">caliby/</a>
-├── <a href="proto_tools/tools/inverse_folding/esm_if1/">esm_if1/</a>
-├── <a href="proto_tools/tools/inverse_folding/fampnn/">fampnn/</a>
-├── <a href="proto_tools/tools/inverse_folding/ligandmpnn/">ligandmpnn/</a>
-└── <a href="proto_tools/tools/inverse_folding/proteinmpnn/">proteinmpnn/</a>
-<a href="proto_tools/tools/masked_models/">masked_models/</a>                  # Masked language models
-├── <a href="proto_tools/tools/masked_models/ablang/">ablang/</a>
-├── <a href="proto_tools/tools/masked_models/codonfm/">codonfm/</a>
-├── <a href="proto_tools/tools/masked_models/esm2/">esm2/</a>
-├── <a href="proto_tools/tools/masked_models/esm3/">esm3/</a>
-├── <a href="proto_tools/tools/masked_models/esmc/">esmc/</a>
-├── <a href="proto_tools/tools/masked_models/glm2/">glm2/</a>
-└── <a href="proto_tools/tools/masked_models/minerva/">minerva/</a>
-<a href="proto_tools/tools/molecular_docking/">molecular_docking/</a>              # Protein-ligand binding pose prediction
-└── <a href="proto_tools/tools/molecular_docking/vina/">vina/</a>
-<a href="proto_tools/tools/mutagenesis/">mutagenesis/</a>                    # Random sequence mutagenesis
-├── <a href="proto_tools/tools/mutagenesis/random_nucleotide/">random_nucleotide/</a>
-└── <a href="proto_tools/tools/mutagenesis/random_protein/">random_protein/</a>
-<a href="proto_tools/tools/orf_prediction/">orf_prediction/</a>                 # Open reading frame detection
-├── <a href="proto_tools/tools/orf_prediction/orfipy/">orfipy/</a>
-└── <a href="proto_tools/tools/orf_prediction/prodigal/">prodigal/</a>
-<a href="proto_tools/tools/rna_splicing/">rna_splicing/</a>                   # RNA splice site prediction
-├── <a href="proto_tools/tools/rna_splicing/pangolin/">pangolin/</a>
-├── <a href="proto_tools/tools/rna_splicing/splice_transformer/">splice_transformer/</a>
-├── <a href="proto_tools/tools/rna_splicing/spliceai/">spliceai/</a>
-└── <a href="proto_tools/tools/rna_splicing/spliceai2/">spliceai2/</a>
-<a href="proto_tools/tools/sequence_alignment/">sequence_alignment/</a>             # Sequence search and multiple sequence alignment
-├── <a href="proto_tools/tools/sequence_alignment/blast/">blast/</a>
-├── <a href="proto_tools/tools/sequence_alignment/crispritz/">crispritz/</a>
-├── <a href="proto_tools/tools/sequence_alignment/mafft/">mafft/</a>
-└── <a href="proto_tools/tools/sequence_alignment/mmseqs2/">mmseqs2/</a>
-<a href="proto_tools/tools/sequence_scoring/">sequence_scoring/</a>               # Genomic and regulatory scoring
-├── <a href="proto_tools/tools/sequence_scoring/alphagenome/">alphagenome/</a>
-├── <a href="proto_tools/tools/sequence_scoring/borzoi/">borzoi/</a>
-├── <a href="proto_tools/tools/sequence_scoring/cherimoya/">cherimoya/</a>
-├── <a href="proto_tools/tools/sequence_scoring/deeppbs_specificity/">deeppbs_specificity/</a>
-├── <a href="proto_tools/tools/sequence_scoring/enformer/">enformer/</a>
-├── <a href="proto_tools/tools/sequence_scoring/genomic_intelligence/">genomic_intelligence/</a>
-├── <a href="proto_tools/tools/sequence_scoring/malinois/">malinois/</a>
-├── <a href="proto_tools/tools/sequence_scoring/na_mpnn_specificity/">na_mpnn_specificity/</a>
-├── <a href="proto_tools/tools/sequence_scoring/parade/">parade/</a>
-├── <a href="proto_tools/tools/sequence_scoring/primer3/">primer3/</a>
-├── <a href="proto_tools/tools/sequence_scoring/puffin/">puffin/</a>
-├── <a href="proto_tools/tools/sequence_scoring/rs3/">rs3/</a>
-└── <a href="proto_tools/tools/sequence_scoring/segmasker/">segmasker/</a>
-<a href="proto_tools/tools/structure_alignment/">structure_alignment/</a>            # Structure comparison
-├── <a href="proto_tools/tools/structure_alignment/foldmason/">foldmason/</a>
-├── <a href="proto_tools/tools/structure_alignment/foldseek/">foldseek/</a>
-├── <a href="proto_tools/tools/structure_alignment/pymol_rmsd/">pymol_rmsd/</a>
-├── <a href="proto_tools/tools/structure_alignment/tmalign/">tmalign/</a>
-└── <a href="proto_tools/tools/structure_alignment/usalign/">usalign/</a>
-<a href="proto_tools/tools/structure_design/">structure_design/</a>               # De novo structure generation
-├── <a href="proto_tools/tools/structure_design/rfd4/">rfd4/</a>
-└── <a href="proto_tools/tools/structure_design/rfdiffusion3/">rfdiffusion3/</a>
-<a href="proto_tools/tools/structure_dynamics/">structure_dynamics/</a>             # Conformational dynamics
-└── <a href="proto_tools/tools/structure_dynamics/bioemu/">bioemu/</a>
-<a href="proto_tools/tools/structure_prediction/">structure_prediction/</a>           # 3D structure prediction
-├── <a href="proto_tools/tools/structure_prediction/alphafold2/">alphafold2/</a>
-├── <a href="proto_tools/tools/structure_prediction/alphafold3/">alphafold3/</a>
-├── <a href="proto_tools/tools/structure_prediction/boltz2/">boltz2/</a>
-├── <a href="proto_tools/tools/structure_prediction/chai1/">chai1/</a>
-├── <a href="proto_tools/tools/structure_prediction/esmfold/">esmfold/</a>
-├── <a href="proto_tools/tools/structure_prediction/esmfold2/">esmfold2/</a>
-├── <a href="proto_tools/tools/structure_prediction/mol1/">mol1/</a>
-├── <a href="proto_tools/tools/structure_prediction/opendde/">opendde/</a>
-├── <a href="proto_tools/tools/structure_prediction/opendde_v2/">opendde_v2/</a>
-├── <a href="proto_tools/tools/structure_prediction/protenix/">protenix/</a>
-├── <a href="proto_tools/tools/structure_prediction/rf3/">rf3/</a>
-├── <a href="proto_tools/tools/structure_prediction/viennarna/">viennarna/</a>
-└── <a href="proto_tools/tools/structure_prediction/x3dna/">x3dna/</a>
-<a href="proto_tools/tools/structure_scoring/">structure_scoring/</a>              # Structure quality scoring
-├── <a href="proto_tools/tools/structure_scoring/dssp/">dssp/</a>
-├── <a href="proto_tools/tools/structure_scoring/ipsae/">ipsae/</a>
-├── <a href="proto_tools/tools/structure_scoring/metal3d/">metal3d/</a>
-├── <a href="proto_tools/tools/structure_scoring/pdockq2/">pdockq2/</a>
-├── <a href="proto_tools/tools/structure_scoring/pyrosetta/">pyrosetta/</a>
-└── <a href="proto_tools/tools/structure_scoring/structure_metrics/">structure_metrics/</a>
-</pre>
-
-## Guides
+<a href="https://proto.evodesign.org/docs/tools/introduction"><img src="https://img.shields.io/badge/View_Docs-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="View Docs"></a>
 
 Runnable walkthroughs of the core framework features live in [`guides/`](guides/) and are also available on our [docs page](https://proto.evodesign.org/docs/tools/introduction):
 
@@ -237,12 +109,149 @@ Each specific tool also ships a minimal `examples/example.ipynb` under `proto_to
 
 Our hosted MCP server lets Claude, ChatGPT, and other AI assistants find and run these tools for you. To set up, follow our [MCP installation guide here](https://proto.evodesign.org/docs/mcp/installation).
 
+## Available Tools
+
+> [!NOTE]
+> **To add a tool, please fork our repo and open a pull request!** We will help you integrate it. See [CONTRIBUTING.md](CONTRIBUTING.md) for layout and conventions.
+>
+> [Contact us](https://forms.gle/8PiYPDiuf3YfNxxH8) and let us know how we can help!
+
+<!-- tool-catalog:start -->
+
+<h3 align="center">Language models</h3>
+<p align="center">
+<a href="proto_tools/tools/masked_models/ablang/"><img src="https://proto-bio.github.io/proto-assets/images/tool/ablang/carousel.png" width="200" alt="ablang"></a>
+<a href="proto_tools/tools/masked_models/codonfm/"><img src="https://proto-bio.github.io/proto-assets/images/tool/codonfm/carousel.png" width="200" alt="codonfm"></a>
+<a href="proto_tools/tools/masked_models/esm2/"><img src="https://proto-bio.github.io/proto-assets/images/tool/esm2/carousel.png" width="200" alt="esm2"></a>
+<a href="proto_tools/tools/masked_models/esm3/"><img src="https://proto-bio.github.io/proto-assets/images/tool/esm3/carousel.png" width="200" alt="esm3"></a>
+<a href="proto_tools/tools/masked_models/esmc/"><img src="https://proto-bio.github.io/proto-assets/images/tool/esmc/carousel.png" width="200" alt="esmc"></a>
+<a href="proto_tools/tools/causal_models/evo1/"><img src="https://proto-bio.github.io/proto-assets/images/tool/evo1/carousel.png" width="200" alt="evo1"></a>
+<a href="proto_tools/tools/causal_models/evo2/"><img src="https://proto-bio.github.io/proto-assets/images/tool/evo2/carousel.png" width="200" alt="evo2"></a>
+<a href="proto_tools/tools/masked_models/glm2/"><img src="https://proto-bio.github.io/proto-assets/images/tool/glm2/carousel.png" width="200" alt="glm2"></a>
+<a href="proto_tools/tools/causal_models/iglm/"><img src="https://proto-bio.github.io/proto-assets/images/tool/iglm/carousel.png" width="200" alt="iglm"></a>
+<a href="proto_tools/tools/masked_models/minerva/"><img src="https://proto-bio.github.io/proto-assets/images/tool/minerva/carousel.png" width="200" alt="minerva"></a>
+<a href="proto_tools/tools/causal_models/progen2/"><img src="https://proto-bio.github.io/proto-assets/images/tool/progen2/carousel.png" width="200" alt="progen2"></a>
+<a href="proto_tools/tools/causal_models/progen3/"><img src="https://proto-bio.github.io/proto-assets/images/tool/progen3/carousel.png" width="200" alt="progen3"></a>
+</p>
+
+<h3 align="center">Structure prediction and design</h3>
+<p align="center">
+<a href="proto_tools/tools/structure_prediction/alphafold2/"><img src="https://proto-bio.github.io/proto-assets/images/tool/alphafold2/carousel.png" width="200" alt="alphafold2"></a>
+<a href="proto_tools/tools/structure_prediction/alphafold3/"><img src="https://proto-bio.github.io/proto-assets/images/tool/alphafold3/carousel.png" width="200" alt="alphafold3"></a>
+<a href="proto_tools/tools/structure_dynamics/bioemu/"><img src="https://proto-bio.github.io/proto-assets/images/tool/bioemu/carousel.png" width="200" alt="bioemu"></a>
+<a href="proto_tools/tools/structure_prediction/boltz2/"><img src="https://proto-bio.github.io/proto-assets/images/tool/boltz2/carousel.png" width="200" alt="boltz2"></a>
+<a href="proto_tools/tools/structure_prediction/chai1/"><img src="https://proto-bio.github.io/proto-assets/images/tool/chai1/carousel.png" width="200" alt="chai1"></a>
+<a href="proto_tools/tools/structure_prediction/esmfold/"><img src="https://proto-bio.github.io/proto-assets/images/tool/esmfold/carousel.png" width="200" alt="esmfold"></a>
+<a href="proto_tools/tools/structure_prediction/esmfold2/"><img src="https://proto-bio.github.io/proto-assets/images/tool/esmfold2/carousel.png" width="200" alt="esmfold2"></a>
+<a href="proto_tools/tools/structure_prediction/mol1/"><img src="https://proto-bio.github.io/proto-assets/images/tool/mol1/carousel.png" width="200" alt="mol1"></a>
+<a href="proto_tools/tools/structure_prediction/opendde/"><img src="https://proto-bio.github.io/proto-assets/images/tool/opendde/carousel.png" width="200" alt="opendde"></a>
+<a href="proto_tools/tools/structure_prediction/opendde_v2/"><img src="https://proto-bio.github.io/proto-assets/images/tool/opendde_v2/carousel.png" width="200" alt="opendde_v2"></a>
+<a href="proto_tools/tools/structure_prediction/protenix/"><img src="https://proto-bio.github.io/proto-assets/images/tool/protenix/carousel.png" width="200" alt="protenix"></a>
+<a href="proto_tools/tools/structure_prediction/rf3/"><img src="https://proto-bio.github.io/proto-assets/images/tool/rf3/carousel.png" width="200" alt="rf3"></a>
+<a href="proto_tools/tools/structure_design/rfd4/"><img src="https://proto-bio.github.io/proto-assets/images/tool/rfd4/carousel.png" width="200" alt="rfd4"></a>
+<a href="proto_tools/tools/structure_design/rfdiffusion3/"><img src="https://proto-bio.github.io/proto-assets/images/tool/rfdiffusion3/carousel.png" width="200" alt="rfdiffusion3"></a>
+<a href="proto_tools/tools/structure_prediction/viennarna/"><img src="https://proto-bio.github.io/proto-assets/images/tool/viennarna/carousel.png" width="200" alt="viennarna"></a>
+<a href="proto_tools/tools/structure_prediction/x3dna/"><img src="https://proto-bio.github.io/proto-assets/images/tool/x3dna/carousel.png" width="200" alt="x3dna"></a>
+</p>
+
+<h3 align="center">Structure analysis</h3>
+<p align="center">
+<a href="proto_tools/tools/structure_scoring/dssp/"><img src="https://proto-bio.github.io/proto-assets/images/tool/dssp/carousel.png" width="200" alt="dssp"></a>
+<a href="proto_tools/tools/structure_alignment/foldmason/"><img src="https://proto-bio.github.io/proto-assets/images/tool/foldmason/carousel.png" width="200" alt="foldmason"></a>
+<a href="proto_tools/tools/structure_alignment/foldseek/"><img src="https://proto-bio.github.io/proto-assets/images/tool/foldseek/carousel.png" width="200" alt="foldseek"></a>
+<a href="proto_tools/tools/structure_scoring/ipsae/"><img src="https://proto-bio.github.io/proto-assets/images/tool/ipsae/carousel.png" width="200" alt="ipsae"></a>
+<a href="proto_tools/tools/structure_scoring/metal3d/"><img src="https://proto-bio.github.io/proto-assets/images/tool/metal3d/carousel.png" width="200" alt="metal3d"></a>
+<a href="proto_tools/tools/structure_scoring/pdockq2/"><img src="https://proto-bio.github.io/proto-assets/images/tool/pdockq2/carousel.png" width="200" alt="pdockq2"></a>
+<a href="proto_tools/tools/structure_alignment/pymol_rmsd/"><img src="https://proto-bio.github.io/proto-assets/images/tool/pymol_rmsd/carousel.png" width="200" alt="pymol_rmsd"></a>
+<a href="proto_tools/tools/structure_scoring/pyrosetta/"><img src="https://proto-bio.github.io/proto-assets/images/tool/pyrosetta/carousel.png" width="200" alt="pyrosetta"></a>
+<a href="proto_tools/tools/structure_scoring/structure_metrics/"><img src="https://proto-bio.github.io/proto-assets/images/tool/structure_metrics/carousel.png" width="200" alt="structure_metrics"></a>
+<a href="proto_tools/tools/structure_alignment/tmalign/"><img src="https://proto-bio.github.io/proto-assets/images/tool/tmalign/carousel.png" width="200" alt="tmalign"></a>
+<a href="proto_tools/tools/structure_alignment/usalign/"><img src="https://proto-bio.github.io/proto-assets/images/tool/usalign/carousel.png" width="200" alt="usalign"></a>
+<a href="proto_tools/tools/molecular_docking/vina/"><img src="https://proto-bio.github.io/proto-assets/images/tool/vina/carousel.png" width="200" alt="vina"></a>
+</p>
+
+<h3 align="center">Sequence design</h3>
+<p align="center">
+<a href="proto_tools/tools/binder_design/bindcraft/"><img src="https://proto-bio.github.io/proto-assets/images/tool/bindcraft/carousel.png" width="200" alt="bindcraft"></a>
+<a href="proto_tools/tools/inverse_folding/caliby/"><img src="https://proto-bio.github.io/proto-assets/images/tool/caliby/carousel.png" width="200" alt="caliby"></a>
+<a href="proto_tools/tools/inverse_folding/esm_if1/"><img src="https://proto-bio.github.io/proto-assets/images/tool/esm_if1/carousel.png" width="200" alt="esm_if1"></a>
+<a href="proto_tools/tools/inverse_folding/fampnn/"><img src="https://proto-bio.github.io/proto-assets/images/tool/fampnn/carousel.png" width="200" alt="fampnn"></a>
+<a href="proto_tools/tools/binder_design/freebindcraft/"><img src="https://proto-bio.github.io/proto-assets/images/tool/freebindcraft/carousel.png" width="200" alt="freebindcraft"></a>
+<a href="proto_tools/tools/binder_design/germinal/"><img src="https://proto-bio.github.io/proto-assets/images/tool/germinal/carousel.png" width="200" alt="germinal"></a>
+<a href="proto_tools/tools/inverse_folding/ligandmpnn/"><img src="https://proto-bio.github.io/proto-assets/images/tool/ligandmpnn/carousel.png" width="200" alt="ligandmpnn"></a>
+<a href="proto_tools/tools/inverse_folding/proteinmpnn/"><img src="https://proto-bio.github.io/proto-assets/images/tool/proteinmpnn/carousel.png" width="200" alt="proteinmpnn"></a>
+<a href="proto_tools/tools/mutagenesis/random_nucleotide/"><img src="https://proto-bio.github.io/proto-assets/images/tool/random_nucleotide/carousel.png" width="200" alt="random_nucleotide"></a>
+<a href="proto_tools/tools/mutagenesis/random_protein/"><img src="https://proto-bio.github.io/proto-assets/images/tool/random_protein/carousel.png" width="200" alt="random_protein"></a>
+</p>
+
+<h3 align="center">Sequence scoring</h3>
+<p align="center">
+<a href="proto_tools/tools/sequence_scoring/alphagenome/"><img src="https://proto-bio.github.io/proto-assets/images/tool/alphagenome/carousel.png" width="200" alt="alphagenome"></a>
+<a href="proto_tools/tools/sequence_scoring/borzoi/"><img src="https://proto-bio.github.io/proto-assets/images/tool/borzoi/carousel.png" width="200" alt="borzoi"></a>
+<a href="proto_tools/tools/sequence_scoring/cherimoya/"><img src="https://proto-bio.github.io/proto-assets/images/tool/cherimoya/carousel.png" width="200" alt="cherimoya"></a>
+<a href="proto_tools/tools/sequence_scoring/deeppbs_specificity/"><img src="https://proto-bio.github.io/proto-assets/images/tool/deeppbs_specificity/carousel.png" width="200" alt="deeppbs_specificity"></a>
+<a href="proto_tools/tools/sequence_scoring/enformer/"><img src="https://proto-bio.github.io/proto-assets/images/tool/enformer/carousel.png" width="200" alt="enformer"></a>
+<a href="proto_tools/tools/sequence_scoring/genomic_intelligence/"><img src="https://proto-bio.github.io/proto-assets/images/tool/genomic_intelligence/carousel.png" width="200" alt="genomic_intelligence"></a>
+<a href="proto_tools/tools/sequence_scoring/malinois/"><img src="https://proto-bio.github.io/proto-assets/images/tool/malinois/carousel.png" width="200" alt="malinois"></a>
+<a href="proto_tools/tools/sequence_scoring/na_mpnn_specificity/"><img src="https://proto-bio.github.io/proto-assets/images/tool/na_mpnn_specificity/carousel.png" width="200" alt="na_mpnn_specificity"></a>
+<a href="proto_tools/tools/epitope_prediction/netmhcpan/"><img src="https://proto-bio.github.io/proto-assets/images/tool/netmhcpan/carousel.png" width="200" alt="netmhcpan"></a>
+<a href="proto_tools/tools/rna_splicing/pangolin/"><img src="https://proto-bio.github.io/proto-assets/images/tool/pangolin/carousel.png" width="200" alt="pangolin"></a>
+<a href="proto_tools/tools/sequence_scoring/parade/"><img src="https://proto-bio.github.io/proto-assets/images/tool/parade/carousel.png" width="200" alt="parade"></a>
+<a href="proto_tools/tools/sequence_scoring/primer3/"><img src="https://proto-bio.github.io/proto-assets/images/tool/primer3/carousel.png" width="200" alt="primer3"></a>
+<a href="proto_tools/tools/sequence_scoring/puffin/"><img src="https://proto-bio.github.io/proto-assets/images/tool/puffin/carousel.png" width="200" alt="puffin"></a>
+<a href="proto_tools/tools/sequence_scoring/rs3/"><img src="https://proto-bio.github.io/proto-assets/images/tool/rs3/carousel.png" width="200" alt="rs3"></a>
+<a href="proto_tools/tools/sequence_scoring/segmasker/"><img src="https://proto-bio.github.io/proto-assets/images/tool/segmasker/carousel.png" width="200" alt="segmasker"></a>
+<a href="proto_tools/tools/rna_splicing/splice_transformer/"><img src="https://proto-bio.github.io/proto-assets/images/tool/splice_transformer/carousel.png" width="200" alt="splice_transformer"></a>
+<a href="proto_tools/tools/rna_splicing/spliceai/"><img src="https://proto-bio.github.io/proto-assets/images/tool/spliceai/carousel.png" width="200" alt="spliceai"></a>
+<a href="proto_tools/tools/rna_splicing/spliceai2/"><img src="https://proto-bio.github.io/proto-assets/images/tool/spliceai2/carousel.png" width="200" alt="spliceai2"></a>
+</p>
+
+<h3 align="center">Annotation and alignment</h3>
+<p align="center">
+<a href="proto_tools/tools/sequence_alignment/blast/"><img src="https://proto-bio.github.io/proto-assets/images/tool/blast/carousel.png" width="200" alt="blast"></a>
+<a href="proto_tools/tools/gene_annotation/crispr_guides/"><img src="https://proto-bio.github.io/proto-assets/images/tool/crispr_guides/carousel.png" width="200" alt="crispr_guides"></a>
+<a href="proto_tools/tools/gene_annotation/crispr_tracr_rna/"><img src="https://proto-bio.github.io/proto-assets/images/tool/crispr_tracr_rna/carousel.png" width="200" alt="crispr_tracr_rna"></a>
+<a href="proto_tools/tools/sequence_alignment/crispritz/"><img src="https://proto-bio.github.io/proto-assets/images/tool/crispritz/carousel.png" width="200" alt="crispritz"></a>
+<a href="proto_tools/tools/sequence_alignment/mafft/"><img src="https://proto-bio.github.io/proto-assets/images/tool/mafft/carousel.png" width="200" alt="mafft"></a>
+<a href="proto_tools/tools/gene_annotation/meme/"><img src="https://proto-bio.github.io/proto-assets/images/tool/meme/carousel.png" width="200" alt="meme"></a>
+<a href="proto_tools/tools/gene_annotation/minced/"><img src="https://proto-bio.github.io/proto-assets/images/tool/minced/carousel.png" width="200" alt="minced"></a>
+<a href="proto_tools/tools/gene_annotation/miranda/"><img src="https://proto-bio.github.io/proto-assets/images/tool/miranda/carousel.png" width="200" alt="miranda"></a>
+<a href="proto_tools/tools/sequence_alignment/mmseqs2/"><img src="https://proto-bio.github.io/proto-assets/images/tool/mmseqs2/carousel.png" width="200" alt="mmseqs2"></a>
+<a href="proto_tools/tools/orf_prediction/orfipy/"><img src="https://proto-bio.github.io/proto-assets/images/tool/orfipy/carousel.png" width="200" alt="orfipy"></a>
+<a href="proto_tools/tools/orf_prediction/prodigal/"><img src="https://proto-bio.github.io/proto-assets/images/tool/prodigal/carousel.png" width="200" alt="prodigal"></a>
+<a href="proto_tools/tools/gene_annotation/promoter_calculator/"><img src="https://proto-bio.github.io/proto-assets/images/tool/promoter_calculator/carousel.png" width="200" alt="promoter_calculator"></a>
+<a href="proto_tools/tools/gene_annotation/pyhmmer/"><img src="https://proto-bio.github.io/proto-assets/images/tool/pyhmmer/carousel.png" width="200" alt="pyhmmer"></a>
+</p>
+
+<h3 align="center">Databases</h3>
+<p align="center">
+<a href="proto_tools/tools/database_retrieval/alphafold_db/"><img src="https://proto-bio.github.io/proto-assets/images/tool/alphafold_db/carousel.png" width="200" alt="alphafold_db"></a>
+<a href="proto_tools/tools/database_retrieval/alphamissense_db/"><img src="https://proto-bio.github.io/proto-assets/images/tool/alphamissense_db/carousel.png" width="200" alt="alphamissense_db"></a>
+<a href="proto_tools/tools/database_retrieval/arxiv/"><img src="https://proto-bio.github.io/proto-assets/images/tool/arxiv/carousel.png" width="200" alt="arxiv"></a>
+<a href="proto_tools/tools/database_retrieval/biorxiv/"><img src="https://proto-bio.github.io/proto-assets/images/tool/biorxiv/carousel.png" width="200" alt="biorxiv"></a>
+<a href="proto_tools/tools/database_retrieval/ccd_lookup/"><img src="https://proto-bio.github.io/proto-assets/images/tool/ccd_lookup/carousel.png" width="200" alt="ccd_lookup"></a>
+<a href="proto_tools/tools/database_retrieval/encode/"><img src="https://proto-bio.github.io/proto-assets/images/tool/encode/carousel.png" width="200" alt="encode"></a>
+<a href="proto_tools/tools/database_retrieval/ensembl/"><img src="https://proto-bio.github.io/proto-assets/images/tool/ensembl/carousel.png" width="200" alt="ensembl"></a>
+<a href="proto_tools/tools/database_retrieval/europepmc/"><img src="https://proto-bio.github.io/proto-assets/images/tool/europepmc/carousel.png" width="200" alt="europepmc"></a>
+<a href="proto_tools/tools/database_retrieval/interproscan/"><img src="https://proto-bio.github.io/proto-assets/images/tool/interproscan/carousel.png" width="200" alt="interproscan"></a>
+<a href="proto_tools/tools/database_retrieval/ncbi/"><img src="https://proto-bio.github.io/proto-assets/images/tool/ncbi/carousel.png" width="200" alt="ncbi"></a>
+<a href="proto_tools/tools/database_retrieval/paperclip/"><img src="https://proto-bio.github.io/proto-assets/images/tool/paperclip/carousel.png" width="200" alt="paperclip"></a>
+<a href="proto_tools/tools/database_retrieval/pdb/"><img src="https://proto-bio.github.io/proto-assets/images/tool/pdb/carousel.png" width="200" alt="pdb"></a>
+<a href="proto_tools/tools/database_retrieval/pubchem/"><img src="https://proto-bio.github.io/proto-assets/images/tool/pubchem/carousel.png" width="200" alt="pubchem"></a>
+<a href="proto_tools/tools/database_retrieval/rfam/"><img src="https://proto-bio.github.io/proto-assets/images/tool/rfam/carousel.png" width="200" alt="rfam"></a>
+<a href="proto_tools/tools/database_retrieval/sequence_fetch/"><img src="https://proto-bio.github.io/proto-assets/images/tool/sequence_fetch/carousel.png" width="200" alt="sequence_fetch"></a>
+<a href="proto_tools/tools/database_retrieval/synbiohub/"><img src="https://proto-bio.github.io/proto-assets/images/tool/synbiohub/carousel.png" width="200" alt="synbiohub"></a>
+<a href="proto_tools/tools/database_retrieval/uniprot/"><img src="https://proto-bio.github.io/proto-assets/images/tool/uniprot/carousel.png" width="200" alt="uniprot"></a>
+</p>
+
+<!-- tool-catalog:end -->
+
 ## Development and Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for full developer setup, storage
 configuration, PR format, code style, and testing conventions.
 
-## Use of AI assistance
+### Use of AI assistance
 
 Since the beginning of 2026, most of the code in this repository has been written with the assistance of AI tools. The architecture of the code and the overall design of the system are the result of careful human decisions. All non-trivial code has been reviewed by a human developer, and we manually review all external PRs.
 
@@ -254,7 +263,9 @@ If you use Proto in your research, please cite our preprint:
 
 ```bibtex
 @article{Merchant2026.06.22.733870,
-  author = {Merchant, Aditi T and Guo, Daniel and Viggiano, Ben and Brennan-Almaraz, Lucas Emmanuel and Hur, Evelyn and Mai, Tina and Yin, Peter and King, Samuel H and Ashley, Euan and Hie, Brian L},
+  author = {Merchant, Aditi T and Guo, Daniel and Viggiano, Ben and
+            Brennan-Almaraz, Lucas Emmanuel and Hur, Evelyn and Mai, Tina and
+            Yin, Peter and King, Samuel H and Ashley, Euan and Hie, Brian L},
   title = {A high-level programming language for generative biology with Proto},
   elocation-id = {2026.06.22.733870},
   year = {2026},
@@ -280,8 +291,23 @@ for supporting this work's development.
 Thank you to everyone who has contributed to `proto-tools`. Contributions of every size are
 welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
 
+<!-- contributors:start -->
 <p align="center">
-  <a href="https://github.com/evo-design/proto-tools/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=evo-design/proto-tools" alt="Contributors">
-  </a>
+<a href="https://github.com/bviggiano"><img src="https://github.com/bviggiano.png?size=96" width="48" height="48" alt="bviggiano" title="bviggiano"></a>
+<a href="https://github.com/dguo8412"><img src="https://github.com/dguo8412.png?size=96" width="48" height="48" alt="dguo8412" title="dguo8412"></a>
+<a href="https://github.com/adititm"><img src="https://github.com/adititm.png?size=96" width="48" height="48" alt="adititm" title="adititm"></a>
+<a href="https://github.com/leba01"><img src="https://github.com/leba01.png?size=96" width="48" height="48" alt="leba01" title="leba01"></a>
+<a href="https://github.com/peteryin21"><img src="https://github.com/peteryin21.png?size=96" width="48" height="48" alt="peteryin21" title="peteryin21"></a>
+<a href="https://github.com/brianhie"><img src="https://github.com/brianhie.png?size=96" width="48" height="48" alt="brianhie" title="brianhie"></a>
+<a href="https://github.com/twidatalla"><img src="https://github.com/twidatalla.png?size=96" width="48" height="48" alt="twidatalla" title="twidatalla"></a>
+<a href="https://github.com/boldakov"><img src="https://github.com/boldakov.png?size=96" width="48" height="48" alt="boldakov" title="boldakov"></a>
+<a href="https://github.com/roknabadi"><img src="https://github.com/roknabadi.png?size=96" width="48" height="48" alt="roknabadi" title="roknabadi"></a>
+<a href="https://github.com/chronicgiardia"><img src="https://github.com/chronicgiardia.png?size=96" width="48" height="48" alt="chronicgiardia" title="chronicgiardia"></a>
+<a href="https://github.com/jmschrei"><img src="https://github.com/jmschrei.png?size=96" width="48" height="48" alt="jmschrei" title="jmschrei"></a>
+<a href="https://github.com/jaeHbk"><img src="https://github.com/jaeHbk.png?size=96" width="48" height="48" alt="jaeHbk" title="jaeHbk"></a>
+<a href="https://github.com/jsilbergDS"><img src="https://github.com/jsilbergDS.png?size=96" width="48" height="48" alt="jsilbergDS" title="jsilbergDS"></a>
+<a href="https://github.com/nndahiro"><img src="https://github.com/nndahiro.png?size=96" width="48" height="48" alt="nndahiro" title="nndahiro"></a>
+<a href="https://github.com/sophial05"><img src="https://github.com/sophial05.png?size=96" width="48" height="48" alt="sophial05" title="sophial05"></a>
+<a href="https://github.com/Xiaowei0402"><img src="https://github.com/Xiaowei0402.png?size=96" width="48" height="48" alt="Xiaowei0402" title="Xiaowei0402"></a>
 </p>
+<!-- contributors:end -->

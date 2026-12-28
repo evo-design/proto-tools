@@ -51,3 +51,14 @@ These apply to every ORFipy tool in this toolkit (`orfipy-prediction`).
 - **`threads` controls intra-sequence parallelism.** The default of `4` is reasonable for single-genome inputs. Raise this on multi-core hosts when processing very large sequences. The tool processes each input sequence independently, so additional sequence-level parallelism can be achieved by running multiple instances of `orfipy-prediction` concurrently through a `ToolPool`.
 - **Input sequences are normalised to uppercase and filtered to the four standard DNA nucleotides before scanning.** Ambiguity codes such as `N` and IUPAC mixture codes are silently removed from the sequence, as are non-DNA characters. The remaining nucleotides are passed to ORFipy in their original order.
 - **Position fields are 1-indexed to match standard biological residue numbering conventions.** ORF start and end positions on the parent sequence follow the conventions used in PDB files, GenBank annotations, and the published literature, so positions can be compared directly against external references without conversion.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

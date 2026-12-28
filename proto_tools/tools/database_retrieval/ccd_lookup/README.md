@@ -57,3 +57,14 @@ These apply to every CCD Lookup tool in this toolkit (`ccd-lookup`).
 
 - **Offline by default.** The tool reads a bundled copy of the wwPDB CCD and runs fully offline. Only `include_cross_references` (UniChem) and `include_pdb_usage` (RCSB) require network access, and both default to off.
 - **One-time data download.** First use downloads the roughly 70 MB compressed CCD bundle (`components.cif.gz`) to `$PROTO_MODEL_CACHE/ccd_lookup/` and decompresses it to a `components.cif` of roughly 500 MB, which grows as the dictionary grows. Setup then builds the SMILES/InChIKey index (`ccd_index.json`, about a minute and several GB of memory) beside it, so SMILES lookups start in about a second. Subsequent runs reuse both files, and the index is rebuilt automatically when the RDKit or pdbeccdutils version or the bundle changes.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

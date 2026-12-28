@@ -52,3 +52,14 @@ These apply to every Protenix tool in this toolkit (`protenix-prediction`).
 - **Requires a GPU.** Protenix runs through a PyTorch backend and needs an NVIDIA GPU; base models are memory-intensive and slower, while mini and tiny variants run on more modest hardware. CPU execution is not practical.
 - **Predictions are stochastic.** Structures come from a diffusion process, so repeated runs vary unless sampling is seeded.
 - **First-use model downloads can be flaky.** Checkpoints (base/mini/tiny variants and the ESM weights used by the `esm`/`ism` models) are fetched on first use from a ByteDance-hosted CDN (`*.tos-cn-beijing.volces.com`). That host is often slow or unreliable from outside China: a first download may stall or drop mid-transfer with an SSL/EOF error. It is transient. Re-run the tool to resume/retry the download (each variant is cached after the first successful fetch). For large base checkpoints on a slow link, allow extra time or pre-fetch the file before running.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

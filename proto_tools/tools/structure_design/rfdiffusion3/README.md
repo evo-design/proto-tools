@@ -54,3 +54,14 @@ These apply to every RFdiffusion3 tool in this toolkit (`rfdiffusion3-design`).
 - **Treat structure and sequence as distinct validation stages.** RFdiffusion3 may use sparse positional residue IDs internally; these IDs describe coordinate placement, not sequence gaps. `design.complex` carries one letter per observed polymer residue with no gap markers, and ligand-only chains are emitted as fragments rather than sequences. If a separate inverse-folding step is desired, pass `design.structure` to ProteinMPNN/LigandMPNN, constrain any required motif identities there, and validate the resulting sequence afterward. Do not repair a generated sequence by manual residue substitution.
 - **Output chains are returned with positional IDs (`A`, `B`, ...) in emission order.** Symmetric designs are emitted with transformation-suffixed chain IDs (e.g. `A1, A2, A3` for a C3 trimer); these are normalized to `A, B, C` so a chain's ID is its position. Identify a chain by position or sequence rather than assuming a fixed semantic role.
 - **`seed` does not guarantee bit-exact reproducibility.** The diffusion sampler relies on non-deterministic CUDA operations, so repeated runs with the same seed will produce different designs. Generate and rank a batch of designs rather than relying on a single seeded sample.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

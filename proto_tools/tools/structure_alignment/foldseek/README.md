@@ -107,3 +107,14 @@ These apply to every Foldseek tool in this toolkit (`foldseek-search`, `foldseek
 - **Local execution requires a user-supplied target.** Either a prebuilt Foldseek database or a directory of structure files must be provided through the `local_db` field. No reference database is bundled with the toolkit.
 - **A directory passed to `structures` caches by file content, not directory path.** Modifying files in place between calls correctly invalidates the cache, so structure-set updates do not produce stale results.
 - **Local search can use an NVIDIA GPU.** Set `use_gpu=True` on any local-mode tool. The GPU build auto-installs on Linux x86_64 hosts with a compatible NVIDIA driver (`>= 525.60.13`).
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

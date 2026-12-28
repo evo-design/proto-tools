@@ -106,3 +106,14 @@ These apply to every Ensembl tool in this toolkit (`ensembl-lookup`, `ensembl-se
 
 - **Requires network access.** Every tool calls the live Ensembl REST API. None runs offline and no local copy of the database is kept.
 - **Subject to the Ensembl REST rate limit.** Ensembl REST enforces a uniform per-IP limit of roughly 55,000 requests per hour, returning HTTP 429 with a `Retry-After` header when exceeded. There is no account or API key that raises this limit.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">✓</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

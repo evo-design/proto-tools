@@ -50,3 +50,14 @@ These apply to every Promoter Calculator tool in this toolkit (`promoter-calcula
 - **Runs on CPU only.** The model is a Ridge-regression sum over 346 coefficients that ship with the Python source. No neural network is loaded at inference time, and there is no GPU acceleration to enable.
 - **Self-contained after install.** The standalone setup builds a Python virtual environment and pulls dependencies once. Subsequent runs need no further network access and no model-weight downloads.
 - **`threads` parallelises the internal TSS scan within a single sequence.** Raising it shortens wall-clock time on long inputs but does not change the predictions. Across input sequences the wrapper itself runs sequentially.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

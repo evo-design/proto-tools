@@ -52,3 +52,14 @@ These apply to every pDockQ2 tool in this toolkit (`pdockq2`).
 
 - **Outputs are returned as typed metric objects.** Each `PDockQ2Metrics` result carries the overall `pdockq2` score (0 to 1), `avg_interface_plddt` (0 to 100 pLDDT scale), `avg_interface_pae` (0 to 1 normalised confidence), and `num_interface_contacts` (integer count) together with a per-chain `interfaces` breakdown. The headline `primary_metric` is `pdockq2`, and results can be exported to JSON through the standard export method.
 - **The tool implementation runs entirely in-process and uses CPU only.** The scoring formula is re-implemented in pure Python with numpy, and no standalone environment or separate program is invoked. Per-call runtime is sub-second for typical complex sizes and scales quadratically with the total residue count because of the all-against-all CA-CA distance computation.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">✓</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

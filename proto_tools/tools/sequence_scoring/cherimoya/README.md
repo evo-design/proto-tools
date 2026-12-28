@@ -99,3 +99,14 @@ These apply to every Cherimoya tool in this toolkit (`cherimoya-catalog`, `cheri
 - **Weights download on first use.** Each fold checkpoint (about 2.5 MB for CATv1, 0.2 MB for BATv1) is fetched from Hugging Face at a pinned revision into the managed model cache, and loaded checkpoints stay in the worker between calls.
 - **Human GRCh38 only.** Every CATv1 and BATv1 model was trained on human ENCODE data; for another species, any model is a proxy.
 - **Runs on CPU or GPU.** A GPU is much faster; on CPU expect tens of sequences per second per model.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

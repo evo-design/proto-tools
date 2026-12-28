@@ -87,3 +87,14 @@ These apply to every FAMPNN tool in this toolkit (`fampnn-sample`, `fampnn-pack`
 
 - **Requires a GPU.** The diffusion-based sidechain model is not practical on CPU.
 - **Each tool already defaults `model_variant` to the right checkpoint.** `0.3` for design (`fampnn-sample`), `0.0` for packing (`fampnn-pack`), and `0.3_cath` for scoring (`fampnn-score`, `fampnn-score-all-mutations`). Each checkpoint is trained and calibrated for its own task, so reusing one across tasks degrades results.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

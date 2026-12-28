@@ -46,3 +46,14 @@ Use search to find machine learning and computational biology preprints, such as
 
 - **Requires network access.** Every call is an HTTPS request to the arXiv API. No API key is needed.
 - **Runs in process on CPU.** There is no environment to build and no worker to start. Runtime is dominated by remote retrieval.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">✓</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

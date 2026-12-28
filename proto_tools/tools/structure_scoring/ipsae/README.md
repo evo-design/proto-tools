@@ -48,3 +48,14 @@ This tool is appropriate for ranking and filtering cofolded complexes from struc
 These apply to every IPSAE tool in this toolkit (`ipsae-scoring`).
 
 - **Outputs are returned as typed metric objects.** Each `IPSAEMetrics` result carries the five top-level scores, the `chain_pair_results` breakdown for every chain pair, and the headline `primary_metric` (`ipsae`). Results can be exported to JSON through the standard export method.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

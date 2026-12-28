@@ -79,3 +79,14 @@ These apply to every ESM C tool in this toolkit (`esmc-embedding`, `esmc-gradien
 - **All checkpoints are MIT-licensed and ungated.** `esmc_300m`, `esmc_600m`, and `esmc_6b` are all free for academic and commercial use, and none require a HuggingFace token. Weights download automatically on first use. `esmc_6b` downloads roughly 25 GB.
 - **Both tools read the same backbone weights.** `esmc-embedding` and `esmc-sae-features` load `biohub/ESMC-300M` and its siblings (1.3 GB for 300M, 2.3 GB for 600M, 25.4 GB for 6B), so the backbone downloads once. `esmc-embedding` goes through the legacy `ESMC` wrapper. `esmc-sae-features` loads it as `EsmcModel`, which is what the SAEs are published and documented against. Reading activations through the `ESMC` wrapper instead agrees on only about 99% of active features, which is the wrong trade for an interpretability tool. Each backbone is loaded only when its tool is first called.
 - **`batch_size` controls memory usage.** Lower it if you run out of GPU memory. Raise it to process short sequences faster. For repeated single-batch calls, use `ToolInstance.persist_tool("esmc")` to keep the model loaded in memory between calls. For multi-GPU or large-batch runs, prefer `ToolPool`.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

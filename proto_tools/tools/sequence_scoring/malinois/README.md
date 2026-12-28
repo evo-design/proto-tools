@@ -60,6 +60,17 @@ These apply to every Malinois tool in this toolkit (`malinois-score`, `malinois-
 - **Weights are provisioned automatically.** By default, the standalone worker downloads the published CODA artifact into the managed model cache and verifies its MD5 checksum. It tries the Tewhey Lab's public bucket first and the Zenodo record second; both are upstream sources recorded in `links.yaml`, and the one MD5 pin covers either, so a host that is refusing requests does not block the download.
 - **The gradient tool is a single evaluation.** It returns each requested cell's raw activity and optional gradient for the provided logits; run it from an optimizer for iterative design.
 
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.
+
 ## References
 
 - Gosai, S. J. et al. Machine-guided design of cell-type-targeting cis-regulatory elements. *Nature* 634, 1211-1220 (2024). DOI: [10.1038/s41586-024-08070-z](https://doi.org/10.1038/s41586-024-08070-z)

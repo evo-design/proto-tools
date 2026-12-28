@@ -550,14 +550,15 @@ Here are the same files from {reference_tool} to use as structural templates:
  license + canonical links from Phase 1>
 
 ## README.md Structure
-Follow the structured template in TEMPLATES.md exactly. Four canonical H2 sections in order:
+Follow the structured template in TEMPLATES.md exactly. Canonical H2 sections in order:
 1. `# {Toolkit Display Name}` (plus the badge row above the title and a `> [!NOTE] License: ...` callout)
 2. `## Overview` — 2–3 sentences: who built it, what it does, why useful (link the upstream repo on first mention)
 3. `## Background` — 1–3 paragraphs of biological/algorithmic context with inline paper citations; optional `### Learning Resources` subsection for user-facing explainers (blogs, talks, courses)
 4. `## Tools` — one `### {Tool Display Name} (\`{tool-key}\`)` block per registered tool, each with `#### Applications` and `#### Usage Tips` (critical-parameter tips in bold)
 5. `## Toolkit Notes` — Toolkit-wide guide badges row + bulleted notes that apply to every tool in the toolkit
+6. `## Hardware Compatibility` — generated; never write it by hand. Run `python scripts/generate_hardware_tables.py` once the tools are registered
 
-DO NOT add other H2 sections — schemas, configs, and output specs are auto-generated from Pydantic field descriptions. Read `gene_annotation/pyhmmer/README.md` for the canonical example before drafting. The `> [!NOTE] License: ...` callout MUST agree with `license.yaml`.
+DO NOT add other H2 sections before `## Hardware Compatibility` — schemas, configs, and output specs are auto-generated from Pydantic field descriptions. Read `gene_annotation/pyhmmer/README.md` for the canonical example before drafting. The `> [!NOTE] License: ...` callout MUST agree with `license.yaml`.
 
 ## cite.bib
 Look up the paper's BibTeX citation using the DOI (verify the DOI resolves — do not fabricate). Format:

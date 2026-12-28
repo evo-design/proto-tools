@@ -56,3 +56,14 @@ These apply to every OpenDDE-v2 tool in this toolkit (`opendde-v2-prediction`).
 - **The model stays loaded between predictions.** The worker builds OpenDDE's inference runner once and reuses it for every complex and call; it reloads only when the checkpoint, a sampling setting (`num_samples`, `num_steps`, `num_cycles`) or the device changes.
 - **Triangle kernels use cuEquivariance; OpenDDE-Kernel is not installed.** On Linux x86_64 the environment installs cuEquivariance 0.13 CUDA 12 builds, which OpenDDE's triangle attention and multiplication pick up automatically. The optional [OpenDDE-Kernel](https://github.com/aurekaresearch/OpenDDE-Kernel) acceleration targets CUDA 13 and is not included, so inference runs the standard OpenDDE path.
 - **Predictions are stochastic.** Structures come from a diffusion process, so repeated runs vary unless sampling is seeded.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

@@ -60,3 +60,14 @@ These apply to both SpliceAI tools in this toolkit (`spliceai-score`, `spliceai-
 - **Runs on GPU or CPU via TensorFlow.** SpliceAI is the only TensorFlow tool in the catalog. The standalone env pins TensorFlow 2.15 (Keras 2) so the bundled `.h5` models load, which constrains the runtime to Python 3.11. TensorFlow falls back to CPU automatically when no GPU is visible.
 - **Weights and annotations ship with the package.** The five ensemble models and the GENCODE `grch37`/`grch38` annotations are bundled in `pip install spliceai`, so no weight download is needed. The reference genome for `spliceai-score` is named or supplied at call time, and a named assembly is downloaded on first use.
 - **Non-commercial license.** SpliceAI's code is PolyForm Strict and its bundled models are CC-BY-NC-4.0, both noncommercial, so the toolkit is not hostable on Proto. Commercial use requires a license from Illumina.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

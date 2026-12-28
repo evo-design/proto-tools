@@ -48,3 +48,14 @@ These apply to every Structure Metrics tool in this toolkit (`structure-metrics`
 
 - **Outputs are returned as typed metric objects.** Each `StructureQualityMetrics` entry carries `longest_alpha_helix` (integer residue count), `gyration_radius` (Å), `helix_pct`, `sheet_pct`, and `loop_pct` (all on the 0 to 100 scale). Results can be exported to CSV or JSON through the standard export method.
 - **The tool implementation runs entirely in-process and uses CPU only.** Computation is performed in pure Python through Biotite, with no standalone environment or separate program invoked. Per-structure runtime is sub-second for typical protein sizes and scales linearly with the number of input structures.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">✓</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

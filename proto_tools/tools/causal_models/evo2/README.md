@@ -88,3 +88,14 @@ The managed environment pins evo2_flash to `c71eb6f4`, vLLM to `0.26.0+cu129`, a
 A sampling seed assigns an independent stream to each prompt in input order. Repeated seeded calls are reproducible within this backend. Samples need not match the previous Vortex implementation byte for byte. Scoring uses each sequence's real length, without scoring padding. `return_logits=True` performs an additional prefill to reconstruct full-vocabulary logits.
 
 Persistent-worker continuation handles retain exact token prefixes while vLLM manages their GPU cache. Continue with the full returned sequence as the prompt. Handles may be forked and released as before. Workers are bound to their assigned GPU. Device changes and eviction restart the worker, releasing the engine and invalidating its continuation handles. In-process CPU offload is not supported.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td>Compiles FlashInfer kernels on the first run. The first run may take longer on this platform.</td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

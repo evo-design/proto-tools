@@ -78,3 +78,14 @@ These apply to every netMHCpan tool in this toolkit (`netmhcpan-peptides`, `netm
 - **No file in the install needs editing.** The netMHCpan install instructions have you edit the shipped `netMHCpan` tcsh launcher to hardcode `NMHOME` and `TMPDIR`. proto-tools does not: it invokes the platform binary directly with `-rdir` and `-tdir` and exports the `NETMHCpan` variable the launcher would have set. That keeps the install byte-identical to what DTU shipped - the license forbids modifying the source without written consent - and means tcsh need not be installed at all.
 - **4.2e is the version this toolkit was developed and verified against.** An install that does not provide `<Platform>_<arch>/bin/netMHCpan-4.2` fails the setup precheck with an actionable message rather than running. Scores are version-specific, and output columns have differed across netMHCpan releases, so the parser keys on the result table's header row rather than fixed column offsets - which is also what absorbs the extra columns `-BA`, `-pathogen` and `-neo` add. The version the binary reported is returned as `netmhcpan_version` and recorded in the output metadata; check it before comparing runs.
 - **Deterministic and cacheable.** The networks are fixed and no sampling is involved, so the same peptides, alleles and thresholds always give the same scores; both tools are registered `cacheable=True` and declare no seed.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">–</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

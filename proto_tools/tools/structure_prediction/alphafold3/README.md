@@ -48,3 +48,14 @@ These apply to every AlphaFold3 tool in this toolkit (`alphafold3-prediction`).
 - **Requires a GPU.** AlphaFold3 needs an NVIDIA GPU; CPU execution is not practical.
 - **Model weights download automatically.** `setup.sh` fetches the parameters DeepMind publishes at `https://storage.googleapis.com/alphafold3/af3.bin.zst` into the resolved weights directory on first env build (~1 GB, kept compressed, and AF3 reads `.bin.zst` directly). Point `PROTO_ALPHAFOLD3_WEIGHTS_DIR` at an existing copy to reuse shared storage and skip the download.
 - **Non-commercial weights license.** An unrestricted download is not an unrestricted license: DeepMind's [AlphaFold 3 Model Parameters Terms of Use](https://github.com/google-deepmind/alphafold3/blob/main/WEIGHTS_TERMS_OF_USE.md) limit the parameters to non-commercial use by non-commercial organizations, forbid redistributing them, and forbid using outputs to train other models. Check those terms before using this tool in a commercial setting.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

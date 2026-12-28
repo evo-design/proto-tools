@@ -82,3 +82,14 @@ These apply to every BLAST tool in this toolkit (`blast-search`, `local-blast-se
 - **Online searches identify the caller and follow NCBI's request pacing.** Requests carry a `proto-tools` User-Agent naming the caller rather than Biopython's generic `BiopythonClient`, which NCBI has rejected. Submissions are spaced at least 10 seconds apart within a process, and each search is polled once a minute until it finishes. `timeout` bounds the whole search, every request and wait included, so a slow NCBI response or a cooldown that would run past it ends when it elapses. An NCBI `Cannot accept request, error code: -99` rejection is retried twice on submission (after 60 and 120 seconds). While polling it counts as still pending. A failed, unknown, or non-XML poll response raises instead of returning an empty result.
 - **The local installation downloads the platform-specific NCBI BLAST+ distribution on first use.** The standalone setup pulls the appropriate NCBI BLAST+ tarball and extracts the `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, and `makeblastdb` executables. No reference database is bundled, so `local-blast-search` requires either a user-built database from `blast-create-db` or a separately downloaded NCBI database.
 - **`blast-search` runs in the main process and installs nothing.** It is a client for NCBI's web service and never uses the BLAST+ environment. `local-blast-search` and `blast-create-db` run in that environment, which is built on first use.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

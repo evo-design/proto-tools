@@ -65,3 +65,14 @@ These apply to both tools in this toolkit (`pangolin-predict`, `pangolin-score-v
 - **GPU recommended.** Pangolin runs on GPU (default `device="gpu"`) for practical throughput. CPU works but is slow, especially for long sequences or many variants.
 - **Model weights ship inside the pip package** (~180 MB) and are installed automatically with the standalone environment - no separate weight download or gated access is required.
 - **Deterministic outputs.** Pangolin inference is deterministic. The same sequence and tissue selection produce the same scores, so results are cacheable and reproducible.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

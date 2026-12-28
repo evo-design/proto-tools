@@ -86,3 +86,14 @@ These apply to every Caliby tool in this toolkit (`caliby-sample`, `caliby-score
 - **Tie the chains of a homooligomer with `symmetric_chains`.** Chains are otherwise designed independently, so the copies of a homooligomer come out with different sequences and the reported energy describes an assembly that cannot be built from one gene. `symmetric_chains=["A", "B", "C"]` folds the tied positions into a single variable before sampling, so the copies are identical by construction and the energy covers the interface couplings between them. Chains tied together must present the same residues in the same arrangement, since a tie pairs them position by position. Their absolute numbering may differ, so a dimer numbered 1-120 and 201-320 ties cleanly.
 - **`pinned_residues` places a residue. `fixed_positions` keeps the one already there.** `fixed_positions` conditions on whatever identity the input structure carries, so it cannot pin a residue the structure lacks. `pinned_residues={"A": {26: "W"}}` supplies the identity, writes it into the design, and conditions on it. A position cannot appear in both. Pinned positions also shift `sequence_recovery`: it is measured against the supplied identities rather than the structure's original sequence, and those positions count as recovered by construction.
 - **Protein chains of at least five residues are all the model sees.** Caliby's sequence-design featurizer keeps peptide polymers of five residues or more and discards everything else, so ligands, ions, and nucleic acids never reach the model. A bound ligand is dropped silently: design succeeds, but the binding site is designed as though it were empty. A DNA or RNA chain is carried into each design unchanged as context, though the model never sees it. A protein chain shorter than five residues is dropped by Caliby, so such a structure is rejected with a message naming the mismatch. To design against a bound ligand or nucleic acid, use [LigandMPNN](../ligandmpnn/README.md) instead.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

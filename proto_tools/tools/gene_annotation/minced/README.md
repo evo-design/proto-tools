@@ -49,3 +49,14 @@ These apply to every MinCED tool in this toolkit (`minced-crispr`).
 - **Runs on CPU only.** MinCED is a Java program. The standalone install bundles a Java runtime alongside the `minced` program. There is no GPU acceleration to enable, and runtime is seconds per typical bacterial genome.
 - **Self-contained after install.** The standalone `setup.sh` downloads the `minced` program once. Subsequent runs need no network access and no model weights or reference databases.
 - **Sequences are processed one at a time.** The wrapper iterates over `inputs.sequences` sequentially rather than parallelizing across them. For large batches, run independent calls in parallel from the caller side.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

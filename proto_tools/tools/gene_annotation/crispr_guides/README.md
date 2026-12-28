@@ -45,3 +45,14 @@ These notes apply to every tool in the CRISPR Guide Enumeration toolkit.
 - **Pure CPU operation.** Enumeration runs in process with no separate environment, model weights, network access, or local database.
 - **Naturally batched.** One call accepts multiple independently identified intervals and returns exactly one candidate bundle per interval.
 - **Deterministic.** Identical normalized sequence and configuration inputs produce identical ordered candidates.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">✓</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

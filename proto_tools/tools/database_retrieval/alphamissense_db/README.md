@@ -49,3 +49,14 @@ These apply to every AlphaMissense DB tool in this toolkit (`alphamissense-db-fe
 
 - **Requires network access.** The tool downloads the AlphaMissense CSV from the AlphaFold Protein Structure Database. It does not run offline and keeps no local copy of the predictions.
 - **Subject to EMBL-EBI fair use.** The CSV is an anonymous static download from AlphaFold DB with no API key or account. Observe the [EMBL-EBI terms of use](https://www.ebi.ac.uk/about/terms-of-use/) and space out high-volume requests.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">✓</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

@@ -124,3 +124,14 @@ These apply to every Minerva tool in this toolkit.
 - **The default checkpoint is `gbrixi/minerva-mlm`.** It accepts up to 4096 model tokens. `gbrixi/minerva-mlm-8k` accepts up to 8192. These counts include strand markers. Overlength inputs raise an error rather than truncating.
 - **RNA base-pairing input uses the DNA alphabet.** Submit lowercase `acgt` as in upstream examples. The tool does not convert `u` to `t` or call an RNA structure from the map.
 - **Scope is prepared-string inference.** Upstream gene calling, GenBank ingestion, fine-tuning, categorical Jacobians, and strand-ensemble workflows are not exposed by these tools.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

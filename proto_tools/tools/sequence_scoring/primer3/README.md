@@ -48,3 +48,14 @@ These apply to the Primer3 tool in this toolkit (`primer3-thermodynamics`).
 - **Runs on CPU, no model weights.** primer3-py compiles the Primer3 C library into its wheel, so a single `pip install` provides everything; there is no GPU path and nothing to download at first use.
 - **Inputs are strictly A/C/G/T.** Sequences are uppercased and validated; degenerate bases (`N`, IUPAC ambiguity codes) are rejected because the nearest-neighbor model needs concrete bases.
 - **Scoring is per-oligo and batchable.** Pass a list of oligos to score them in one call; results are returned in input order. Bundle a `partner` with an oligo to compute its heterodimer ΔG.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.

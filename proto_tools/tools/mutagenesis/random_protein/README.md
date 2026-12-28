@@ -47,3 +47,14 @@ These apply to every Random Protein Sampling tool in this toolkit (`random-prote
 
 - **Runs on CPU.** The sampler is pure Python with no model and no external dependencies. Execution is near-instant.
 - **Deterministic only with a seed.** Without a `seed` the filled positions differ every run. Set one when you need reproducible libraries.
+
+## Hardware Compatibility
+
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">✓</td><td></td></tr>
+</table>
+
+– not yet tested on this platform. ✗ incompatible with this platform.
