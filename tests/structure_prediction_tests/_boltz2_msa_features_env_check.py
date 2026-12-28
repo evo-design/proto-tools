@@ -1,8 +1,8 @@
 """In-env dump of the MSA rows Boltz-2's own featuriser builds, for the feature-parity test.
 
 Run by ``test_boltz2_msa_rows_match_the_reference`` in ``test_boltz2_colabfold.py`` in the reference
-boltz2 env, with the path to ``standalone/inference.py``, a scenarios file
-(``{name: {"yaml": <boltz input>, "max_msa_seqs": <int>}}``) and an output path. For each input it
+boltz2 env, with a scenarios file (``{name: {"yaml": <boltz input>, "max_msa_seqs": <int>}}``) and an
+output path. It loads the toolkit's ``standalone/inference.py`` for the cache directory. For each input it
 runs boltz's own preprocessing (``process_inputs``) and inference dataset on CPU, and records what
 ``construct_paired_msa`` returns: the rows the MSA module is given.
 
@@ -26,8 +26,11 @@ from boltz.data.module.inferencev2 import PredictionDataset
 from boltz.data.types import Manifest
 from boltz.main import process_inputs
 
-spec = importlib.util.spec_from_file_location("boltz2_inference", sys.argv[1])
-assert spec is not None and spec.loader is not None, sys.argv[1]
+# The worker owns the managed cache directory and the data it needs, so the check loads it
+# rather than resolving either itself.
+_WORKER = Path(__file__).resolve().parents[2] / "proto_tools/tools/structure_prediction/boltz2/standalone/inference.py"
+spec = importlib.util.spec_from_file_location("boltz2_inference", _WORKER)
+assert spec is not None and spec.loader is not None, _WORKER
 inference = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inference)
 
@@ -95,7 +98,7 @@ def _rows(yaml_path: str, max_msa_seqs: int) -> dict[str, list]:
     return captured
 
 
-scenarios = json.loads(Path(sys.argv[2]).read_text())
+scenarios = json.loads(Path(sys.argv[1]).read_text())
 result = {name: _rows(scenario["yaml"], scenario["max_msa_seqs"]) for name, scenario in scenarios.items()}
-Path(sys.argv[3]).write_text(json.dumps(result))
+Path(sys.argv[2]).write_text(json.dumps(result))
 print("BOLTZ2_MSA_FEATURES_OK")

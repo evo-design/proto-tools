@@ -3053,3 +3053,20 @@ def test_env_build_waits_for_another_process_and_reuses_its_env(tmp_path: Path, 
     mock_create.assert_not_called()
     assert inst._env_ready is True
     assert "Another process is building the esm2 environment" in caplog.text
+
+
+# ── Micromamba config ───────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("system", "copies"), [("Darwin", True), ("Linux", False)])
+def test_micromamba_config_copies_packages_only_on_macos(monkeypatch, tmp_path, system, copies):
+    """An existing config gains proto's settings once, keeps the user's own lines, and copies only on macOS."""
+    monkeypatch.setattr("proto_tools.utils.tool_instance.platform.system", lambda: system)
+    condarc = tmp_path / "condarc"
+    condarc.write_text("register_envs: true\nssl_verify: /corp/ca.pem\n")
+
+    ToolInstance._configure_micromamba_root(tmp_path)
+    ToolInstance._configure_micromamba_root(tmp_path)
+
+    expected = ["register_envs: false", "ssl_verify: /corp/ca.pem"] + ["always_copy: true"] * copies
+    assert sorted(condarc.read_text().splitlines()) == sorted(expected)

@@ -253,7 +253,6 @@ def test_colabfold_keeps_its_worker_when_a_fold_setting_changes(caplog):
 
 # ── Feature parity with the reference ───────────────────────────────────────
 
-_REFERENCE_WORKER = Path(__file__).parents[2] / "proto_tools/tools/structure_prediction/boltz2/standalone/inference.py"
 _C, _D = PARITY_C, PARITY_D
 
 
@@ -290,7 +289,7 @@ def test_boltz2_msa_rows_match_the_reference(tmp_path):
             "job": str(folder / "job.json"),
             "max_msa_seqs": max_msa_seqs,
         }
-    expected, built = featurised_msa_rows("boltz2", "boltz2", scenarios, tmp_path, [str(_REFERENCE_WORKER)])
+    expected, built = featurised_msa_rows("boltz2", "boltz2", scenarios, tmp_path)
     for name in scenarios:
         theirs, ours = expected[name], built[name]
         if name == _NO_PAIRED_FLAGS_SENT:

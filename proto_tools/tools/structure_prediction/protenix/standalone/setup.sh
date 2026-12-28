@@ -118,6 +118,49 @@ os.environ["LIBRARY_PATH"] = cuda_home + "/lib:" + os.environ.get("LIBRARY_PATH"
 os.environ["LD_LIBRARY_PATH"] = cuda_home + "/lib:" + os.environ.get("LD_LIBRARY_PATH", "")
 SITECUSTOMIZE
 
+proto_resolve_weights_dir protenix
+
+# Upstream's runner fetches these four files mid-prediction with no digest check
+# (runner.inference.download_inference_cache passes check_weight=False), and
+# components.cif.rdkit_mol.pkl is unpickled when it loads. Provision them here instead, verified,
+# at the exact paths configs_data.py derives from PROTENIX_ROOT_DIR, so the runner finds them
+# already present and never fetches its own copy.
+#
+# These objects sit at unversioned paths, so upstream can replace them where they stand. A checksum
+# mismatch here most likely means the snapshot was rotated rather than that a transfer was
+# corrupted: confirm the new file upstream, then update the digest below.
+PROTENIX_COMMON="https://protenix.tos-cn-beijing.volces.com/common"
+PROTENIX_COMPONENTS_SHA256="bb31ae5cf6c8bc669924313077cb4231ee5ffefd3a20118cd14f3ec89f8bb6a5"
+PROTENIX_RDKIT_MOL_SHA256="d1cfb71f5993a3ebea7c47877022d7f597bbfbaf86e28a4770e957da6c50cd35"
+PROTENIX_CLUSTERS_SHA256="1ab4af905e75b382eda8dec59917dc3608bee0729e36b9e71baf860bbe86850c"
+PROTENIX_OBSOLETE_SHA256="a4f3f63ac5d7eebd78b07995cc669b9eccd6f5d8813c9492c9df02868893cf33"
+
+if [ ! -f "${WEIGHTS_DIR}/.protenix-common-ready" ]; then
+    proto_download_verified "${PROTENIX_COMMON}/components.cif" \
+        "${WEIGHTS_DIR}/common/components.cif" "$PROTENIX_COMPONENTS_SHA256"
+    proto_download_verified "${PROTENIX_COMMON}/components.cif.rdkit_mol.pkl" \
+        "${WEIGHTS_DIR}/common/components.cif.rdkit_mol.pkl" "$PROTENIX_RDKIT_MOL_SHA256"
+    proto_download_verified "${PROTENIX_COMMON}/clusters-by-entity-40.txt" \
+        "${WEIGHTS_DIR}/common/clusters-by-entity-40.txt" "$PROTENIX_CLUSTERS_SHA256"
+    proto_download_verified "${PROTENIX_COMMON}/obsolete_release_date.csv" \
+        "${WEIGHTS_DIR}/common/obsolete_release_date.csv" "$PROTENIX_OBSOLETE_SHA256"
+    python - "$WEIGHTS_DIR" <<'PROTENIX_COMMON_CHECK'
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+for name in (
+    "components.cif",
+    "components.cif.rdkit_mol.pkl",
+    "clusters-by-entity-40.txt",
+    "obsolete_release_date.csv",
+):
+    if not (root / "common" / name).is_file():
+        raise FileNotFoundError(f"Protenix reference data missing: {name}")
+(root / ".protenix-common-ready").touch()
+PROTENIX_COMMON_CHECK
+fi
+
 echo "Testing CUDA extension compilation..."
 python -c "from protenix.model.layer_norm.layer_norm import FusedLayerNorm; print('✓ Protenix CUDA extensions loaded successfully')" || {
     echo "ERROR: protenix setup: layer_norm CUDA extension failed to load (FusedLayerNorm import)" >&2

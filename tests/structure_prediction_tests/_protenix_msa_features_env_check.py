@@ -21,11 +21,19 @@ import numpy as np
 from standalone_helpers import export_weights_dir
 
 # Protenix binds its CCD assets' root at import, as the worker sets it.
-export_weights_dir("PROTENIX_ROOT_DIR", "protenix")
+_ROOT = export_weights_dir("PROTENIX_ROOT_DIR", "protenix")
 
+from protenix.data.core import ccd  # noqa: E402
 from protenix.data.inference.json_to_feature import SampleDictToFeatures  # noqa: E402
 from protenix.data.msa.msa_featurizer import InferenceMSAFeaturizer  # noqa: E402
 from protenix.data.utils import make_dummy_feature  # noqa: E402
+
+# ccd binds these at import from the data config, and upstream resets them only inside
+# RequestParser, which builds the featuriser for its web path. This check builds one directly, so it
+# names the managed files itself rather than inheriting whatever the import happened to choose.
+_COMMON = pathlib.Path(_ROOT) / "common"
+ccd.COMPONENTS_FILE = str(_COMMON / "components.cif")
+ccd.RKDIT_MOL_PKL = _COMMON / "components.cif.rdkit_mol.pkl"
 
 # Protenix's residue codes: the twenty amino acids and unknown, RNA and DNA (21 to 30), then gap (31).
 _LETTERS = "ARNDCQEGHILKMFPSTWYVX" + "?" * 10 + "-"

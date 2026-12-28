@@ -1890,29 +1890,21 @@ class ToolInstance:
 
     @staticmethod
     def _configure_micromamba_root(mamba_root: Path) -> None:
-        """Configure proto-tools' private micromamba root."""
+        """Write proto-tools' settings into its private micromamba root's config, keeping any others.
+
+        On macOS packages are copied into each env, not hardlinked from the package cache. The macOS
+        loader can resolve a hardlinked program to its path in the cache, where the libraries it finds
+        relative to itself do not exist, so ``uv`` would fail to start at random.
+        """
         condarc = mamba_root / "condarc"
-        desired = "register_envs: false"
+        settings = {"register_envs": "false"}
+        if platform.system() == "Darwin":
+            settings["always_copy"] = "true"
         try:
             mamba_root.mkdir(parents=True, exist_ok=True)
-            if condarc.exists():
-                existing = condarc.read_text()
-                lines = existing.splitlines()
-                found = False
-                updated_lines = []
-                for line in lines:
-                    if line.lstrip().startswith("register_envs:"):
-                        updated_lines.append(desired)
-                        found = True
-                    else:
-                        updated_lines.append(line)
-                if not found:
-                    updated_lines.append(desired)
-                content = "\n".join(updated_lines) + "\n"
-            else:
-                existing = ""
-                content = f"{desired}\n"
-
+            existing = condarc.read_text() if condarc.exists() else ""
+            kept = [line for line in existing.splitlines() if line.split(":")[0].strip() not in settings]
+            content = "\n".join([*kept, *(f"{key}: {value}" for key, value in settings.items())]) + "\n"
             if content != existing:
                 condarc.write_text(content)
         except OSError as e:
@@ -3584,7 +3576,7 @@ class ToolInstance:
         set_substatus(f"Setting up environment for {self.toolkit}")
         # Set MAMBA_ROOT_PREFIX to the .micromamba dir (same filesystem as
         # tool_envs/) so the package cache lives alongside the envs and
-        # micromamba can hardlink instead of copying.
+        # micromamba can hardlink instead of copying (on macOS it always copies).
         mamba_env = {**os.environ, "MAMBA_ROOT_PREFIX": str(self._get_micromamba_root())}
         try:
             subprocess.run(

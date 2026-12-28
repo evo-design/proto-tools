@@ -134,6 +134,7 @@ def example_input() -> ProGen3SampleInput:
     output_class=ProGen3SampleOutput,
     description="Sample protein sequences using ProGen3 language model",
     uses_gpu=True,
+    gpu_only=True,
     stochastic=True,
     example_input=example_input,
     iterable_input_fields=["prompts"],
@@ -193,11 +194,6 @@ def run_progen3_sample(
 
     direction_token = _DIRECTION_TOKEN[config.direction]
     prefixed_prompts = [f"{direction_token}{p}" for p in inputs.prompts]
-
-    if config.device == "cpu":
-        raise ValueError(
-            "progen3 needs a GPU: its model code places tensors with torch.cuda, so device='cpu' cannot run"
-        )
 
     # Run inference in the toolkit's isolated environment.
     result = ToolInstance.dispatch(

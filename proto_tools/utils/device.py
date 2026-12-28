@@ -92,7 +92,8 @@ class GPUMemory:
         kind (str): Its accelerator kind.
         index (int): Its physical index (nvidia-smi's for cuda), ignoring visibility.
         name (str): Its model name.
-        total_bytes (int): Memory it can use. The Apple GPU shares the machine's memory.
+        total_bytes (int): Memory it can use. A unified-memory GPU (Apple silicon, NVIDIA GB10)
+            shares the machine's memory, so this is the machine's memory.
         used_bytes (int): Memory in use by every process on it.
     """
 
@@ -104,7 +105,10 @@ class GPUMemory:
 
     @property
     def free_bytes(self) -> int:
-        """Return the memory not in use."""
+        """Return the memory not in use.
+
+        On a unified-memory GPU this ignores the CPU's own allocations, so it reads optimistically.
+        """
         return max(self.total_bytes - self.used_bytes, 0)
 
 
@@ -454,22 +458,25 @@ def get_gpu_memory_used_physical(physical_device_id: int) -> int:
 
     Note:
         - Queries memory.used from nvidia-smi (memory allocated by active contexts)
+        - On a unified-memory GPU (GB10, DGX Spark) nvidia-smi prints ``[N/A]`` for memory.used
+          and still exits 0; the sum of that GPU's compute processes' memory is used instead
         - Returns bytes for consistency with torch.cuda.memory_allocated()
         - Works across nvidia-smi versions using standard --query-gpu interface
     """
-    out = _run_nvidia_smi_query(
-        f"--id={physical_device_id}",
-        "--query-gpu=memory.used",
-        "--format=csv,noheader,nounits",
-    )
-    if out is not None:
-        try:
-            # nvidia-smi returns memory in MiB, convert to bytes
-            mib = int(out.strip())
-            return mib * 1024 * 1024
-        except ValueError:
-            return 0
-    return 0
+    gpu = f"--id={physical_device_id}"
+    out = _run_nvidia_smi_query(gpu, "--query-gpu=memory.used", "--format=csv,noheader,nounits")
+    if out is None:
+        return 0
+    try:
+        # nvidia-smi returns memory in MiB, convert to bytes
+        return int(out.strip()) * 1024 * 1024
+    except ValueError:
+        pass
+    processes = _run_nvidia_smi_query(gpu, "--query-compute-apps=used_memory", "--format=csv,noheader,nounits")
+    try:
+        return sum(int(mib) for mib in (processes or "").split()) * 1024 * 1024
+    except ValueError:
+        return 0
 
 
 def _parse_count_suffix(device: str, prefix: str) -> int:
@@ -987,8 +994,22 @@ def validate_device_allocation(requested_count: int, requirement: str, tool_key:
 # ============================================================================
 
 
+# What nvidia-smi prints for memory.total, memory.used and memory.free on a unified-memory GPU (GB10).
+_UNIFIED_MEMORY_FIELDS = ["[N/A]", "[N/A]", "[N/A]"]
+
+
+def _machine_memory_bytes() -> int:
+    """Return the machine's physical memory in bytes."""
+    return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+
+
 def _cuda_memory_info() -> list[GPUMemory]:
-    """Return every NVIDIA GPU's memory by its nvidia-smi index, ignoring visibility; empty on failure."""
+    """Return every NVIDIA GPU's memory by its nvidia-smi index, ignoring visibility; empty on failure.
+
+    A unified-memory GPU (GB10) reports ``[N/A]`` for all three memory fields. Like the Apple GPU, its
+    total is the machine's memory and its use is that of its processes. A GPU whose fields are unreadable
+    for any other reason is left out, never given the machine's memory.
+    """
     out = _run_nvidia_smi_query(
         "--query-gpu=index,name,memory.total,memory.used,memory.free",
         "--format=csv,noheader,nounits",
@@ -996,25 +1017,20 @@ def _cuda_memory_info() -> list[GPUMemory]:
     if out is None:
         return []
 
-    try:
-        gpus: list[GPUMemory] = []
-        for line in out.strip().split("\n"):
-            if not line.strip():
-                continue
-            parts = [p.strip() for p in line.split(",")]
-            if len(parts) >= 5:
-                gpus.append(
-                    GPUMemory(
-                        kind="cuda",
-                        index=int(parts[0]),
-                        name=parts[1],
-                        total_bytes=int(parts[2]) * 1024 * 1024,  # MiB to bytes
-                        used_bytes=int(parts[3]) * 1024 * 1024,
-                    )
-                )
-        return gpus
-    except ValueError:
-        return []
+    gpus: list[GPUMemory] = []
+    for line in out.strip().split("\n"):
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 5 or not parts[0].isdigit():
+            continue
+        index, name, memory = int(parts[0]), parts[1], parts[2:5]
+        if memory == _UNIFIED_MEMORY_FIELDS:
+            total, used = _machine_memory_bytes(), get_gpu_memory_used_physical(index)
+        elif all(field.isdigit() for field in memory[:2]):
+            total, used = (int(field) * 1024 * 1024 for field in memory[:2])  # MiB to bytes
+        else:
+            continue
+        gpus.append(GPUMemory(kind="cuda", index=index, name=name, total_bytes=total, used_bytes=used))
+    return gpus
 
 
 def _cuda_process_memory() -> list[dict[str, int | str]]:

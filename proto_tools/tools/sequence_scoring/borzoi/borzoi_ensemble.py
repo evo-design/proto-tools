@@ -239,6 +239,7 @@ def example_input() -> Any:
     output_class=BorzoiEnsembleOutput,
     description="Regulatory activity prediction using all 4 Borzoi replicates",
     uses_gpu=True,
+    gpu_only=True,
     example_input=example_input,
     iterable_input_fields=["sequences"],
     iterable_output_field="results",

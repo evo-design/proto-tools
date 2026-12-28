@@ -21,11 +21,11 @@ URLS = {
     ("Linux", "arm64"): f"{_BASE_URL}/minced.jar",
 }
 
-# Shell wrapper that invokes the JAR via java.
+# Runs the JAR with the env's own Java, by the path conda-forge's openjdk has on Linux and macOS (only Linux links it into bin/).
 _WRAPPER_SCRIPT = """\
 #!/bin/bash
 DIR="$(cd "$(dirname "$0")" && pwd)"
-exec java -jar "$DIR/minced.jar" "$@"
+exec "$DIR/../lib/jvm/bin/java" -jar "$DIR/minced.jar" "$@"
 """
 
 

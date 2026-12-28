@@ -18,9 +18,14 @@ import pathlib
 import sys
 
 import numpy as np
-from mol.data.inference.json_to_feature import SampleDictToFeatures
-from mol.data.msa.msa_featurizer import InferenceMSAFeaturizer
-from mol.data.utils import make_dummy_feature
+from standalone_helpers import export_weights_dir
+
+# Mol-1 binds its CCD assets' root at import, as the worker sets it before loading the runner.
+export_weights_dir("MOL_ROOT_DIR", "mol1")
+
+from mol.data.inference.json_to_feature import SampleDictToFeatures  # noqa: E402
+from mol.data.msa.msa_featurizer import InferenceMSAFeaturizer  # noqa: E402
+from mol.data.utils import make_dummy_feature  # noqa: E402
 
 # Mol-1's residue codes: the twenty amino acids and unknown, RNA and DNA (21 to 30), then gap (31).
 _LETTERS = "ARNDCQEGHILKMFPSTWYVX" + "?" * 10 + "-"

@@ -144,15 +144,6 @@ def test_borzoi_gradient_dispatch_contract(monkeypatch):
         result.results[0].compose()
 
 
-def test_borzoi_gradient_rejects_flash_attention_on_cpu():
-    """The human model needs CUDA for FlashAttention; fail before dispatching."""
-    with pytest.raises(ValueError, match="Must run on GPU"):
-        run_borzoi_gradient(
-            BorzoiGradientInput(inputs=_candidate()),
-            BorzoiGradientConfig(species="human", device="cpu"),
-        )
-
-
 # ── Integration ───────────────────────────────────────────────────────────────
 
 

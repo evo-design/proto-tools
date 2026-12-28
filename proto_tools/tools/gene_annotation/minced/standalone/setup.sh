@@ -7,7 +7,7 @@ echo "Setting up MinCED standalone environment..."
 echo "Installing Python dependencies..."
 uv pip install -r requirements.txt
 
-# minced is a Java wrapper script that exec's `java -jar minced.jar`.
+# minced is a wrapper script that runs minced.jar with this env's Java.
 "$MAMBA_BIN" install -p "$VENV_PATH" -c conda-forge -y openjdk
 
 echo "Downloading MinCED..."

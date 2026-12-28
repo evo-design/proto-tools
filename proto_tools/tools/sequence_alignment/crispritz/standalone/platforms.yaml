@@ -1,2 +1,4 @@
 linux-x86_64:
 linux-aarch64:
+darwin-arm64:
+  incompatible: Compiles with -fopenmp, which Apple's clang++ rejects.

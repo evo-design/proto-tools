@@ -307,6 +307,7 @@ def example_input() -> Any:
     output_class=BorzoiOutput,
     description="Regulatory activity prediction using a single Borzoi replicate",
     uses_gpu=True,
+    gpu_only=True,
     example_input=example_input,
     iterable_input_fields=["sequences"],
     iterable_output_field="results",
@@ -327,8 +328,6 @@ def run_borzoi(inputs: BorzoiInput, config: BorzoiConfig, instance: Any = None) 
             result per input sequence.
     """
     use_flash_attn = config.species == "human"
-    if use_flash_attn and not config.device.startswith("cuda"):
-        raise ValueError("Must run on GPU to use FlashAttention with Borzoi")
 
     logger.debug("Using local venv for Borzoi prediction")
 

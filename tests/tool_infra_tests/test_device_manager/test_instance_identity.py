@@ -11,7 +11,7 @@ _TOOLKIT = "mock_pytorch_tool"
 
 @pytest.fixture
 def exclusive_1gpu_manager(monkeypatch):
-    """A fresh DeviceManager on one GPU in Exclusive_Process mode, as on Sherlock."""
+    """A fresh DeviceManager on one GPU in Exclusive_Process mode, as a shared cluster sets it."""
     install_fake_gpus(monkeypatch, 1, exclusive=True)
     DeviceManager.reset_instance()
     yield DeviceManager.get_instance()

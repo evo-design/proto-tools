@@ -220,6 +220,16 @@ Rules that affect behavior:
 - A service URL override (`PAPERCLIP_BASE_URL`, `GI_BASE_URL`) is an
   environment variable read where the request is built. It is never a
   `ConfigField` and never a credential.
+- Never hardcode absolute paths in code, tests, or configuration, or rely on
+  dependencies that default to machine-specific paths.
+  - Use `resolve_weights_dir` or `require_weights_dir` and `PROTO_MODEL_CACHE`
+    to locate managed data.
+  - Use the `tmp_path` fixture for temporary files in tests.
+  - Explicitly configure data directories for third-party packages that
+    default to `$HOME`.
+  - When a test imports a reference package directly, replicate the worker's
+    environment and path configuration to prevent the package from silently
+    reading from an unintended location.
 
 ## Runtime API
 
@@ -238,6 +248,13 @@ patterns. Registry list methods return `ToolSpec` objects; use `spec.key` when c
 Generated reference pages come from Python docstrings, Pydantic field
 descriptions, toolkit READMEs, notebooks, and metadata files. Update those
 sources rather than generated docs.
+
+Never name a specific machine. Classes of hardware, platform and storage are
+fine, such as `linux-aarch64`, a unified-memory GPU, a DGX Spark or a parallel
+filesystem. The names of individual hosts and clusters, and the paths peculiar to
+them, are not. The same goes for the figures one run on one machine produced: a
+reader cannot act on where we happened to measure something, and the measurement
+belongs in the pull request or the findings that record it.
 
 To keep a developer-only region of a published Markdown source (toolkit
 `README.md`, `notes/storage.md`) off the docs site, wrap it in

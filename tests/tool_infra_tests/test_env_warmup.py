@@ -50,7 +50,7 @@ def faults(monkeypatch):
 
 @pytest.mark.parametrize(("throughput", "expected"), [(_SLOW, _BIG), (_FAST, 0)])
 def test_only_slow_page_faults_are_worth_a_pre_read(tmp_path, faults, throughput, expected):
-    """Lustre-slow faults are read ahead; on a fast filesystem the lazy path is already cheaper."""
+    """Network-slow faults are read ahead; on a fast filesystem the lazy path is already cheaper."""
     faults(throughput)
     assert warm_environment(_env_with_libraries(tmp_path, libbig=_BIG), "hash") == expected
 
@@ -189,7 +189,7 @@ def test_a_worker_that_waited_for_the_lock_finds_the_weights_cached(tmp_path, mo
     import fcntl
     import threading
 
-    probed = faults(_SLOW)
+    faults(_SLOW)
     cached = threading.Event()
     monkeypatch.setattr(page_cache, "_resident_fraction", lambda residency: 0.95 if cached.is_set() else 0.0)
     snapshot = _snapshot(tmp_path)
@@ -203,12 +203,17 @@ def test_a_worker_that_waited_for_the_lock_finds_the_weights_cached(tmp_path, mo
         cached.set()  # the first worker's read filled the page cache
     waiter.join(timeout=5)
     assert result == [0]
-    assert probed == []
 
 
 def test_weights_larger_than_available_memory_are_not_read(tmp_path, monkeypatch, faults):
     """A pre-read bigger than memory would evict its own first pages before the load reaches them."""
-    probed = faults(_SLOW)
+    faults(_SLOW)
     monkeypatch.setattr(page_cache, "_available_memory", lambda: _BIG // 2)
     assert warm_weights(_snapshot(tmp_path), name="progen2-small") == 0
+
+
+def test_uncached_weights_are_read_whatever_a_fault_probe_would_report(tmp_path, faults):
+    """A checkpoint load faults in tensor order, not file order, so a sequential probe says nothing about it."""
+    probed = faults(_FAST)
+    assert warm_weights(_snapshot(tmp_path), name="progen2-small") == _BIG
     assert probed == []

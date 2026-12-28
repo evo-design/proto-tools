@@ -64,7 +64,7 @@ proto_sha256() {
 # Run <command> (a program or shell function) while holding an exclusive flock on
 # <lock_file>, so setup scripts that share a model cache take turns on a download
 # instead of writing the same files at once. This works across processes and, on
-# the shared filesystems tested (Lustre $SCRATCH and Oak, NFS $HOME), across
+# the shared filesystems tested (parallel and NFS), across
 # nodes. Returns <command>'s exit status.
 #
 # Waiting for another holder:

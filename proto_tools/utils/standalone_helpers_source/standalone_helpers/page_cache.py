@@ -1,23 +1,13 @@
 """Pre-read files into the page cache when page faults on their filesystem are slow.
 
 ``import torch`` memory-maps an environment's ``.so`` files, and ``from_pretrained`` memory-maps
-safetensors checkpoints, rather than reading them, so the bytes arrive as page faults. Where
-those faults are slow, a 4 GB environment or checkpoint takes minutes to load. Measured as
-sequential mmap page faults over a cold stretch of ``libtorch_cuda.so``:
-
-=========================  ==================
-storage                    fault throughput
-=========================  ==================
-Lustre                     0.3 - 2.9 MB/s
-WekaFS                     170 - 620 MB/s
-local ext4                 ~2,200 MB/s
-already in the page cache  ~15,000 MB/s
-=========================  ==================
-
-On Lustre a plain sequential read of the same files runs at ~1.3 GB/s, and it fills the same
-page cache the faults would. Pre-reading 5.4 GB took 5 seconds and moved a worker that had
-been stalled for 27 minutes straight into compute. On WekaFS the same pre-read costs 6-8
-seconds to save about one. Two measurements decide whether a pre-read is useful.
+safetensors checkpoints, rather than reading them, so the bytes arrive as page faults. On a
+network filesystem a fault can cost a round trip, and a few GB of environment or checkpoint then
+takes minutes to load. A plain sequential read of the same files can be orders of magnitude
+faster and fills the same page cache the faults would, so reading them first turns a long stall
+into a short read. Where faults are already fast, that read costs about what the load would have
+spent on them anyway. Two measurements decide whether a pre-read of an env's libraries is
+useful. Checkpoints take only the first.
 
 * Are the files already cached? :func:`_resident_fraction` asks the kernel with ``mincore``,
   which reads nothing. At ``_WARM_FRACTION`` or more of their bytes resident, warm-up stops
@@ -29,6 +19,12 @@ seconds to save about one. Two measurements decide whether a pre-read is useful.
   another env sharing it by hardlink may have cached, and times that file's longest stretch
   of uncached pages. Reusing a window touched by an earlier probe would measure
   cached reads and incorrectly classify a cold file as fast.
+* :func:`warm_weights` skips the probe and reads any checkpoint that is not already cached. A
+  checkpoint load walks tensors in conversion order, not file order, so its page faults are
+  effectively random, while the probe times sequential ones. Where readahead makes sequential
+  faults fast, the probe reports a fast filesystem and the load still crawls, so for a
+  checkpoint the measurement cannot be trusted. Where faults really are fast, the read costs
+  about what the load would have spent on them.
 * Reading is bounded by a wall-clock deadline and a concurrency cap, and failures are caught so
   an unsuccessful warm-up does not prevent a run.
 
@@ -54,8 +50,8 @@ logger = get_logger(__name__)
 #: checkpoint shards are nearly all of the bytes, and opening hundreds of small files is overhead.
 MIN_INTERESTING_BYTES = 16 * 2**20
 
-#: Warm when page faults run slower than this. Lustre measures at most 2.9 MB/s and WekaFS at
-#: least 170 MB/s, so this sits a factor of five or more from both.
+#: Warm when page faults run slower than this. The slow network filesystems measured fall well
+#: below it and the fast ones well above, so neither class sits near the line.
 _SLOW_FAULT_BYTES_PER_SECOND = 32 * 2**20
 
 #: Treat files as warm when at least this share of their bytes is resident.
@@ -194,17 +190,19 @@ def _read_whole(path: Path, deadline: float) -> int:
     return total
 
 
-def warm_files(files: list[Path], label: str, deadline: float) -> int:
+def warm_files(files: list[Path], label: str, deadline: float, *, probe: bool = True) -> int:
     """Pre-read ``files`` into the page cache, where that is worth doing, and return the bytes read.
 
-    Does nothing, and returns ``0``, when the files are already mostly in the page cache or
-    page faults are fast. Set ``PROTO_WARM_ENV`` to ``1`` or ``0`` to force or skip warm-up
-    without taking either measurement. Failures are caught and read nothing.
+    Does nothing, and returns ``0``, when the files are already mostly in the page cache or,
+    with ``probe``, page faults are fast. Set ``PROTO_WARM_ENV`` to ``1`` or ``0`` to force or
+    skip warm-up without taking either measurement. Failures are caught and read nothing.
 
     Args:
         files (list[Path]): Large files to warm, largest first.
         label (str): Names what is being warmed in the log line.
         deadline (float): ``time.monotonic()`` value after which reading stops.
+        probe (bool): Read only when sequential page faults measure slow. Pass ``False`` for
+            files whose reader faults them in some other order, as a checkpoint load does.
 
     Returns:
         int: Bytes read into the page cache, or ``0`` when warm-up was skipped or failed.
@@ -220,17 +218,20 @@ def warm_files(files: list[Path], label: str, deadline: float) -> int:
             if resident >= _WARM_FRACTION:
                 logger.debug("warm-up: %.0f%% of %s is already cached, skipping", resident * 100, label)
                 return 0
-            if residency is None:
-                probed, pages = files[0], None
+            if not probe:
+                logger.info("Pre-reading %s", label)
             else:
-                probed = max(files, key=lambda path: sum(not page & 1 for page in residency[path]))
-                pages = residency[probed]
-            # Measure uncached reads before paying for a full warm-up.
-            throughput = _fault_throughput(probed, pages)
-            if throughput >= _SLOW_FAULT_BYTES_PER_SECOND:
-                logger.debug("warm-up: page faults in %s run at %.0f MB/s, skipping", label, throughput / 2**20)
-                return 0
-            logger.info("Pre-reading %s: page faults on its filesystem run at %.1f MB/s", label, throughput / 2**20)
+                if residency is None:
+                    probed, pages = files[0], None
+                else:
+                    probed = max(files, key=lambda path: sum(not page & 1 for page in residency[path]))
+                    pages = residency[probed]
+                # Measure uncached reads before paying for a full warm-up.
+                throughput = _fault_throughput(probed, pages)
+                if throughput >= _SLOW_FAULT_BYTES_PER_SECOND:
+                    logger.debug("warm-up: page faults in %s run at %.0f MB/s, skipping", label, throughput / 2**20)
+                    return 0
+                logger.info("Pre-reading %s: page faults on its filesystem run at %.1f MB/s", label, throughput / 2**20)
 
         with ThreadPoolExecutor(max_workers=_READERS) as pool:
             total = sum(pool.map(lambda path: _read_whole(path, deadline), files))
@@ -317,7 +318,7 @@ def warm_weights(*paths: str | os.PathLike[str], name: str, budget_seconds: floa
                 except OSError as error:  # some network filesystems refuse flock; warm without it
                     logger.debug("warm-up: could not lock %s: %s", files[0], error)
                     break
-            return warm_files(files, label, deadline)
+            return warm_files(files, label, deadline, probe=False)
     except Exception as error:  # an optimization must never break a run
         logger.debug("warm-up: skipped the weights after an unexpected error: %s", error)
         return 0

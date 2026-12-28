@@ -4,6 +4,7 @@ import gc
 import json
 import logging
 import sys
+import time
 from typing import Any
 
 import objective  # type: ignore[import-not-found]  # sibling module, resolved inside the tool env
@@ -16,6 +17,7 @@ from standalone_helpers import (
     report_msa_rows_loaded,
     serialize_output,
     set_torch_seed,
+    warm_weights,
 )
 
 logger = get_logger(__name__)
@@ -156,23 +158,41 @@ class ESMFold2Model:
         if verbose:
             logger.info(f"Loading ESMFold2 model: {repo} on {device}")
 
+        started = time.monotonic()
         try:
+            from esm.models.hub import resolve_model_dir
+
+            # from_pretrained memory-maps the safetensors, so on a slow filesystem the bytes
+            # arrive as page faults and the load can stall for far longer than a sequential read
+            # of the same files. Resolve the snapshot first so it can be pre-read; warm_weights
+            # decides whether that is worth doing and leaves cached files alone.
+            local_dir = resolve_model_dir(repo)
+            warm_started = time.monotonic()
+            warmed = warm_weights(local_dir, name=repo)
+            warm_seconds = time.monotonic() - warm_started
             if self.model_checkpoint in EXPERIMENTAL_CHECKPOINTS:
                 from esm.models.esmfold2.experimental import EsmFold2ExperimentalModel
-                from esm.models.hub import resolve_model_dir
 
                 # These load their ESM C encoder from a separate repo, kept in the esmc toolkit's
                 # cache so the 6B backbone is stored once. They also carry a pair-representation
                 # dropout that can be held on during inference; 0.0 keeps a fold deterministic.
-                model = EsmFold2ExperimentalModel.from_pretrained(repo, load_esmc=False)
+                model = EsmFold2ExperimentalModel.from_pretrained(local_dir, load_esmc=False)
                 if model.esmc is None:
-                    model.load_esmc(resolve_model_dir(model.config.esmc_id, cache_dir=self.esmc_cache_dir))
+                    esmc_dir = resolve_model_dir(model.config.esmc_id, cache_dir=self.esmc_cache_dir)
+                    warm_started = time.monotonic()
+                    warmed += warm_weights(esmc_dir, name=model.config.esmc_id)
+                    warm_seconds += time.monotonic() - warm_started
+                    model.load_esmc(esmc_dir)
                 model.configure_lm_dropout(self.lm_dropout, force_lm_dropout_during_inference=bool(self.lm_dropout))
                 self.model = model.to(device=device).eval().requires_grad_(False)
             else:
-                self.model = EsmFold2Model.from_pretrained(repo, device=device).eval()
+                self.model = EsmFold2Model.from_pretrained(local_dir, device=device).eval()
         except OSError as e:
             raise RuntimeError(f"esmfold2: HF weight load from {repo!r} failed: {e}") from e
+        logger.info(
+            f"Loaded {repo} in {time.monotonic() - started:.1f}s, "
+            f"{warm_seconds:.1f}s of it pre-reading {warmed / 2**30:.1f} GB into the page cache"
+        )
 
         # The folding path's input builder is only exercised on the production heads; the
         # experimental ones are reached solely through the inversion tools, which featurize

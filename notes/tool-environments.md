@@ -261,7 +261,9 @@ This works whether proto-tools is run from a clone or pip-installed, editable or
 
 Proto-tools writes `register_envs: false` to `PROTO_HOME/.micromamba/condarc` so micromamba-managed tool environments do not appear in the user's global `conda env list`. During micromamba setup, `ToolInstance` also removes existing registry entries under the current `PROTO_HOME/proto_tool_envs/` and `PROTO_HOME/.foundation_env/` roots from `~/.conda/environments.txt`. Unrelated conda environments are left untouched.
 
-`setup.sh` gets `MAMBA_ROOT_PREFIX=PROTO_HOME/.micromamba` beside `MAMBA_BIN`, so its own `$MAMBA_BIN create` calls (a CUDA toolkit, a `--platform` prefix) use the same root as the env itself. Their packages come from the one package cache beside the envs, hardlinked rather than copied, the archive cleanup after a build covers them, and the `register_envs: false` setting applies to them. Without it they fall back to the user's default micromamba root, which may sit on another filesystem. Do not set `MAMBA_ROOT_PREFIX` in `setup.sh`.
+On macOS the same file also sets `always_copy: true`, so micromamba copies packages into each env instead of hardlinking them. The macOS loader can resolve a hardlinked program to its path in the package cache, where the libraries it finds through `@loader_path` do not exist. The program then fails to start with `Library not loaded`, and only on some runs.
+
+`setup.sh` gets `MAMBA_ROOT_PREFIX=PROTO_HOME/.micromamba` beside `MAMBA_BIN`, so its own `$MAMBA_BIN create` calls (a CUDA toolkit, a `--platform` prefix) use the same root as the env itself. Their packages come from the one package cache beside the envs, hardlinked rather than copied (except on macOS), the archive cleanup after a build covers them, and the `register_envs: false` setting applies to them. Without it they fall back to the user's default micromamba root, which may sit on another filesystem. Do not set `MAMBA_ROOT_PREFIX` in `setup.sh`.
 
 ## Architecture and `--platform` Forcing
 

@@ -661,6 +661,66 @@ def test_gpu_memory_used_reads_the_one_device_the_string_names(monkeypatch, devi
     assert DeviceManager.__new__(DeviceManager).get_gpu_memory_used(device_id) == used
 
 
+def _fake_nvidia_smi(monkeypatch, memory_used: str, process_rows: dict[str, str]) -> list[tuple[str, ...]]:
+    """Answer memory.used with *memory_used* and a per-GPU compute-apps query with *process_rows*[--id]."""
+    asked: list[tuple[str, ...]] = []
+
+    def query(*args: str) -> str:
+        asked.append(args)
+        gpu = args[0].removeprefix("--id=")
+        return memory_used if "--query-gpu=memory.used" in args else process_rows.get(gpu, "")
+
+    monkeypatch.setattr(device, "_run_nvidia_smi_query", query)
+    return asked
+
+
+@pytest.mark.parametrize(
+    ("memory_used", "process_rows", "expected_mib"),
+    [
+        ("12000\n", {"1": "4334\n236\n"}, 12000),  # a discrete GPU reports memory.used
+        ("[N/A]\n", {"1": "4334\n236\n", "0": "9999\n"}, 4570),  # unified memory: that GPU's processes
+        ("[N/A]\n", {"1": ""}, 0),  # unified memory with no compute process
+        ("[N/A]\n", {"1": "[N/A]\n"}, 0),  # neither reading parses: unchanged, 0
+    ],
+)
+def test_gpu_memory_used_physical_sums_processes_on_unified_memory(
+    monkeypatch, memory_used, process_rows, expected_mib
+):
+    """A unified-memory GPU (GB10, DGX Spark) reports memory.used as ``[N/A]`` and nvidia-smi still exits 0.
+
+    So the failure looks like a successful read of nothing; that GPU's compute processes give its use instead.
+    """
+    asked = _fake_nvidia_smi(monkeypatch, memory_used, process_rows)
+    assert device.get_gpu_memory_used_physical(1) == expected_mib * 2**20
+    if memory_used.strip().isdigit():
+        assert asked == [asked[0]]  # a discrete GPU never asks for its processes
+
+
+def test_cuda_memory_info_keeps_a_unified_gpu_and_drops_only_an_unreadable_one(monkeypatch):
+    """GB10 reports ``[N/A]`` for memory.total, used and free; it keeps its entry with the machine's memory.
+
+    Only that signature means unified memory. A discrete GPU whose fields are garbage for any other
+    reason is left out rather than given the machine's RAM, and it takes no other GPU with it.
+    """
+    rows = "\n".join(
+        [
+            "0, NVIDIA H100 80GB HBM3, 81559, 1200, 80359",
+            "1, NVIDIA GB10, [N/A], [N/A], [N/A]",
+            "2, NVIDIA H100 80GB HBM3, 81559, ERR!, 80359",
+        ]
+    )
+    monkeypatch.setattr(device, "_run_nvidia_smi_query", lambda *_args: rows)
+    monkeypatch.setattr(device, "get_gpu_memory_used_physical", lambda index: (index + 4) * 2**30)
+    monkeypatch.setattr(device, "_machine_memory_bytes", lambda: 128 * 2**30)
+
+    gpus = device._cuda_memory_info()
+    assert [(g.index, g.name, g.total_bytes, g.used_bytes) for g in gpus] == [
+        (0, "NVIDIA H100 80GB HBM3", 81559 * 2**20, 1200 * 2**20),
+        (1, "NVIDIA GB10", 128 * 2**30, 5 * 2**30),
+    ]
+    assert gpus[1].free_bytes == 123 * 2**30
+
+
 def test_cuda_inventory_asks_nothing_on_macos(monkeypatch):
     """On macOS, which has no NVIDIA driver, the cuda probe reports no GPU without running nvidia-smi or libcuda."""
 

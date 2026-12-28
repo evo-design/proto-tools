@@ -1,18 +1,18 @@
 {
   "repository": "evo-design/colabfold-binaries",
-  "version": "0.3.2",
-  "tag": "v0.3.2",
-  "colabfold_binaries_commit": "83c351dc87247da9bd638f7da7f237b72463f279",
+  "version": "0.3.3",
+  "tag": "v0.3.3",
+  "colabfold_binaries_commit": "5961a01b99be3aab871730b187a8de5ff26cb659",
   "assets": {
     "linux-x86_64": {
-      "cu126": {"name": "colabfold_binaries-0.3.2-cu126-linux-x86_64.tar.gz", "sha256": "40843acad3e02747c559b6e8d720ae250bb84024b873b802a0398f3a929a475a"},
-      "cu128": {"name": "colabfold_binaries-0.3.2-cu128-linux-x86_64.tar.gz", "sha256": "b11d9742cbb0373a77958136d4653206e33f023a721d10f9e517c4a04d31c1b5"}
+      "cu126": {"name": "colabfold_binaries-0.3.3-cu126-linux-x86_64.tar.gz", "sha256": "820561b33cc96c44a88332cb539e82e8d9af4146ba635f71acd3846e6e3abc14"},
+      "cu128": {"name": "colabfold_binaries-0.3.3-cu128-linux-x86_64.tar.gz", "sha256": "30021b2ca5331681579fe1bc8cd70328ace10e99ced3367572a73dfbfe2e0756"}
     },
     "linux-aarch64": {
-      "cu128": {"name": "colabfold_binaries-0.3.2-cu128-linux-aarch64.tar.gz", "sha256": "606aa794e644d79af98632959a42a1faf1af39461b6d90aa98fe8cec78007836"}
+      "cu128": {"name": "colabfold_binaries-0.3.3-cu128-linux-aarch64.tar.gz", "sha256": "6e8b12de55b4adfefe5e0576e2988cd203191c8799508354e9b22abead554794"}
     },
     "darwin-arm64": {
-      "metal": {"name": "colabfold_binaries-0.3.2-metal-darwin-arm64.tar.gz", "sha256": "edacb47a22456c8730f29f37fa8f697f5fdc2b0a16a944a8698852e5d6b64d63"}
+      "metal": {"name": "colabfold_binaries-0.3.3-metal-darwin-arm64.tar.gz", "sha256": "c188f03b795fcd3f4ac6e1df4cbf069e5ed6e04ca601787da51a51b8f423aebe"}
     }
   }
 }

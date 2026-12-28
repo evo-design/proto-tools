@@ -40,7 +40,7 @@ newly fetched genome assemblies without maintaining a bundled database.
 <tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
 <tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
 <tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
-<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">✗</td><td>Compiles with -fopenmp, which Apple&#x27;s clang++ rejects.</td></tr>
 </table>
 
 – not yet tested on this platform. ✗ incompatible with this platform.
