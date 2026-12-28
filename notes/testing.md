@@ -47,6 +47,12 @@ A `uses_gpu` test runs on whichever GPU kind the machine has (cuda or mps), so i
 
 A `uses_gpu` test without a kind skips when its setup or call raises a backend refusal (found with `find_backend_error`) that only says its kinds are not visible here, such as a cuda-only tool on a Mac. Any other refusal fails, including one on a visible kind. A pinned test never skips this way.
 
+A `uses_env` or `uses_gpu` test, pinned or not, also skips when a backend's own hardware check refuses (`BackendHardwareError`), such as a driver too old for the backend. Each backend is judged on its own: the test skips when every backend refused for one of these reasons, so one refusing the hardware and another an invisible kind still skips. A call that leaves `device` unset retries on cpu when the GPU refuses it; when the backend has no cpu entry, that retry is judged by the GPU refusal it came from. A refusal of the config's settings (`IncompatibleConfigSettingError`) always fails.
+
+## Environment reports
+
+`--env-report` runs one smoke test per toolkit and backend with its own environment: `reference` for `standalone/`, and each backend with a `standalone_<backend>/` folder. Each test pins its backend and runs the example of a tool whose config lists it, the one needing the fewest GPUs. A backend this machine cannot run shows as a skipped row with the reason. The report has one row per tool and backend, and a `-k` run merges its rows into the existing report by both. Select with `-k` on the test ID, `{tool_key}-{backend}`, as in `-k mock-mps-tool` or `-k mock_metal`.
+
 ## Unverified platforms
 
 The suite sets `PROTO_STRICT_PLATFORMS=1` for `uses_env` tests (every `uses_gpu` test is one), so a tool env on a platform its `platforms.yaml` does not list raises `UnverifiedPlatformWarning` before it builds (see "Verified platforms" in `notes/tool-environments.md`). Subprocess and CLI calls inherit it. Such a test skips with the warning's message. Other tests never build an env, so for them it stays a log line or a warning. `--try-unverified-platforms` (implied by `--env-report`) leaves the variable unset, so the message is logged and the build proceeds. Use it to verify a toolkit before adding the platform to its `platforms.yaml`.

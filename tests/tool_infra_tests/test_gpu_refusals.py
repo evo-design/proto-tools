@@ -1,4 +1,4 @@
-"""Tests for how ``uses_gpu`` reads its kind and the auto-skip on refusals for invisible GPU kinds and unverified platforms."""
+"""Tests for how ``uses_gpu`` reads its kind and the auto-skip on refusals for invisible GPU kinds, hardware and unverified platforms."""
 
 import types
 
@@ -11,7 +11,13 @@ _REASON = "backend 'reference' runs on cuda, and device='gpu' needs a GPU, but n
 _INNER_TESTS = f'''
 import pytest
 
-from proto_tools.backends import IncompatibleDeviceError, NoCompatibleBackendError, NoVisibleDeviceError
+from proto_tools.backends import (
+    BackendHardwareError,
+    IncompatibleConfigSettingError,
+    IncompatibleDeviceError,
+    NoCompatibleBackendError,
+    NoVisibleDeviceError,
+)
 from proto_tools.utils.platforms import UnverifiedPlatformWarning
 from tests._gpu_mocks import install_fake_gpus
 
@@ -74,13 +80,66 @@ def test_unverified_platform():
 
 def test_unverified_platform_unmarked():
     raise UnverifiedPlatformWarning("mock is verified on linux-x86_64; this machine is darwin-arm64")
+
+
+@pytest.mark.uses_env
+def test_hardware_refusal():
+    raise BackendHardwareError("t", "mock_metal", "it needs an Apple silicon Mac, and this is linux-x86_64")
+
+
+@pytest.mark.uses_gpu(kind="cuda")
+def test_hardware_refusal_kind_pinned():
+    raise BackendHardwareError("t", "colabfold", "the NVIDIA driver is 535, and colabfold needs 560 or newer")
+
+
+def test_hardware_refusal_unmarked():
+    raise BackendHardwareError("t", "mock_metal", "it needs an Apple silicon Mac, and this is linux-x86_64")
+
+
+@pytest.mark.uses_env
+def test_setting_refusal():
+    raise IncompatibleConfigSettingError("t", "mock_metal", "precision='fp64' is not implemented for backend 'mock_metal'")
+
+
+def _mixed_refusal():
+    old_macos = BackendHardwareError("t", "mock_metal", "it needs macOS 13, and this is macOS 12")
+    return NoCompatibleBackendError("t", {{**_refusal().errors, "mock_metal": old_macos}})
+
+
+@pytest.mark.uses_gpu
+def test_mixed_refusal(monkeypatch):
+    install_fake_gpus(monkeypatch, 0)
+    raise _mixed_refusal()
+
+
+@pytest.mark.uses_gpu(kind="cuda")
+def test_mixed_refusal_kind_pinned(monkeypatch):
+    install_fake_gpus(monkeypatch, 0)
+    raise _mixed_refusal()
+
+
+def _cpu_retry_refused(gpu_refusal):
+    try:
+        raise gpu_refusal
+    except Exception as exc:
+        raise IncompatibleDeviceError("t", "mock_metal", "backend 'mock_metal' runs on mps, not cpu", device="cpu") from exc
+
+
+@pytest.mark.uses_gpu
+def test_cpu_fallback_after_hardware_refusal():
+    _cpu_retry_refused(BackendHardwareError("t", "mock_metal", "it needs macOS 13, and this is macOS 12"))
+
+
+@pytest.mark.uses_gpu
+def test_cpu_fallback_after_setting_refusal():
+    _cpu_retry_refused(IncompatibleConfigSettingError("t", "mock_metal", "precision='fp64' is not implemented"))
 '''
 
 
 def test_skips_only_refusals_of_this_machine(pytester: pytest.Pytester) -> None:
     pytester.makepyfile(test_inner=_INNER_TESTS)
     result = pytester.runpytest("-p", "tests._gpu_refusals", "-p", "no:randomly", "-v")
-    result.assert_outcomes(skipped=4, failed=5)
+    result.assert_outcomes(skipped=8, failed=9)
     result.stdout.fnmatch_lines_random(
         [
             "*test_invisible_kind SKIPPED*",
@@ -92,6 +151,14 @@ def test_skips_only_refusals_of_this_machine(pytester: pytest.Pytester) -> None:
             "*test_unmarked FAILED*",
             "*test_unverified_platform SKIPPED*",
             "*test_unverified_platform_unmarked FAILED*",
+            "*test_hardware_refusal SKIPPED*",
+            "*test_hardware_refusal_kind_pinned SKIPPED*",
+            "*test_hardware_refusal_unmarked FAILED*",
+            "*test_setting_refusal FAILED*",
+            "*test_mixed_refusal SKIPPED*",
+            "*test_mixed_refusal_kind_pinned FAILED*",
+            "*test_cpu_fallback_after_hardware_refusal SKIPPED*",
+            "*test_cpu_fallback_after_setting_refusal FAILED*",
         ]
     )
 

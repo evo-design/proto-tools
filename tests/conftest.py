@@ -8,9 +8,10 @@ Supports the same CLI options and markers as the main proto-language tests:
   --ext        Include extensive combinatorial tests (e.g., every tool x device). Long form: --extensive
   --skip-ci    Skip tests marked skip_ci (mimics CI)
   --no-log-console  Disable console logging during tests
-  --env-report[=PATH]  DELETE built tool envs, rebuild them, and generate a
-                       compatibility report (combine with -k to rebuild only
-                       specific tools). Prompts before deleting.
+  --env-report[=PATH]  DELETE built tool envs, rebuild them for every backend
+                       with its own env, and generate a compatibility report
+                       (combine with -k to rebuild only specific tools or
+                       backends). Prompts before deleting.
   -Y, --yes    Skip the --env-report confirmation prompt (-y is reserved by pytest)
 """
 
@@ -39,6 +40,7 @@ import pytest
 # These are NOT exported via tools/__init__.py and are invisible outside tests.
 import proto_tools.tools.testing  # noqa: F401
 from proto_tools import setup_logging
+from proto_tools.backends import REFERENCE
 from proto_tools.tools.tool_registry import ToolRegistry
 from proto_tools.utils.standalone_helpers_source.standalone_helpers.vocabulary import (
     AMINO_ACIDS_LIST,
@@ -147,6 +149,13 @@ def _all_subclasses(cls: type) -> set[type]:
 # ============================================================================
 # Environment Report Collector
 # ============================================================================
+def skip_reason(longrepr: object) -> str | None:
+    """Return a skip's message without the ``(path, line, "Skipped: ...")`` wrapping pytest gives it."""
+    if isinstance(longrepr, tuple) and len(longrepr) == 3:
+        return str(longrepr[2]).removeprefix("Skipped: ")
+    return str(longrepr) if longrepr else None
+
+
 @dataclass
 class ToolTestResult:
     """Result of a single tool smoke test."""
@@ -162,6 +171,7 @@ class ToolTestResult:
     error_message: str | None
     git_commit: str | None = None
     git_dirty: bool = False
+    backend: str = REFERENCE
 
 
 @dataclass
@@ -171,7 +181,7 @@ class EnvReportCollector:
     output_path: Path | None = None
     results: list[ToolTestResult] = field(default_factory=list)
     _test_start_times: dict[str, float] = field(default_factory=dict)
-    selected_tools: set[str] = field(default_factory=set)
+    selected_tools: set[tuple[str, str]] = field(default_factory=set)
     expected_count: int = 0
     is_filtered: bool = False
 
@@ -190,6 +200,7 @@ class EnvReportCollector:
         error_message: str | None = None,
         tool_key: str | None = None,
         category: str | None = None,
+        backend: str = REFERENCE,
     ) -> None:
         """Record a test result.
 
@@ -197,9 +208,10 @@ class EnvReportCollector:
             nodeid (str): Pytest node ID for the test.
             outcome (str): Test outcome (``"passed"``, ``"failed"``, ``"skipped"``).
             has_gpu_marker (bool): Whether the test is marked with ``uses_gpu``.
-            error_message (str | None): Error message if the test failed.
+            error_message (str | None): Why the test failed or skipped.
             tool_key (str | None): Tool key from the ``include_in_env_report`` marker.
             category (str | None): Tool category from the marker.
+            backend (str): Backend the test pinned, from the marker.
         """
         import time
 
@@ -214,7 +226,7 @@ class EnvReportCollector:
             category = "unknown"
 
         # Determine venv path and status
-        env_path, env_status = self._get_venv_info(tool_key)
+        env_path, env_status = self._get_venv_info(tool_key, backend)
 
         # Capture git state at test time
         from proto_tools.utils.system_info import get_git_info
@@ -234,14 +246,16 @@ class EnvReportCollector:
                 error_message=error_message,
                 git_commit=git_info.get("commit"),
                 git_dirty=git_info.get("dirty", False),
+                backend=backend,
             )
         )
 
-    def _get_venv_info(self, tool_key: str) -> tuple[str | None, str]:
-        """Get venv path and status for a tool.
+    def _get_venv_info(self, tool_key: str, backend: str) -> tuple[str | None, str]:
+        """Get venv path and status for a tool on a backend.
 
         Args:
             tool_key (str): Registry key (e.g., ``"fampnn-sample"``).
+            backend (str): Backend whose environment to look up.
         """
         from proto_tools.utils.tool_instance import ToolInstance
 
@@ -253,7 +267,7 @@ class EnvReportCollector:
         if not spec:
             return None, "not_found"
         try:
-            _, env_name = ToolInstance._resolve_env_def(spec.source_file.parent.name)
+            _, env_name = ToolInstance._resolve_env_def(spec.source_file.parent.name, backend)
         except ValueError:
             return None, "not_found"
 
@@ -330,10 +344,10 @@ class EnvReportCollector:
         # Merge results
         if self.is_filtered:
             existing = self._load_embedded_data(output_path)
-            # Build lookup: new results override by tool_key
-            merged = {r.tool_key: r for r in existing}
+            # Build lookup: new results override by tool and backend
+            merged = {(r.tool_key, r.backend): r for r in existing}
             for r in self.results:
-                merged[r.tool_key] = r
+                merged[(r.tool_key, r.backend)] = r
             all_results = list(merged.values())
         else:
             all_results = self.results
@@ -466,10 +480,10 @@ class EnvReportCollector:
             # Category header with mini badge
             lines.append(f"### {category.replace('_', ' ').title()} ({cat_passed}/{cat_tested})")
             lines.append("")
-            lines.append("| Tool | Requires GPU | Venv Build Succeeded | Duration | Tested At | Status |")
-            lines.append("|------|--------------|----------------------|----------|-----------|--------|")
+            lines.append("| Tool | Backend | Requires GPU | Venv Build Succeeded | Duration | Tested At | Status |")
+            lines.append("|------|---------|--------------|----------------------|----------|-----------|--------|")
 
-            for r in sorted(results, key=lambda x: x.tool_key):
+            for r in sorted(results, key=lambda x: (x.tool_key, x.backend)):
                 # Status emoji
                 if r.status == "passed":
                     status = "✅ Pass"
@@ -500,7 +514,9 @@ class EnvReportCollector:
                 else:
                     commit_tag = "—"
 
-                lines.append(f"| `{r.tool_key}` | {gpu_req} | {venv} | {duration} | {commit_tag} | {status} |")
+                lines.append(
+                    f"| `{r.tool_key}` | `{r.backend}` | {gpu_req} | {venv} | {duration} | {commit_tag} | {status} |"
+                )
 
             lines.append("")
 
@@ -511,7 +527,7 @@ class EnvReportCollector:
             lines.append("")
 
             for r in failures:
-                lines.append(f"### ❌ `{r.tool_key}`")
+                lines.append(f"### ❌ `{r.tool_key}` (`{r.backend}`)")
                 lines.append("")
                 lines.append(f"**Test**: `{r.test_name}`")
                 lines.append("")
@@ -519,6 +535,13 @@ class EnvReportCollector:
                 lines.append(r.error_message)
                 lines.append("```")
                 lines.append("")
+
+        skips = sorted((r for r in all_results if r.status == "skipped"), key=lambda r: (r.tool_key, r.backend))
+        if skips:
+            lines.append("## Skipped")
+            lines.append("")
+            lines.extend(f"- `{r.tool_key}` (`{r.backend}`): {r.error_message or 'no reason given'}" for r in skips)
+            lines.append("")
 
         # Footer
         lines.append("---")
@@ -1020,10 +1043,11 @@ def pytest_addoption(parser):
         default=False,
         help=(
             "DELETES built tool environments and rebuilds them from scratch, then writes a "
-            "platform compatibility report. Without -k this removes ALL of tool_envs/; combine "
-            "with -k to delete only the selected tools' envs (results merge into the existing "
-            "report). Prompts for confirmation unless -y is passed. Optionally specify output "
-            "path: --env-report=path/to/report.md"
+            "platform compatibility report with one row per backend that has its own environment. "
+            "Without -k this removes ALL of tool_envs/; combine with -k to delete only the selected "
+            "tools' and backends' envs (results merge into the existing report). Prompts for "
+            "confirmation unless -y is passed. Optionally specify output path: "
+            "--env-report=path/to/report.md"
         ),
     )
     # pytest reserves lowercase short options for itself ("lowercase shortoptions
@@ -1080,7 +1104,7 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "include_in_env_report: Include test in --env-report. "
-        "Requires kwargs: tool='tool-key', category='category_name'. "
+        "Requires kwargs: tool='tool-key', category='category_name'; optional backend='name' (default reference). "
         "Applied automatically by test_env_report.py parametrize",
     )
 
@@ -1266,10 +1290,12 @@ def pytest_runtest_makereport(item, call):
         # Extract tool name and category from marker if provided
         tool_key = None
         category = None
+        backend = REFERENCE
         marker = item.get_closest_marker("include_in_env_report")
         if marker:
             tool_key = marker.kwargs.get("tool")
             category = marker.kwargs.get("category")
+            backend = marker.kwargs.get("backend", backend)
 
         # Determine outcome
         if report.when == "call":
@@ -1281,7 +1307,7 @@ def pytest_runtest_makereport(item, call):
                 error_msg = str(report.longrepr) if report.longrepr else None
             elif report.skipped:
                 status = "skipped"
-                error_msg = str(report.longrepr) if report.longrepr else None
+                error_msg = skip_reason(report.longrepr)
             else:
                 return
 
@@ -1295,6 +1321,7 @@ def pytest_runtest_makereport(item, call):
                 error_message=error_msg,
                 tool_key=tool_key,
                 category=category,
+                backend=backend,
             )
         elif report.when == "setup" and report.failed:
             # Setup failure
@@ -1305,6 +1332,7 @@ def pytest_runtest_makereport(item, call):
                 error_message=f"Setup failed: {report.longrepr}",
                 tool_key=tool_key,
                 category=category,
+                backend=backend,
             )
         elif report.when == "setup" and report.skipped:
             # Skipped via marker (e.g., insufficient GPUs)
@@ -1312,9 +1340,10 @@ def pytest_runtest_makereport(item, call):
                 item.nodeid,
                 "skipped",
                 has_gpu_marker="uses_gpu" in item.keywords,
-                error_message=str(report.longrepr) if report.longrepr else None,
+                error_message=skip_reason(report.longrepr),
                 tool_key=tool_key,
                 category=category,
+                backend=backend,
             )
 
     # Benchmark report: capture per-tool outcome.
@@ -1809,7 +1838,7 @@ def _env_report_clean_envs(request, setup_test_logging):
         if marker:
             tool = marker.kwargs.get("tool")
             if tool:
-                _env_report_collector.selected_tools.add(tool)
+                _env_report_collector.selected_tools.add((tool, marker.kwargs.get("backend", REFERENCE)))
     _env_report_collector.expected_count = len(_env_report_collector.selected_tools)
 
     logger = logging.getLogger("proto_tools.tests")
@@ -1822,12 +1851,12 @@ def _env_report_clean_envs(request, setup_test_logging):
         # Resolve via ToolInstance so shared-env tools target the right physical
         # env (and naturally dedupe — two siblings of one shared env clean once).
         env_names_to_clean: set[str] = set()
-        for key in _env_report_collector.selected_tools:
+        for key, backend in _env_report_collector.selected_tools:
             spec = ToolRegistry.get(key)
             if not spec:
                 continue
             try:
-                _, env_name = ToolInstance._resolve_env_def(spec.source_file.parent.name)
+                _, env_name = ToolInstance._resolve_env_def(spec.source_file.parent.name, backend)
             except ValueError:
                 continue
             env_names_to_clean.add(env_name)
