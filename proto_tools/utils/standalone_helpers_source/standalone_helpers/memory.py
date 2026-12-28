@@ -1,12 +1,16 @@
-"""GPU memory statistics helpers for standalone scripts.
+"""Memory statistics helpers for standalone scripts.
 
 Provides a unified shape for memory reporting across PyTorch and JAX so
 DeviceManager can query ``get_memory_stats()`` on any tool without
 framework-specific glue.
 """
 
+import os
+import resource
+import sys
 from typing import Any
 
+from .device import device_kind
 from .proto_logging import get_logger
 
 logger = get_logger(__name__)
@@ -16,10 +20,10 @@ JAX_UNTRACKED_MEMORY_REASON = "Active XLA allocator does not track memory stats"
 
 
 def get_pytorch_memory_stats(device: int | str = 0) -> dict[str, Any]:
-    """Helper for PyTorch tools to report GPU memory stats.
+    """Helper for PyTorch tools to report memory stats.
 
     Args:
-        device (int | str): CUDA device index (int) or device string (e.g. "cuda:0")
+        device (int | str): CUDA device index (int) or device string (e.g. ``"cuda:0"``, ``"mps:0"``, ``"cpu"``).
 
     Returns:
         dict[str, Any]: Dict with memory statistics or {"available": False} if not available.
@@ -27,16 +31,33 @@ def get_pytorch_memory_stats(device: int | str = 0) -> dict[str, Any]:
             - available (bool): Whether memory stats are available
             - framework (str): "pytorch"
             - allocated_bytes (int): Currently allocated GPU memory in bytes
-            - reserved_bytes (int): Reserved GPU memory in bytes (PyTorch cache)
-            - max_allocated_bytes (int): Peak allocated memory since program start
+            - reserved_bytes (int): Reserved GPU memory in bytes (PyTorch cache; for mps, what the
+              Metal driver holds for this process)
+            - max_allocated_bytes (int): Peak allocated memory since program start (cuda only;
+              PyTorch keeps no peak for mps)
+            - scope (str): ``"process"`` for cpu. PyTorch tracks no CPU tensor allocations, so
+              ``allocated_bytes`` (Linux only) and ``max_allocated_bytes`` are the worker process's
+              current and peak resident memory, which includes more than tensors
 
     Example:
         >>> stats = get_pytorch_memory_stats(0)
         >>> if stats["available"]:
         ...     print(f"GPU using {stats['allocated_bytes'] / 1e9:.2f} GB")
     """
+    if isinstance(device, str) and device_kind(device) == "cpu":
+        return _process_memory_stats()
     try:
         import torch
+
+        if isinstance(device, str) and device_kind(device) == "mps":
+            if not torch.backends.mps.is_available():
+                return {"available": False, "framework": "pytorch", "reason": "MPS not available"}
+            return {
+                "available": True,
+                "framework": "pytorch",
+                "allocated_bytes": torch.mps.current_allocated_memory(),
+                "reserved_bytes": torch.mps.driver_allocated_memory(),
+            }
 
         if not torch.cuda.is_available():
             return {"available": False, "framework": "pytorch", "reason": "CUDA not available"}
@@ -50,6 +71,25 @@ def get_pytorch_memory_stats(device: int | str = 0) -> dict[str, Any]:
         }
     except Exception as e:
         return {"available": False, "framework": "pytorch", "reason": str(e)}
+
+
+def _process_memory_stats() -> dict[str, Any]:
+    """Report this process's resident memory: the peak everywhere, the current size where /proc has it."""
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    stats: dict[str, Any] = {
+        "available": True,
+        "framework": "pytorch",
+        "scope": "process",
+        "max_allocated_bytes": peak if sys.platform == "darwin" else peak * 1024,  # macOS reports bytes, Linux KiB
+    }
+    try:
+        with open("/proc/self/statm") as statm:
+            stats["allocated_bytes"] = int(statm.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except OSError:
+        pass
+    else:  # Linux updates ru_maxrss lazily, so current RSS can briefly read above it
+        stats["max_allocated_bytes"] = max(stats["max_allocated_bytes"], stats["allocated_bytes"])
+    return stats
 
 
 def get_jax_memory_stats(device_index: int = 0) -> dict[str, Any]:

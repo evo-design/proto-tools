@@ -303,6 +303,26 @@ def get_gpu_info() -> GPUInfo:
         )
 
 
+def get_accelerator_info() -> list[dict[str, Any]]:
+    """Return every accelerator on the machine, of every kind, for display only.
+
+    Covers the whole machine by physical index (nvidia-smi's for cuda) and ignores
+    ``CUDA_VISIBLE_DEVICES`` and ``PROTO_HIDDEN_ACCELERATORS``, so it matches nvidia-smi and Activity
+    Monitor. ``visible_gpus`` says what a call can use, and :func:`get_gpu_info` is the NVIDIA view
+    that picks a tool environment's CUDA build.
+
+    Returns:
+        list[dict[str, Any]]: One ``{"device", "name", "memory_gb"}`` per device, e.g.
+            ``{"device": "mps:0", "name": "Apple M3 Max", "memory_gb": 68.7}``.
+    """
+    from proto_tools.utils.device import get_gpu_memory_info
+
+    return [
+        {"device": f"{gpu.kind}:{gpu.index}", "name": gpu.name, "memory_gb": round(gpu.total_bytes / 1e9, 1)}
+        for gpu in get_gpu_memory_info()
+    ]
+
+
 def _gpu_info_without_nvidia_smi() -> GPUInfo:
     """Report the CUDA driver's GPUs, with the kernel module's driver version and no device details."""
     from proto_tools.utils.device import _cuda_inventory
@@ -781,6 +801,7 @@ def collect_system_info() -> dict[str, Any]:
                 for d in gpu_info.devices
             ],
         },
+        "accelerators": get_accelerator_info(),
         "parent_process_env": {
             "type": parent_env.type,
             "name": parent_env.name,

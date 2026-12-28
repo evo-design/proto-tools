@@ -4,17 +4,15 @@ Tests for device string parsing, gpu resolution, and CUDA_VISIBLE_DEVICES genera
 """
 
 import logging
-import os
 import subprocess
 
 import pytest
 
 from proto_tools.utils import device
 from proto_tools.utils.device import (
-    determine_visible_devices,
-    number_of_visible_gpus,
     parse_device_string,
     resolve_device,
+    visible_gpus,
 )
 from tests._gpu_mocks import fake_gpus, fake_inventory, install_fake_gpus
 
@@ -23,6 +21,8 @@ pytestmark = fake_gpus(8)
 
 _HOST_GPUS = fake_inventory(8)
 _REAL_CUDA_INVENTORY = device._cuda_inventory
+_REAL_MPS_INVENTORY = device._mps_inventory
+_REAL_RUN_TEXT = device._run_text
 
 
 @pytest.mark.parametrize(
@@ -32,7 +32,7 @@ _REAL_CUDA_INVENTORY = device._cuda_inventory
         ("modal", "modal", ["modal"], 1),
         *[
             row
-            for x in ("cuda", "gpu")
+            for x in ("cuda", "mps", "gpu")
             for row in (
                 (x, x, None, 1),
                 (f"{x}x3", x, None, 3),
@@ -46,7 +46,7 @@ _REAL_CUDA_INVENTORY = device._cuda_inventory
     ],
 )
 def test_parse_device_string_grammar(text, kind, devices, count):
-    """The cuda and gpu prefixes share one grammar: X, XxN, X:N and X:0,1 (or X:0,X:1)."""
+    """The cuda, mps and gpu prefixes share one grammar: X, XxN, X:N and X:0,1 (or X:0,X:1)."""
     spec = parse_device_string(text)
     assert (spec.kind, spec.devices, spec.count) == (kind, devices, count)
 
@@ -69,7 +69,6 @@ def test_parse_device_string_grammar(text, kind, devices, count):
         ("cuda:1,1", "names cuda:1 twice"),
         ("gpu:0,gpu:0", "names gpu:0 twice"),
         ("gpus", "Invalid device"),
-        ("mps", "Invalid device"),
     ],
 )
 def test_parse_device_string_rejects(text, match):
@@ -93,17 +92,17 @@ def test_parse_device_string_rejects(text, match):
 def test_resolve_device(monkeypatch, gpus, requested, resolved):
     """A gpu request becomes cuda with the same count or virtual indices; other devices pass through."""
     install_fake_gpus(monkeypatch, gpus)
-    assert resolve_device(requested) == resolved
-    assert resolve_device(resolved) == resolved
+    assert resolve_device(requested, kinds=("cuda",)) == resolved
+    assert resolve_device(resolved, kinds=("cuda",)) == resolved
 
 
 @pytest.mark.parametrize(
     ("gpus", "requested", "error", "match"),
     [
         (2, "gpu:2", ValueError, "names GPU 2, but only 2 are visible"),
-        (0, "gpu", RuntimeError, "needs a GPU, but none is visible"),
-        (0, "gpux2", RuntimeError, "needs a GPU, but none is visible"),
-        (0, "gpu:0", RuntimeError, "device='cpu'"),
+        (0, "gpu", ValueError, "needs a GPU, but none is visible"),
+        (0, "gpux2", ValueError, "needs a GPU, but none is visible"),
+        (0, "gpu:0", ValueError, "device='cpu'"),
         (1, "gpux2", ValueError, "asks for 2 GPUs, but only 1 are visible"),
     ],
 )
@@ -111,44 +110,7 @@ def test_resolve_device_rejects(monkeypatch, gpus, requested, error, match):
     """An index past the visible GPUs, or any gpu form on a machine with none, raises; gpu never becomes cpu."""
     install_fake_gpus(monkeypatch, gpus)
     with pytest.raises(error, match=match):
-        resolve_device(requested)
-
-
-def _expected_physical(*logical_indices: int) -> str:
-    """Map logical CUDA indices to the expected physical device string.
-
-    When CUDA_VISIBLE_DEVICES is set (e.g. "5,6,7"), logical index 0 maps to
-    physical "5", logical 1 to "6", etc. Without it, logical == physical.
-    """
-    cvd = os.environ.get("CUDA_VISIBLE_DEVICES")
-    if cvd and cvd.strip():
-        devices = [d.strip() for d in cvd.split(",")]
-        return ",".join(devices[i] for i in logical_indices)
-    return ",".join(str(i) for i in logical_indices)
-
-
-# ── determine_visible_devices() ──────────────────────────────────────────────
-
-
-def test_determine_visible_devices_cpu():
-    """Test CUDA_VISIBLE_DEVICES for CPU."""
-    assert determine_visible_devices("cpu") == ""
-
-
-def test_determine_visible_devices_single_auto():
-    """Test CUDA_VISIBLE_DEVICES for single auto-allocate."""
-    assert determine_visible_devices("cuda") == _expected_physical(0)
-
-
-def test_determine_visible_devices_invalid_index_exceeds_gpus():
-    """Test that device index exceeding available GPUs raises ValueError."""
-    # This test assumes system has fewer than 100 GPUs.
-    # Error message depends on whether any GPUs exist at all and on parent CUDA_VISIBLE_DEVICES.
-    with pytest.raises(ValueError, match=r"out of range|exceeds|no GPUs detected|>= visible GPU count"):
-        determine_visible_devices("cuda:100")
-
-    with pytest.raises(ValueError, match=r"out of range|exceeds|no GPUs detected|>= visible GPU count"):
-        determine_visible_devices("cuda:50,51")
+        resolve_device(requested, kinds=("cuda",))
 
 
 # ── Device count requirement parsing ─────────────────────────────────────────
@@ -280,125 +242,38 @@ def test_validate_device_allocation_under_allocation():
 # ── CUDA_VISIBLE_DEVICES mapping ─────────────────────────────────────────────
 
 
-def test_determine_visible_devices_with_parent_cuda_visible_devices(monkeypatch):
-    """Test that determine_visible_devices correctly maps logical to physical devices."""
-    # Simulate parent process with CUDA_VISIBLE_DEVICES=3,5,7
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3,5,7")
-
-    # Logical cuda:0 should map to physical GPU 3
-    assert determine_visible_devices("cuda:0") == "3"
-
-    # Logical cuda:1 should map to physical GPU 5
-    assert determine_visible_devices("cuda:1") == "5"
-
-    # Logical cuda:2 should map to physical GPU 7
-    assert determine_visible_devices("cuda:2") == "7"
-
-    # Multi-device: logical cuda:0,1 should map to physical 3,5
-    assert determine_visible_devices("cuda:0,1") == "3,5"
-
-    # Multi-device: logical cuda:1,2 should map to physical 5,7
-    assert determine_visible_devices("cuda:1,2") == "5,7"
+def _pinned(*indices: int) -> str:
+    """Return the CUDA_VISIBLE_DEVICES the cuda probe pins a worker on visible ``indices`` to."""
+    return device.accelerator_probe("cuda").pin_env(list(indices))["CUDA_VISIBLE_DEVICES"]
 
 
-def test_determine_visible_devices_with_single_parent_device(monkeypatch):
-    """Test mapping when parent has only one visible device."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4")
-
-    # Only cuda:0 should be valid
-    assert determine_visible_devices("cuda:0") == "4"
-
-
-def test_determine_visible_devices_auto_allocate_with_parent(monkeypatch):
-    """Test auto-allocation respects parent CUDA_VISIBLE_DEVICES."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,3,4")
-
-    # Auto-allocate single GPU should use first visible device
-    assert determine_visible_devices("cuda") == "2"
-
-
-def test_determine_visible_devices_parent_with_spaces(monkeypatch):
-    """Test that parent CUDA_VISIBLE_DEVICES with spaces is handled correctly."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", " 3, 5 , 7 ")
-
-    assert determine_visible_devices("cuda:0") == "3"
-    assert determine_visible_devices("cuda:1") == "5"
-    assert determine_visible_devices("cuda:2") == "7"
+@pytest.mark.parametrize(
+    ("cvd", "indices", "physical"),
+    [
+        (None, (0,), "0"),
+        ("3,5,7", (0,), "3"),
+        ("3,5,7", (1, 2), "5,7"),
+        (" 3, 5 , 7 ", (2,), "7"),
+        ("3,5,7", (0, 0, 1), "3,5"),
+    ],
+)
+def test_cuda_pin_maps_visible_indices_to_physical(monkeypatch, cvd, indices, physical):
+    """A pinned worker's CUDA_VISIBLE_DEVICES lists the parent's entries for its visible indices, once each."""
+    if cvd is None:
+        monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    else:
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", cvd)
+    assert _pinned(*indices) == physical
 
 
-def test_determine_visible_devices_empty_parent(monkeypatch):
-    """Test behavior when CUDA_VISIBLE_DEVICES is set but empty."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
-
-    # Empty CUDA_VISIBLE_DEVICES means no GPUs are visible, so cuda:0 should fail
-    with pytest.raises(ValueError, match="no GPUs detected"):
-        determine_visible_devices("cuda:0")
-
-
-def test_determine_visible_devices_cpu_ignores_parent(monkeypatch):
-    """Test that CPU device ignores parent CUDA_VISIBLE_DEVICES."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3,5,7")
-
-    assert determine_visible_devices("cpu") == ""
-
-
-# ── determine_visible_devices(): List Input ───────────────────────────────────
-
-
-def test_determine_visible_devices_list_skips_non_cuda(monkeypatch):
-    """Non-CUDA entries (cpu) are skipped in list input."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3,5,7")
-
-    assert determine_visible_devices(["cuda:0", "cpu"]) == "3"
-
-
-def test_determine_visible_devices_list_cpu_only():
-    """List with only cpu entries returns empty string."""
-    result = determine_visible_devices(["cpu"])
-    assert result == ""
-
-
-def test_determine_visible_devices_list_with_parent(monkeypatch):
-    """List input respects CUDA_VISIBLE_DEVICES mapping."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3,5,7")
-
-    result = determine_visible_devices(["cuda:0", "cuda:2"])
-    assert result == "3,7"
-
-
-def test_determine_visible_devices_list_deduplicates(monkeypatch):
-    """Duplicate CUDA indices are deduplicated in output."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3,5,7")
-
-    result = determine_visible_devices(["cuda:0", "cuda:0", "cuda:1"])
-    assert result == "3,5"
-
-
-def test_determine_visible_devices_list_invalid_index():
-    """List with an out-of-range CUDA index raises ValueError."""
-    with pytest.raises(ValueError, match=r"out of range|exceeds|no GPUs|>= visible GPU count"):
-        determine_visible_devices(["cuda:0", "cuda:100"])
-
-
-def test_determine_visible_devices_list_no_gpus(monkeypatch):
-    """List with CUDA devices on a no-GPU system raises ValueError."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
-
-    with pytest.raises(ValueError, match="no GPUs detected"):
-        determine_visible_devices(["cuda:0"])
-
-
-def test_determine_visible_devices_list_int_entries(monkeypatch):
-    """List of int entries maps through CUDA_VISIBLE_DEVICES like cuda:N strings."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3,5,7")
-
-    assert determine_visible_devices([0, 1]) == "3,5"
-
-
-def test_determine_visible_devices_list_int_invalid():
-    """List with out-of-range int raises ValueError."""
-    with pytest.raises(ValueError, match=r"out of range|exceeds|no GPUs|>= visible GPU count"):
-        determine_visible_devices([100])
+@pytest.mark.parametrize(("cvd", "index", "match"), [("", 0, "no GPUs detected"), (None, 100, "out of range")])
+def test_cuda_pin_rejects_an_index_not_visible(monkeypatch, cvd, index, match):
+    if cvd is None:
+        monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    else:
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", cvd)
+    with pytest.raises(ValueError, match=match):
+        _pinned(index)
 
 
 # ── CUDA_VISIBLE_DEVICES as the CUDA runtime reads it ────────────────────────
@@ -511,19 +386,15 @@ def test_cuda_numbering_maps_to_nvidia_smi_indices(monkeypatch, caplog, raw, phy
         monkeypatch.setenv("CUDA_VISIBLE_DEVICES", raw)
     with caplog.at_level(logging.WARNING):
         assert device.cuda_physical_indices() == physical
-        assert number_of_visible_gpus() == len(physical)
+        assert len(visible_gpus("cuda")) == len(physical)
     listed = [entry for entry in (raw or "").split(",") if entry.strip()]
     assert caplog.text.count("CUDA stops at") == (len(physical) < len(listed))
 
 
-@pytest.mark.parametrize(
-    ("gpus", "raw", "device_str", "pinned"),
-    [(2, "", "cudax2", ""), (1, "GPU-fa", "cuda:0", "GPU-fake0")],
-)
-def test_pinning_writes_the_honoured_entries(monkeypatch, gpus, raw, device_str, pinned):
+def test_pinning_writes_the_honoured_entries(monkeypatch):
     """A pinned worker's CUDA_VISIBLE_DEVICES is the parent's honoured entry, UUIDs expanded."""
-    install_fake_gpus(monkeypatch, gpus, cuda_visible_devices=raw)
-    assert determine_visible_devices(device_str) == pinned
+    install_fake_gpus(monkeypatch, 1, cuda_visible_devices="GPU-fa")
+    assert _pinned(0) == "GPU-fake0"
 
 
 def test_workers_number_gpus_in_pci_order():
@@ -535,11 +406,11 @@ def test_workers_number_gpus_in_pci_order():
 def test_virtual_gpu_index_maps_to_physical_only_when_pinned(monkeypatch):
     """gpu:1 under CUDA_VISIBLE_DEVICES=6,4 is virtual cuda:1; only a pinned worker sees physical 4."""
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "6,4")
-    resolved = resolve_device("gpu:1")
+    resolved = resolve_device("gpu:1", kinds=("cuda",))
     assert resolved == "cuda:1"
-    assert determine_visible_devices(resolved) == "4"
+    assert _pinned(1) == "4"
     with pytest.raises(ValueError, match="names GPU 2, but only 2 are visible"):
-        resolve_device("gpu:2")
+        resolve_device("gpu:2", kinds=("cuda",))
 
 
 def test_gpu_memory_used_reads_the_physical_gpu_of_a_uuid_entry(monkeypatch):
@@ -565,7 +436,7 @@ def test_gpu_request_retries_a_cold_start_under_a_set_cuda_visible_devices(monke
 
     monkeypatch.setattr(device.time, "sleep", lambda _s: None)
     install_fake_gpus(monkeypatch, gpus, cuda_visible_devices="0")
-    assert resolve_device("gpu") == "cuda"
+    assert resolve_device("gpu", kinds=("cuda",)) == "cuda"
     assert "0" not in device._WARNED_CUDA_VISIBLE
 
 
@@ -574,22 +445,23 @@ def test_gpu_request_does_not_retry_a_cuda_visible_devices_that_hides_every_gpu(
     """A value whose form hides every GPU cannot recover, so it is not polled."""
     monkeypatch.setattr(device.time, "sleep", lambda _s: pytest.fail("polled a value that can never show a GPU"))
     install_fake_gpus(monkeypatch, 8, cuda_visible_devices=cvd)
-    with pytest.raises(RuntimeError, match="needs a GPU"):
-        resolve_device("gpu")
+    with pytest.raises(ValueError, match="needs a GPU"):
+        resolve_device("gpu", kinds=("cuda",))
 
 
 @pytest.mark.parametrize("cvd", ["0", "0,1", None])
 def test_cuda_visible_devices_cannot_create_gpus(monkeypatch, caplog, cvd):
     install_fake_gpus(monkeypatch, None, nvidia_smi=False, cuda_visible_devices=cvd)
     with caplog.at_level(logging.WARNING):
-        assert number_of_visible_gpus() == 0
+        assert len(visible_gpus("cuda")) == 0
     assert "CUDA stops at" not in caplog.text, "no GPU list means nothing was truncated"
-    with pytest.raises(RuntimeError, match="needs a GPU, but none is visible"):
-        resolve_device("gpu")
+    with pytest.raises(ValueError, match="needs a GPU, but none is visible"):
+        resolve_device("gpu", kinds=("cuda",))
 
 
 def test_libcuda_inventory_stands_in_for_nvidia_smi(monkeypatch):
     monkeypatch.setattr(device, "_cuda_inventory", _REAL_CUDA_INVENTORY)
+    monkeypatch.setattr(device.platform, "system", lambda: "Linux")
     monkeypatch.setattr(device, "_run_nvidia_smi_query", lambda *args: None)
     monkeypatch.setattr(device, "_libcuda_inventory", lambda: [(0, "GPU-aaaa"), (1, "GPU-bbbb")])
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1")
@@ -597,7 +469,7 @@ def test_libcuda_inventory_stands_in_for_nvidia_smi(monkeypatch):
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-bb")
     assert device.cuda_physical_indices() == [1]
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES")
-    assert number_of_visible_gpus() == 2
+    assert len(visible_gpus("cuda")) == 2
 
 
 def _driver_answers(monkeypatch, *answers: tuple[int, str]) -> list[int]:
@@ -630,13 +502,14 @@ def test_cold_start_retry_asks_the_driver_again(monkeypatch, entry):
 
     calls = _driver_answers(monkeypatch, (1, ""), (0, "0, GPU-aaaa\n"))
     monkeypatch.setattr(device, "_cuda_inventory", _REAL_CUDA_INVENTORY)
+    monkeypatch.setattr(device.platform, "system", lambda: "Linux")
     monkeypatch.setattr(device, "_run_nvidia_smi_query", lambda *args: None)
     monkeypatch.setattr(device.time, "sleep", lambda seconds: None)
     if entry == "resolve":
-        assert device.resolve_device("gpu") == "cuda"
+        assert device.resolve_device("gpu", kinds=("cuda",)) == "cuda"
     else:
         monkeypatch.setattr("proto_tools.utils.device_manager.time.sleep", lambda seconds: None)
-        assert DeviceManager()._resolve_gpu_devices("probe") == ["cuda:0"]
+        assert DeviceManager()._resolve_gpu_devices("probe", "cuda") == ["cuda:0"]
     assert len(calls) == 2
 
 
@@ -644,3 +517,157 @@ def test_cold_start_retry_asks_the_driver_again(monkeypatch, entry):
 def test_physical_count_ignores_cuda_visible_devices(monkeypatch, cvd):
     install_fake_gpus(monkeypatch, 3, cuda_visible_devices=cvd)
     assert device.number_of_physical_gpus() == 3
+
+
+# ── Accelerator probes ───────────────────────────────────────────────────────
+
+_AGX_STATS = '"model" = "Apple M1 Max"\n"PerformanceStatistics" = {"In use system memory"=1500000000}'
+
+
+def _fake_mac_queries(monkeypatch):
+    """Answer the Apple GPU's ioreg and sysctl queries with fixed text."""
+    answers = {"ioreg": _AGX_STATS, "sysctl": "68719476736\n"}
+    monkeypatch.setattr(device, "_run_text", lambda *args: answers[args[0]])
+
+
+@pytest.mark.parametrize(("ioreg", "visible"), [(_AGX_STATS, ["mps:0"]), ("", [])])
+def test_apple_silicon_without_an_apple_gpu_reports_none(monkeypatch, ioreg, visible):
+    """A macOS VM is Darwin/arm64 with no AGXAccelerator (ioreg prints nothing), so it has no mps device."""
+    monkeypatch.setattr(device.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(device.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(device, "_mps_inventory", _REAL_MPS_INVENTORY)
+    monkeypatch.setattr(device, "_run_text", lambda *args: {"ioreg": ioreg, "sysctl": "68719476736\n"}[args[0]])
+    _REAL_MPS_INVENTORY.cache_clear()
+    probe = device.accelerator_probe("mps")
+    try:
+        assert probe.visible() == visible
+        assert probe.driver_present() is bool(visible)
+        assert len(probe.memory_info()) == len(visible)
+    finally:
+        _REAL_MPS_INVENTORY.cache_clear()
+
+
+def test_visible_gpus_lists_cuda_before_mps(monkeypatch):
+    """Visible devices follow ACCELERATOR_KINDS order, and a kind filter keeps one kind."""
+    install_fake_gpus(monkeypatch, 2, mps=1)
+    assert [str(gpu) for gpu in visible_gpus()] == ["cuda:0", "cuda:1", "mps:0"]
+    assert visible_gpus("mps") == [device.GPUDevice("mps", 0)]
+
+
+@pytest.mark.parametrize(("hidden", "shown"), [("mps", ["cuda:0"]), ("CUDA", ["mps:0"]), ("cuda, mps", [])])
+def test_hidden_accelerators_report_no_device(monkeypatch, hidden, shown):
+    """PROTO_HIDDEN_ACCELERATORS hides each kind it names, case-insensitively, from functional queries."""
+    install_fake_gpus(monkeypatch, 1, mps=1)
+    monkeypatch.setenv(device.HIDDEN_ACCELERATORS_ENV_VAR, hidden)
+    assert [str(gpu) for gpu in visible_gpus()] == shown
+
+
+def test_hidden_mps_fails_resolution(monkeypatch):
+    """A hidden kind cannot be resolved, and a generic gpu skips it."""
+    install_fake_gpus(monkeypatch, 1, mps=1)
+    monkeypatch.setenv(device.HIDDEN_ACCELERATORS_ENV_VAR, "mps")
+    assert resolve_device("gpu", kinds=("mps", "cuda")) == "cuda"
+    with pytest.raises(ValueError, match="PROTO_HIDDEN_ACCELERATORS"):
+        resolve_device("gpu", kinds=("mps",))
+
+
+def test_display_memory_ignores_hidden_accelerators(monkeypatch):
+    """Display shows the whole machine, so a hidden Apple GPU still lists its memory."""
+    install_fake_gpus(monkeypatch, 0, mps=1)
+    _fake_mac_queries(monkeypatch)
+    monkeypatch.setenv(device.HIDDEN_ACCELERATORS_ENV_VAR, "mps")
+    (gpu,) = device.get_gpu_memory_info("mps")
+    assert (gpu.kind, gpu.index, gpu.name) == ("mps", 0, "Apple M1 Max")
+    assert (gpu.total_bytes, gpu.used_bytes) == (68719476736, 1500000000)
+
+
+def test_mps_memory_used_is_functional(monkeypatch):
+    """memory_used reads a visible Apple GPU, and reports 0 for a hidden one."""
+    install_fake_gpus(monkeypatch, 0, mps=1)
+    _fake_mac_queries(monkeypatch)
+    probe = device.accelerator_probe("mps")
+    assert probe.memory_used(0) == 1500000000
+    monkeypatch.setenv(device.HIDDEN_ACCELERATORS_ENV_VAR, "mps")
+    assert probe.memory_used(0) == 0
+
+
+def test_probe_pin_and_hide_env(monkeypatch):
+    """The cuda probe pins by physical index in PCI order; mps needs no pin and hides through PROTO_HIDDEN_ACCELERATORS."""
+    install_fake_gpus(monkeypatch, 4, cuda_visible_devices="2,3")
+    cuda, mps = device.accelerator_probe("cuda"), device.accelerator_probe("mps")
+    assert cuda.hide_env() == {"CUDA_VISIBLE_DEVICES": ""}
+    assert mps.pin_env([0]) == {}
+    assert mps.hide_env() == {device.HIDDEN_ACCELERATORS_ENV_VAR: "mps"}
+    monkeypatch.setenv(device.HIDDEN_ACCELERATORS_ENV_VAR, "cuda")
+    assert mps.hide_env() == {device.HIDDEN_ACCELERATORS_ENV_VAR: "cuda,mps"}
+
+
+def test_unknown_accelerator_probe_is_rejected():
+    """Only the kinds in ACCELERATOR_KINDS have a probe."""
+    with pytest.raises(ValueError):
+        device.accelerator_probe("tpu")
+
+
+def test_functional_paths_never_read_display_helpers(monkeypatch):
+    """Resolution, visibility and memory use never call a display helper."""
+    from proto_tools.utils.device_manager import DeviceManager
+
+    install_fake_gpus(monkeypatch, 2, mps=1)
+    _fake_mac_queries(monkeypatch)
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("a functional path read a display helper")
+
+    for name in (
+        "_cuda_memory_info",
+        "_cuda_process_memory",
+        "_mps_memory_info",
+        "get_gpu_memory_info",
+        "get_gpu_process_memory",
+    ):
+        monkeypatch.setattr(device, name, refuse)
+    monkeypatch.setattr(device, "get_gpu_memory_used_physical", lambda _index: 7)
+
+    assert len(visible_gpus()) == 3
+    assert resolve_device("gpux2", kinds=device.ACCELERATOR_KINDS) == "cudax2"
+    assert resolve_device("gpu", kinds=("mps",)) == "mps"
+    assert device.accelerator_probe("cuda").memory_used(1) == 7
+    assert device.accelerator_probe("mps").memory_used(0) == 1500000000
+    assert DeviceManager.__new__(DeviceManager).get_gpu_memory_used("cuda:0") == 7
+
+
+@pytest.mark.skipif(not _REAL_MPS_INVENTORY(), reason="needs an Apple GPU, which a macOS VM does not have")
+def test_real_mps_probe_on_apple_silicon(monkeypatch):
+    """On Apple silicon the real probe sees one Apple GPU and reads its memory."""
+    monkeypatch.setattr(device, "_mps_inventory", _REAL_MPS_INVENTORY)
+    monkeypatch.setattr(device, "_run_text", _REAL_RUN_TEXT)
+    probe = device.accelerator_probe("mps")
+    assert probe.visible() == ["mps:0"]
+    (gpu,) = probe.memory_info()
+    assert gpu.total_bytes > 0
+    assert 0 < probe.memory_used(0) <= gpu.total_bytes
+
+
+@pytest.mark.parametrize(
+    ("device_id", "used"), [("mps:1", 6), (" mps:1 ", 6), ("cuda", 0), ("cuda:0,1", 0), ("cpu", 0)]
+)
+def test_gpu_memory_used_reads_the_one_device_the_string_names(monkeypatch, device_id, used):
+    from types import SimpleNamespace
+
+    from proto_tools.utils import device_manager
+    from proto_tools.utils.device_manager import DeviceManager
+
+    monkeypatch.setattr(device_manager, "accelerator_probe", lambda _kind: SimpleNamespace(memory_used=lambda i: i + 5))
+    assert DeviceManager.__new__(DeviceManager).get_gpu_memory_used(device_id) == used
+
+
+def test_cuda_inventory_asks_nothing_on_macos(monkeypatch):
+    """On macOS, which has no NVIDIA driver, the cuda probe reports no GPU without running nvidia-smi or libcuda."""
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("queried for NVIDIA GPUs on macOS")
+
+    monkeypatch.setattr(device.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(device, "_run_nvidia_smi_query", refuse)
+    monkeypatch.setattr(device, "_libcuda_inventory", refuse)
+    assert _REAL_CUDA_INVENTORY() is None

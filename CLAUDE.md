@@ -175,7 +175,7 @@ Naming and file placement:
 
 Rules that affect behavior:
 
-- A `uses_gpu=True` tool's config inherits `GPUToolConfig` (default `device="cuda"`)
+- A `uses_gpu=True` tool's config inherits `GPUToolConfig` (default `device="gpu"`)
   and a CPU tool's inherits `BaseConfig`; registration enforces both. Don't
   redeclare `device` just to restate that default. Mark field values a
   backend does not implement with `ConfigField(backend_incompatible_values=...)`, and

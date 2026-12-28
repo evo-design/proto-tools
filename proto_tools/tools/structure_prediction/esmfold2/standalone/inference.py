@@ -11,8 +11,8 @@ import torch
 from standalone_helpers import (
     get_logger,
     get_random_int,
-    is_cuda_oom,
-    release_cuda_memory,
+    is_gpu_oom,
+    release_gpu_memory,
     report_msa_rows_loaded,
     serialize_output,
     set_torch_seed,
@@ -145,11 +145,12 @@ class ESMFold2Model:
     def load(self, device: str, verbose: bool = False) -> None:
         """Load the ESMFold2 model and input builder onto ``device``."""
         from esm.models.esmfold2 import ESMFold2InputBuilder, EsmFold2Model
-        from standalone_helpers import set_current_cuda_device
+        from standalone_helpers import device_kind, set_current_cuda_device
 
         # ESMFold2's Triton kernels launch on the current device and cache their compiled form
         # under it, so it must be the GPU the model is on from the first call.
-        set_current_cuda_device(device)
+        if device_kind(device) == "cuda":
+            set_current_cuda_device(device)
         repo = _CHECKPOINT_REPOS[self.model_checkpoint]
         logger.update_status(f"Loading {repo.split('/')[-1]} weights")
         if verbose:
@@ -290,7 +291,7 @@ class ESMFold2Model:
         if max_inference_sigma is not None:
             sampler_kwargs["max_inference_sigma"] = max_inference_sigma
 
-        # Auto-halve num_sampling_steps on CUDA OOM (floor = 1).
+        # Auto-halve num_sampling_steps on GPU OOM (floor = 1).
         steps = num_sampling_steps
         try:
             while True:
@@ -308,14 +309,14 @@ class ESMFold2Model:
                     )
                     break
                 except (torch.cuda.OutOfMemoryError, RuntimeError) as exc:
-                    if not is_cuda_oom(exc) or steps <= 1:
+                    if not is_gpu_oom(exc) or steps <= 1:
                         raise
-                    release_cuda_memory()
+                    release_gpu_memory()
                     new_steps = max(1, steps // 2)
-                    logger.warning(f"esmfold2: CUDA OOM at num_sampling_steps={steps}; retrying with {new_steps}")
+                    logger.warning(f"esmfold2: GPU OOM at num_sampling_steps={steps}; retrying with {new_steps}")
                     steps = new_steps
         finally:
-            release_cuda_memory()
+            release_gpu_memory()
 
         # fold() returns a single result for diffusion_samples=1, else a list.
         if isinstance(raw, list):
@@ -748,8 +749,8 @@ def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
         try:
             return complex_gradient(input_dict)
         except RuntimeError as error:
-            if is_cuda_oom(error):
-                release_cuda_memory()
+            if is_gpu_oom(error):
+                release_gpu_memory()
             raise
     raise ValueError(f"esmfold2: unknown operation {operation!r}; valid: ['predict', 'complex_gradient']")
 

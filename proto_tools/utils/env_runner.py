@@ -13,7 +13,7 @@ from contextlib import ExitStack, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from proto_tools.utils.device import resolve_device
+from proto_tools.utils.device import is_accelerator, resolve_device
 from proto_tools.utils.device_manager import DeviceManager
 from proto_tools.utils.download_progress import ProgressDeadline
 from proto_tools.utils.logging_config import verbose_level_from_env
@@ -49,12 +49,12 @@ def run_in_env(
     proto-logging is streamed to the parent's ``proto_tools.worker.{toolkit}`` logger.
     Only stdout is captured and returned.
 
-    For ``cuda`` devices a transient :class:`DeviceManager` lease is held for the run — it
-    is never evicted and honors shared-GPU mode (``allow_multiple_per_device``). The program
+    For an accelerator (``cuda``, ``mps``) a transient :class:`DeviceManager` lease is held for the
+    run. It is never evicted and honors shared-GPU mode (``allow_multiple_per_device``). A cuda run
     sees only the leased GPU(s), renumbered ``cuda:0..N-1``, so bare ``"cuda"`` and JAX land on
-    the lease rather than on a GPU a tool worker holds. The device is exported as
-    ``RUN_IN_ENV_DEVICE``. A ``cpu`` run sees no GPU at all (``JAX_PLATFORMS=cpu``), so it
-    cannot claim one. ``timeout`` bounds the run, except for time spent while the toolkit's
+    the lease rather than on a GPU a tool worker holds. An mps run keeps ``mps:0``. The device is
+    exported as ``RUN_IN_ENV_DEVICE``. A ``cpu`` run gets every kind's ``hide_env``, so it cannot
+    claim a GPU. ``timeout`` bounds the run, except for time spent while the toolkit's
     weights download keeps progressing.
 
     Args:
@@ -92,9 +92,9 @@ def run_in_env(
     with ExitStack() as stack:
         # Lease GPUs through DeviceManager so run_in_env shares the same arbitration as tool
         # workers. Transient leases are never evicted and honor allow_multiple_per_device
-        # (shared-GPU mode). Non-cuda devices need no lease.
-        device = resolve_device(device)
-        if device.startswith("cuda"):
+        # (shared-GPU mode). A cpu run needs no lease.
+        device = resolve_device(device, kinds=("cuda",))
+        if is_accelerator(device):
             dm = DeviceManager.get_instance()
             run_device = stack.enter_context(dm.lease(toolkit, device=device, timeout=float(timeout + 60)))
         else:
@@ -102,7 +102,7 @@ def run_in_env(
 
         # Restrict visible GPUs to the lease (none for cpu). An unleased process that opens a GPU
         # a tool worker holds fails on an Exclusive_Process GPU, and JAX opens every visible GPU.
-        pinned = run_device == "cpu" or run_device.startswith("cuda")
+        pinned = run_device == "cpu" or is_accelerator(run_device)
         env = _build_subprocess_env(
             run_device,
             tool_env_path=instance.env_path,

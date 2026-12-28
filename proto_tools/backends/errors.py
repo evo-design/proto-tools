@@ -72,8 +72,27 @@ class IncompatibleDeviceError(BackendUnavailableError):
         super().__init__(tool, backend, reason)
 
 
+class NoVisibleDeviceError(BackendUnavailableError):
+    """The backend runs on the requested kind of device, but this machine shows too few of them.
+
+    Attributes:
+        device (str): The requested device.
+        kinds (tuple[str, ...]): The accelerator kinds that were checked.
+    """
+
+    def __init__(self, tool: str | None, backend: str, reason: str, device: str, kinds: tuple[str, ...]) -> None:
+        """Initialize NoVisibleDeviceError."""
+        self.device = device
+        self.kinds = kinds
+        super().__init__(tool, backend, reason)
+
+
 class BackendHardwareError(BackendUnavailableError):
     """This machine cannot run the backend on the requested device."""
+
+
+class GpuOnlyError(BackendUnavailableError):
+    """A ``gpu_only`` tool was asked to run on cpu."""
 
 
 class NoCompatibleBackendError(BackendUnavailableError):

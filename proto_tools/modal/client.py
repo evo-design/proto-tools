@@ -187,13 +187,16 @@ def _resolve_device(config: BaseConfig | None, service_class: str) -> BaseConfig
     is not a device any container can bind. Either would run a GPU model on
     the CPU of a GPU container, so the caller's intent is translated here
     rather than silently honoured. A ``gpu`` request becomes the container's
-    device too, so a cpu container never resolves it against no GPU.
+    device too, so a cpu container never resolves it against no GPU. An ``mps``
+    device is refused, since a container has no Apple GPU.
     """
     from proto_tools.modal.tool_map import TOOL_MAP
     from proto_tools.utils.device import is_remote_device, parse_device_string
 
     if config is None:
         return None
+    if not is_remote_device(config.device) and parse_device_string(config.device).kind == "mps":
+        raise ValueError(f"device={config.device!r} names the Apple GPU, which a Modal container does not have")
     on_gpu = any(e.service == service_class and e.gpu for e in TOOL_MAP.values())
     physical = "cuda" if on_gpu else "cpu"
     spec = None if is_remote_device(config.device) else parse_device_string(config.device)
@@ -313,7 +316,7 @@ def _warn_once_if_long_running(tool_key: str, service_class: str) -> None:
         f"for up to {hours:.0f} hours of billed compute, and returns nothing before then. It is "
         f"deployed without retries, so a failure costs one run rather than several — but the run it "
         f"does cost is charged to your own Modal account whether or not the result is usable. "
-        f"Consider running it locally first with device='cpu'/'cuda' on a small input.",
+        f"Consider running it locally first with device='cpu' or 'gpu' on a small input.",
         LongRunningToolWarning,
         stacklevel=2,
     )

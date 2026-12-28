@@ -16,6 +16,7 @@ import importlib
 import pytest
 
 from proto_tools.tools.tool_registry import ToolRegistry, ToolSpec
+from proto_tools.utils.device import parse_device_string
 
 # Keys run here at their default config. Each one's own tests pin a smaller checkpoint or cheaper
 # settings, and the only test that runs its defaults is a benchmark, which ``--all`` does not run.
@@ -125,5 +126,9 @@ def test_default_config_runs(key: str) -> None:
     """
     spec = ToolRegistry.get(key)
     overrides = {"use_msa": False} if "use_msa" in spec.config_model.model_fields else {}
+    # An explicit gpu keeps the run off cpu where the tool's GPU kind is not visible; --use-modal keeps its default
+    default = spec.config_model.model_fields["device"].default
+    if parse_device_string(default).kind == "gpu":
+        overrides["device"] = default
     result = spec.function(spec.example_input(), spec.config_model(**overrides))
     assert result.success, f"{key} failed at its default config: {result.errors}"

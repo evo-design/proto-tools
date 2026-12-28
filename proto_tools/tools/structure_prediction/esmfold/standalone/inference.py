@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from typing import Any
 
 import torch
-from standalone_helpers import AMINO_ACIDS_LIST, get_logger, move_model_to_device, release_cuda_memory, serialize_output
+from standalone_helpers import AMINO_ACIDS_LIST, get_logger, move_model_to_device, release_gpu_memory, serialize_output
 from standalone_helpers.relaxation import relaxed_sequence, resolve_temperature
 from standalone_helpers.vocabulary import gather_indices
 
@@ -110,7 +110,7 @@ class ESMFoldModel:
             return [self._extract_result(outputs, idx, include_pae_matrix) for idx in range(len(batch_data))]
         finally:
             # Drop activations before the worker handles the next request (incl. after OOM).
-            release_cuda_memory()
+            release_gpu_memory()
 
     def compute_gradient(
         self,
@@ -217,7 +217,7 @@ class ESMFoldModel:
             }
         finally:
             # Drop autograd graph + activations before the worker handles the next request.
-            release_cuda_memory()
+            release_gpu_memory()
 
     def _run_discrete_forward(
         self,

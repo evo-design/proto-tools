@@ -100,7 +100,7 @@ class CalibyPackConfig(GPUToolConfig):
         if self.model_checkpoint.endswith(".ckpt"):
             return (
                 f"model_checkpoint points to a local .ckpt file not available on device='{device}'. "
-                "Use a bundled checkpoint name, or run locally with device='cuda'."
+                "Use a bundled checkpoint name, or run locally with device='gpu'."
             )
         return None
 

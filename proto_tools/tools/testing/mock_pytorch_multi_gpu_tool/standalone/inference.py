@@ -92,8 +92,8 @@ class MockPyTorchMultiGPUToolModel:
         self.device_a, self.device_b = _parse_device_pair(device)
 
         # Resolve to actual torch devices
-        self._device_a = torch.device(self.device_a if torch.cuda.is_available() else "cpu")
-        self._device_b = torch.device(self.device_b if torch.cuda.is_available() else "cpu")
+        self._device_a = torch.device(self.device_a)
+        self._device_b = torch.device(self.device_b)
 
         # Create two separate models, one per device
         self.model_a = TinyModel(input_size=4, hidden_size=hidden_size, output_size=4, memory_mb=memory_mb)
@@ -120,12 +120,12 @@ class MockPyTorchMultiGPUToolModel:
         # Move model A
         self.model_a = move_model_to_device(self.model_a, self.device_a, new_device_a)
         self.device_a = new_device_a
-        self._device_a = torch.device(new_device_a if torch.cuda.is_available() else "cpu")
+        self._device_a = torch.device(new_device_a)
 
         # Move model B
         self.model_b = move_model_to_device(self.model_b, self.device_b, new_device_b)
         self.device_b = new_device_b
-        self._device_b = torch.device(new_device_b if torch.cuda.is_available() else "cpu")
+        self._device_b = torch.device(new_device_b)
 
         logger.info(
             "Moved models: model_a to %s, model_b to %s",
@@ -207,9 +207,8 @@ def get_memory_stats() -> dict[str, Any]:
     stats = {"available": True, "framework": "pytorch", "devices": {}}
 
     for label, device in [("model_a", _model._device_a), ("model_b", _model._device_b)]:
-        if device.type == "cuda":
-            device_idx = device.index if device.index is not None else 0
-            stats["devices"][label] = get_pytorch_memory_stats(device_idx)  # type: ignore[index]
+        if device.type in ("cuda", "mps"):
+            stats["devices"][label] = get_pytorch_memory_stats(str(device))  # type: ignore[index]
         else:
             stats["devices"][label] = {"device": str(device), "type": "cpu"}  # type: ignore[index]
 

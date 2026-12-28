@@ -19,11 +19,10 @@ from proto_tools.utils.deadlines import (
     stopped,
 )
 from proto_tools.utils.device import (
-    determine_visible_devices,
     display_gpu_memory_usage,
     get_gpu_memory_info,
     get_gpu_process_memory,
-    number_of_visible_gpus,
+    visible_gpus,
 )
 from proto_tools.utils.device_manager import SUPPORTED_DEVICE_PREFIXES, AllocationType, DeviceManager, OffloadStrategy
 from proto_tools.utils.env_runner import run_in_env
@@ -117,6 +116,7 @@ from proto_tools.utils.system_info import (
     capture_subprocess_env,
     clear_captured_env,
     collect_system_info,
+    get_accelerator_info,
     get_captured_env,
     get_git_info,
     get_gpu_info,
@@ -142,6 +142,7 @@ __all__ = [
     # System info
     "get_platform_info",
     "get_gpu_info",
+    "get_accelerator_info",
     "get_parent_process_env",
     "get_platform_id",
     "get_git_info",
@@ -237,8 +238,7 @@ __all__ = [
     # Tool pool (parallel execution)
     "ToolPool",
     # Device
-    "determine_visible_devices",
-    "number_of_visible_gpus",
+    "visible_gpus",
     "get_gpu_memory_info",
     "get_gpu_process_memory",
     "display_gpu_memory_usage",

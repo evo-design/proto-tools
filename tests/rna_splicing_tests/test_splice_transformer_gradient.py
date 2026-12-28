@@ -21,6 +21,7 @@ from proto_tools.tools.rna_splicing.splice_transformer.splice_transformer import
     TARGET_LENGTH,
 )
 from proto_tools.tools.rna_splicing.splice_transformer.splice_transformer_gradient import SPLICE_CHANNEL_INDEX
+from tests._gpu_mocks import fake_gpus
 from tests.conftest import benchmark_twice, make_persistent_fixture
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
@@ -101,6 +102,7 @@ def test_splice_transformer_gradient_input_normalizes_a_single_candidate():
 # ── Dispatch contract ─────────────────────────────────────────────────────────
 
 
+@fake_gpus(1)
 def test_splice_transformer_gradient_dispatch_contract(monkeypatch):
     """The payload carries one item per candidate, resolved channel indices, and the context length."""
     captured: dict[str, Any] = {}

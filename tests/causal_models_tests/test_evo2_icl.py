@@ -6,6 +6,7 @@ from pydantic import ValidationError
 import proto_tools.tools.causal_models.evo2.evo2_icl as evo2_icl
 from proto_tools.tools.causal_models.evo2.evo2_icl import Evo2ICLConfig, Evo2ICLInput, run_evo2_icl
 from proto_tools.utils.tool_cache import ToolCache, _program_tool_cache
+from tests._gpu_mocks import install_fake_gpus
 from tests.conftest import benchmark_twice, make_persistent_fixture
 
 _persistent_tool = make_persistent_fixture("evo2")
@@ -24,7 +25,8 @@ def fresh_cache():
 
 @pytest.fixture
 def mock_sampler(monkeypatch):
-    """Capture standalone dispatch and allow tests to supply sampled continuations."""
+    """Capture standalone dispatch on a fake one-GPU machine, and let tests supply sampled continuations."""
+    install_fake_gpus(monkeypatch, 1)
     calls = []
     sampled = []
 

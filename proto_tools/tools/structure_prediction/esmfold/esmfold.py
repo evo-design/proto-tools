@@ -54,15 +54,11 @@ from proto_tools.utils import (
     resolve_terms,
     return_invalid_protein_chars,
 )
+from proto_tools.utils.standalone_helpers_source.standalone_helpers.oom import is_gpu_oom
 from proto_tools.utils.tool_io import Directionality, Metrics, MetricSpec
 
 # Up to 4 halvings (e.g. 1200→600→300→150→75) before re-raising the OOM.
 _MAX_OOM_HALVINGS = 4
-
-
-def _is_cuda_oom(exc: RuntimeError) -> bool:
-    """Match ``torch.OutOfMemoryError`` (modern) or ``RuntimeError("out of memory")`` (legacy)."""
-    return "out of memory" in str(exc).lower()
 
 
 # ============================================================================
@@ -759,7 +755,7 @@ def run_esmfold(
                     for chunk in _split_into_safe_batches(sub_batch, max_residues=cap):
                         attempt_results.extend(_dispatch(chunk))
             except RuntimeError as exc:
-                if not _is_cuda_oom(exc):
+                if not is_gpu_oom(exc):
                     raise
                 next_cap = cap // 2
                 if next_cap < floor or attempt == _MAX_OOM_HALVINGS:

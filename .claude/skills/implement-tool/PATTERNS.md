@@ -223,7 +223,7 @@ class {ToolName}Model:
     def predict(self, input_data: dict) -> dict:
         """Run inference. Returns JSON-serializable dict."""
         if not self._loaded:
-            self.load(input_data.get("device", "cuda"))
+            self.load(input_data["device"])  # always concrete: "cpu", "cuda:0", "mps", ...
         # Run inference...
         return {"results": [...]}
 
@@ -440,7 +440,7 @@ logger = get_logger(__name__)
 
 def run_operation(
     input_data: dict,
-    device: str = "cuda",
+    device: str,
 ) -> dict:
     """Run the CLI tool with correct device environment."""
     cmd = [
@@ -466,7 +466,7 @@ if __name__ == "__main__":
     with open(sys.argv[1], "r") as f:
         input_data = json.load(f)
 
-    device = input_data.get("device", "cuda")
+    device = input_data["device"]
     operation = input_data["operation"]
 
     if operation == "run":

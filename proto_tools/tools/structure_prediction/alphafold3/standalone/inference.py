@@ -349,13 +349,13 @@ class AlphaFold3Model:
 
         # Always capture stderr (teed to the terminal when verbose) so a CUDA OOM is detected
         # whether or not verbose streaming is on.
-        from standalone_helpers import is_cuda_oom, raise_oom, run_teed
+        from standalone_helpers import is_gpu_oom, raise_oom, run_teed
 
         returncode, _stdout, stderr = run_teed(run_cmds, env=env, verbose=verbose)
 
         if returncode != 0:
             stderr_tail = " | ".join(stderr.strip().splitlines()) or "<no stderr>"
-            if is_cuda_oom(stderr_tail):
+            if is_gpu_oom(stderr_tail):
                 raise_oom(
                     "alphafold3", hint="Shorten the sequences / reduce ligand atoms, or use a GPU with more memory."
                 )

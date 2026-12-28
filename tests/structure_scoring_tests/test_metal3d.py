@@ -66,7 +66,7 @@ def test_metal3d_prediction(checkpoint: str) -> None:
     inputs = Metal3DPredictionInput(
         inputs=[Metal3DStructureInput(structure=str(ZINC_PDB), candidate_residues=_ZINC_TRIAD)]
     )
-    config = Metal3DPredictionConfig(model_checkpoint=checkpoint, device="cuda")
+    config = Metal3DPredictionConfig(model_checkpoint=checkpoint, device="gpu")
 
     output = run_metal3d_prediction(inputs, config)
     validate_output(output)
@@ -93,7 +93,7 @@ def test_metal3d_prediction(checkpoint: str) -> None:
 def test_metal3d_prediction_whole_protein() -> None:
     """With no candidate residues, the default checkpoint discovers the zinc across the whole protein."""
     inputs = Metal3DPredictionInput(inputs=[Metal3DStructureInput(structure=str(ZINC_PDB))])
-    config = Metal3DPredictionConfig(device="cuda")
+    config = Metal3DPredictionConfig(device="gpu")
 
     output = run_metal3d_prediction(inputs, config)
     validate_output(output)

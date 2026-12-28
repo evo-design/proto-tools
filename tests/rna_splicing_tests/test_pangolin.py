@@ -198,13 +198,13 @@ def test_pangolin_score_variants_cpu() -> None:
 @pytest.mark.uses_gpu
 def test_pangolin_predict_gpu() -> None:
     """Test Pangolin prediction on GPU."""
-    _run_predict_and_check(device="cuda")
+    _run_predict_and_check(device="gpu")
 
 
 @pytest.mark.uses_gpu
 def test_pangolin_score_variants_gpu() -> None:
     """Test Pangolin variant scoring on GPU."""
-    _run_score_variants_and_check(device="cuda")
+    _run_score_variants_and_check(device="gpu")
 
 
 @pytest.mark.uses_env

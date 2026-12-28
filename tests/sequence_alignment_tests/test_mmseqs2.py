@@ -260,6 +260,7 @@ def test_resolve_gpu_db_stem_rejects_padded_data_without_dbtype(tmp_path):
     assert _resolve_gpu_db_stem(str(db)) is None
 
 
+@fake_gpus(1)
 def test_run_protein_search_cuda_without_padded_db_fails(tmp_path):
     """End-to-end: a cuda device with no padded DB raises with remediation message."""
     fasta = tmp_path / "tiny.faa"
@@ -280,8 +281,10 @@ def test_search_proteins_gpus_per_instance_reflects_device():
 @pytest.mark.parametrize("device", ["gpu", "gpu:1", "cuda"])
 @fake_gpus(2)
 def test_search_proteins_gpu_device_selects_gpu_search(device):
-    """A generic gpu device selects MMseqs2-GPU, as cuda does."""
-    assert Mmseqs2SearchProteinsConfig(device=device).uses_gpu_search is True
+    """A generic gpu device selects MMseqs2-GPU once a call resolves it to cuda, as cuda does."""
+    cfg = Mmseqs2SearchProteinsConfig(device=device)
+    resolved = cfg.resolve_execution(device, cpu_fallback=False).device
+    assert cfg.model_copy(update={"device": resolved}).uses_gpu_search is True
 
 
 def test_standalone_dispatch_rejects_unknown_operation():

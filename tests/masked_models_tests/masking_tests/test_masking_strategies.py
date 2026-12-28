@@ -432,7 +432,7 @@ def _score_fn(method, strategy):
     """Build a position scorer for model-based methods (scores via esm2 on GPU); None for random."""
     if MASKERS[method].requires is None:
         return None
-    return build_position_score_fn("esm2", strategy, device="cuda")
+    return build_position_score_fn("esm2", strategy, device="gpu")
 
 
 def _validate_masked_output(original, masked, num_mutations, fixed_positions=None):

@@ -248,7 +248,7 @@ def test_ligandmpnn_bundled_weights_are_fetched_and_local_paths_stay_local() -> 
 
 @pytest.mark.parametrize(
     "device",
-    [pytest.param("cuda", marks=pytest.mark.uses_gpu), pytest.param("cpu", marks=pytest.mark.uses_env)],
+    [pytest.param("gpu", marks=pytest.mark.uses_gpu), pytest.param("cpu", marks=pytest.mark.uses_env)],
 )
 def test_ligandmpnn_original_samples_short_structure(device: str) -> None:
     """The original implementation designs and packs a structure shorter than 20 residues, on GPU and CPU.

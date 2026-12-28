@@ -36,6 +36,7 @@ The setting applies to the whole process. There is no per-call argument.
 | Tool raises, `PROTO_CAPTURE_ERRORS=1`    | `False` | `["TypeName: msg", "<traceback>"]` |
 | Tool raises `MissingAssetError`, any mode | call raises, env var ignored |
 | Call matches a declared outage, any mode | call raises `OutageError` before dispatch, env var ignored |
+| No backend or device can run the call, any mode | call raises a `BackendUnavailableError` before dispatch, env var ignored |
 
 Use these fields to inspect failures in capture mode. With the default behavior,
 a failed call raises instead of returning an output, so every returned output
@@ -46,6 +47,10 @@ has `success=True` and `errors=[]`.
 ## `MissingAssetError` always raises
 
 `MissingAssetError` (signaled by the `ASSET_NOT_AVAILABLE` sentinel a tool's `setup.sh` prints before exiting 64, and raised in `proto_tools/utils/tool_instance.py`) **always propagates**, regardless of `PROTO_CAPTURE_ERRORS`. The pytest skip hook in `tests/conftest.py` relies on catching the real exception type to convert unprovisioned-asset failures into skips on machines that don't have gated weights / large databases.
+
+## Backend and device refusals always raise
+
+A call no backend can run on the requested device is refused before dispatch with a `BackendUnavailableError` (a `ValueError`), whatever `PROTO_CAPTURE_ERRORS` says. `NoVisibleDeviceError` means the device's kind is not visible here, and `GpuOnlyError` that a `gpu_only` tool was asked for cpu. `find_backend_error` finds one inside a wrapping exception. `notes/backends.md` lists every type.
 
 ## Upstream outages: `OutageError`
 
@@ -149,8 +154,8 @@ A chunk is all-or-nothing — one returning the wrong number of items is recorde
 ## GPU out-of-memory
 
 OOM is hardware/config-dependent (tokens x batch x precision x VRAM), so tools do not
-predict it with fixed caps. `standalone_helpers.oom` provides `is_cuda_oom`,
-`release_cuda_memory`, and `oom_guard` / `raise_oom`. On a real OOM a tool frees cached GPU
+predict it with fixed caps. `standalone_helpers.oom` provides `is_gpu_oom`,
+`release_gpu_memory`, and `oom_guard` / `raise_oom`. On a real OOM a tool frees cached GPU
 memory and raises an actionable `GpuOutOfMemoryError` instead of a deep CUDA trace. The
 `@tool` decorator does **not** retry OOM, since a retry would hit the same limit, but
 ESMFold and ESMFold2 do their own in-tool reactive recovery (batch / sampling-step halving)

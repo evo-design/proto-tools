@@ -18,10 +18,12 @@ from typing import Any, Literal
 
 from proto_tools.utils.base_config import RANDOM_SEED_UPPER_BOUND
 from proto_tools.utils.device import (
-    determine_visible_devices,
-    number_of_visible_gpus,
+    ACCELERATOR_KINDS,
+    device_shortfall,
     parse_device_string,
     resolve_device,
+    visibility_note,
+    visible_gpus,
 )
 from proto_tools.utils.fanout import (
     DeviceCapability,
@@ -139,6 +141,12 @@ class WorkerSlot:
     worker_name: str
     device_override: str
     env_overrides: dict[str, str] | None = None
+
+
+def _devices_of_kind(devices: list[str], device: str) -> list[str]:
+    """Return the pool devices of the accelerator kind ``device`` resolved to; all of them for any other device."""
+    kind = parse_device_string(device).kind
+    return [d for d in devices if parse_device_string(d).kind == kind] if kind in ACCELERATOR_KINDS else list(devices)
 
 
 def _compute_worker_layout(
@@ -311,11 +319,15 @@ class ToolPool:
         Args:
             gpus (GpuSpec): GPUs available to the pool. Accepts:
 
-                - ``"all"`` (default): every visible GPU.
-                - ``int N``: the first N visible GPUs (errors if N exceeds visible).
+                - ``"all"`` (default): every visible GPU, of every kind.
+                - ``int N``: the first N visible GPUs of each kind present (errors if no kind
+                  has N).
                 - ``list[str]``: explicit device strings (e.g.
-                  ``["cuda:0", "cuda:2"]``); validated against the visible set.
+                  ``["cuda:0", "cuda:2"]`` or ``["mps:0"]``); validated against the visible set.
                 - ``0``: explicit CPU-only mode; no GPU detection runs.
+
+                A dispatch uses only the devices of the kind its config resolved to, so an Apple
+                silicon pool holds at most ``mps:0``.
             cpus (int | None): Total CPU budget for CPU fan-out. ``None`` (default)
                 resolves to ``min(_detect_cpus(), 4)`` — a conservative cap that
                 won't blow up memory on many-core nodes. Pass an explicit integer
@@ -329,40 +341,39 @@ class ToolPool:
         self._token: contextvars.Token[ToolPool | None] | None = None
 
     def _resolve_gpus(self) -> list[str]:
-        """Resolve ``gpus_arg`` to a concrete list of device strings."""
+        """Resolve ``gpus_arg`` to a concrete list of device strings, from the visible devices of each kind."""
         gpus = self._gpus_arg
         if isinstance(gpus, list):
-            devices = [resolve_device(d) for d in gpus]
-            visible = number_of_visible_gpus() if devices else 0
+            devices = [resolve_device(d, kinds=ACCELERATOR_KINDS) for d in gpus]
             for entry in devices:
                 spec = parse_device_string(entry)
-                if spec.kind != "cuda":
+                if spec.kind not in ACCELERATOR_KINDS:
                     raise ValueError(f"ToolPool gpus lists {entry!r}, which is not a GPU")
-                # An auto entry names no index for determine_visible_devices to check
+                visible = len(visible_gpus(spec.kind))
+                # An auto entry names no index, so only its count is checked
                 if spec.devices is None and spec.count > visible:
                     raise RuntimeError(
                         f"ToolPool gpus lists {entry!r} but only {visible} are visible "
-                        f"(CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES', '(unset)')})"
+                        f"({visibility_note((spec.kind,)) or 'no visibility setting'})"
                     )
-            if devices:
-                determine_visible_devices(devices)  # type: ignore[arg-type]
+                if (shortfall := device_shortfall(entry, visible)) is not None:
+                    raise ValueError(f"ToolPool gpus lists {entry!r}: {shortfall}")
             return devices
         if gpus == "all":
-            n = number_of_visible_gpus()
-            return [f"cuda:{i}" for i in range(n)]
+            return [str(gpu) for gpu in visible_gpus()]
         if isinstance(gpus, int):
             if gpus < 0:
                 raise ValueError(f"gpus must be >= 0, got {gpus}")
             if gpus == 0:
                 return []
-            visible = number_of_visible_gpus()
+            by_kind = [ids for kind in ACCELERATOR_KINDS if (ids := [str(gpu) for gpu in visible_gpus(kind)])]
+            visible = max((len(ids) for ids in by_kind), default=0)
             if gpus > visible:
-                cuda_visible = os.environ.get("CUDA_VISIBLE_DEVICES", "(unset)")
                 raise RuntimeError(
                     f"ToolPool requested gpus={gpus} but only {visible} are visible "
-                    f"(CUDA_VISIBLE_DEVICES={cuda_visible})"
+                    f"({visibility_note(ACCELERATOR_KINDS) or 'no visibility setting'})"
                 )
-            return [f"cuda:{i}" for i in range(gpus)]
+            return [device for ids in by_kind for device in ids[:gpus]]
         raise TypeError(f"gpus must be 'all', a non-negative int, or a list of device strings; got {gpus!r}")
 
     def __enter__(self) -> "ToolPool":
@@ -454,7 +465,7 @@ class ToolPool:
 
         # Build the worker layout. Empty list = tool didn't opt in to fan-out
         # (gpus_per_instance==0 and cpus_per_instance is None) → single direct call.
-        slots = _compute_worker_layout(tool_key, config, list(self._gpu_devices), self.cpus)
+        slots = _compute_worker_layout(tool_key, config, _devices_of_kind(self._gpu_devices, config.device), self.cpus)
 
         if not slots:
             token = _pool_executing.set(True)

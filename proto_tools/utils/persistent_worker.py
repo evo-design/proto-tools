@@ -240,6 +240,11 @@ _BASE_PASSTHROUGH = {
     # Model weights management
     "PROTO_HOME",
     "PROTO_MODEL_CACHE",
+    # Accelerator kinds hidden from this process stay hidden in its workers
+    "PROTO_HIDDEN_ACCELERATORS",
+    # PyTorch on the Apple GPU: cpu fallback for missing ops, and the memory ceiling
+    "PYTORCH_ENABLE_MPS_FALLBACK",
+    "PYTORCH_MPS_HIGH_WATERMARK_RATIO",
     # Shared-download lock waits in standalone_helpers.sh (proto_with_lock)
     "PROTO_LOCK_POLL_SECONDS",
     "PROTO_LOCK_STALL_SECONDS",
@@ -506,7 +511,7 @@ def _build_subprocess_env(
     of isolated tool environments.
 
     Args:
-        device (str): Target device (``"cpu"``, ``"cuda"``, ``"cuda:0"``, etc.).
+        device (str): Target device (``"cpu"``, ``"cuda"``, ``"cuda:0"``, ``"mps"``, etc.).
         tool_env_path (Path | str | None): Path to the tool's isolated venv.
         tool_env_vars (dict[str, list[str]] | None): Parsed env_vars.txt contents.
         env_overrides (dict[str, str] | None): Caller-supplied env vars applied
@@ -516,14 +521,20 @@ def _build_subprocess_env(
             ``OMP_NUM_THREADS`` / ``MKL_NUM_THREADS`` / etc., but available to
             any caller that needs to override a specific variable for one
             worker subprocess.
-        pin_visible_devices (bool): Restrict ``CUDA_VISIBLE_DEVICES`` to ``device``'s physical GPU(s) (local cuda:0..N-1) instead of the parent's value. For tools whose runtime picks a GPU itself.
+        pin_visible_devices (bool): Apply the device kind's ``pin_env`` instead of passing the parent's
+            visibility through: a cuda worker sees only its physical GPU(s), as local cuda:0..N-1, and an
+            mps worker is unchanged. A pinned cpu worker gets every kind's ``hide_env``.
         toolkit (str | None): Name of the toolkit running in the subprocess, used to choose its
             JAX compilation cache directory. If ``None``, leave the cache disabled.
     """
+    from proto_tools.utils.device import ACCELERATOR_KINDS, accelerator_probe, parse_device_string
     from proto_tools.utils.foundation_env import active_foundation_bin
     from proto_tools.utils.system_info import capture_subprocess_env
 
     env: dict[str, str] = {}
+    spec = parse_device_string(device)
+    # cuda settings apply to a cuda worker, and to an unpinned cpu worker, which may move onto a GPU in-process
+    reaches_cuda = spec.kind == "cuda" or (spec.kind == "cpu" and not pin_visible_devices)
 
     # Vars in [no_passthrough] don't inherit anything from the parent.
     no_passthrough = set((tool_env_vars or {}).get("no_passthrough", []))
@@ -561,7 +572,7 @@ def _build_subprocess_env(
     path_parts: list[str] = []
     if tool_env_path:
         path_parts.append(str(Path(tool_env_path) / "bin"))
-    if device != "cpu":
+    if spec.kind == "cuda":
         path_parts.append(_CUDA_BIN_DIR)
     for p in os.environ.get("PATH", "").split(":"):
         if p and p not in path_parts:
@@ -579,15 +590,17 @@ def _build_subprocess_env(
     env["PATH"] = ":".join(path_parts)
 
     # The CUDA runtime numbers GPUs (and reads CUDA_VISIBLE_DEVICES) in nvidia-smi's PCI order, not fastest first.
-    env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+    if reaches_cuda:
+        env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
 
-    # CUDA_VISIBLE_DEVICES: pinned workers see only their physical GPU(s) as local cuda:0..N-1; else pass parent's through.
-    if pin_visible_devices:
-        from proto_tools.utils.device import determine_visible_devices
-
-        env["CUDA_VISIBLE_DEVICES"] = determine_visible_devices(device)  # "" for cpu; physical indices for cuda
-        if device == "cpu":
-            env["JAX_PLATFORMS"] = "cpu"  # hide GPUs so JAX initializes on CPU only
+    # Pinned workers see only their device(s) through the kind's pin_env; else the parent's visibility passes through.
+    if pin_visible_devices and spec.kind == "cpu":
+        for kind in ACCELERATOR_KINDS:
+            env.update(accelerator_probe(kind).hide_env())
+        env["JAX_PLATFORMS"] = "cpu"  # JAX initializes on CPU only, whatever accelerator plugins it has
+    elif pin_visible_devices and spec.kind in ACCELERATOR_KINDS:
+        indices = range(spec.count) if spec.devices is None else [int(d.rpartition(":")[2]) for d in spec.devices]
+        env.update(accelerator_probe(spec.kind).pin_env(list(indices)))
     else:
         parent_cvd = os.environ.get("CUDA_VISIBLE_DEVICES")
         if parent_cvd is not None:

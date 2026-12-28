@@ -304,11 +304,11 @@ class OpenDDEV2Model:
 
     def close(self) -> None:
         """Release the held runner (its model and GPU memory)."""
-        from standalone_helpers import release_cuda_memory
+        from standalone_helpers import release_gpu_memory
 
         if self.runner is not None:
             self.runner = None
-            release_cuda_memory()
+            release_gpu_memory()
         self._cache_key = None
 
 

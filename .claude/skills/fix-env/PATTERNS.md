@@ -456,8 +456,8 @@ BIO_TOOLS_MANAGED_DEVICES=cuda:0,cuda:1   → CORRECT
 **Debugging:**
 ```bash
 python -c "
-from proto_tools.utils.device import number_of_visible_gpus, number_of_physical_gpus
-print(f'Physical: {number_of_physical_gpus()}, Visible: {number_of_visible_gpus()}')
+from proto_tools.utils.device import number_of_physical_gpus, visible_gpus
+print(f'Physical: {number_of_physical_gpus()}, Visible: {[str(g) for g in visible_gpus()]}')
 "
 echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-not set}"
 echo "BIO_TOOLS_MANAGED_DEVICES=${BIO_TOOLS_MANAGED_DEVICES:-not set}"

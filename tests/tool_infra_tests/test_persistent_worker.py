@@ -28,6 +28,7 @@ from proto_tools.utils.persistent_worker import (
     _parse_env_vars_file,
     _reemit_tagged_line,
 )
+from tests._gpu_mocks import install_fake_gpus
 
 _STANDALONE_HELPERS_SOURCE = (
     Path(__file__).parent.parent.parent / "proto_tools" / "utils" / "standalone_helpers_source" / "standalone_helpers"
@@ -1015,7 +1016,7 @@ def test_jax_compilation_cache_tool_opt_out(monkeypatch, tmp_path: Path):
     assert env["JAX_COMPILATION_CACHE_DIR"] == ""
 
 
-@pytest.mark.parametrize("device, expect_cuda", [("cpu", False), ("cuda", True)])
+@pytest.mark.parametrize("device, expect_cuda", [("cpu", False), ("cuda", True), ("mps:0", False)])
 def test_path_ordering(monkeypatch, tmp_path: Path, device, expect_cuda):
     """PATH: venv/bin > (cuda if GPU) > parent PATH > system dirs."""
     monkeypatch.setenv("CONDA_PREFIX", "/opt/conda")
@@ -1241,6 +1242,37 @@ def test_pinned_cpu_worker_sets_jax_platforms_cpu():
     env = _build_subprocess_env(device="cpu", pin_visible_devices=True)
     assert env["CUDA_VISIBLE_DEVICES"] == ""
     assert env["JAX_PLATFORMS"] == "cpu"
+
+
+def test_pinned_cpu_worker_applies_every_kinds_hide_env(monkeypatch):
+    """A pinned cpu worker gets each probe's hide_env."""
+    install_fake_gpus(monkeypatch, 1, mps=1)
+    monkeypatch.delenv("PROTO_HIDDEN_ACCELERATORS", raising=False)
+    env = _build_subprocess_env(device="cpu", pin_visible_devices=True)
+    assert env["PROTO_HIDDEN_ACCELERATORS"] == "mps"
+    assert "CUDA_DEVICE_ORDER" not in env
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+def test_mps_worker_is_never_pinned_and_gets_no_cuda_settings(monkeypatch, pinned):
+    """An mps worker has no visibility variable (pin_env is empty), and cuda's PATH entry and device order are left out."""
+    install_fake_gpus(monkeypatch, 0, mps=1)
+    env = _build_subprocess_env(device="mps:0", pin_visible_devices=pinned)
+    assert "CUDA_VISIBLE_DEVICES" not in env
+    assert "CUDA_DEVICE_ORDER" not in env
+    assert "PROTO_HIDDEN_ACCELERATORS" not in env
+    assert "JAX_PLATFORMS" not in env
+
+
+def test_unpinned_cpu_worker_keeps_cuda_device_order():
+    """An unpinned cpu worker may move onto a GPU in-process, so it numbers GPUs as nvidia-smi does."""
+    assert _build_subprocess_env(device="cpu")["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
+
+
+def test_pinned_cuda_worker_sees_only_its_physical_gpu(monkeypatch):
+    install_fake_gpus(monkeypatch, 4, cuda_visible_devices="1,3")
+    env = _build_subprocess_env(device="cuda:1", pin_visible_devices=True)
+    assert (env["CUDA_VISIBLE_DEVICES"], env["CUDA_DEVICE_ORDER"]) == ("3", "PCI_BUS_ID")
 
 
 @pytest.mark.parametrize(

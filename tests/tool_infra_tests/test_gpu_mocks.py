@@ -16,7 +16,7 @@ _HOST = "2,3"
 
 @fake_gpus(3)
 def test_the_marker_installs_the_machine():
-    assert device.number_of_visible_gpus() == 3
+    assert [str(gpu) for gpu in device.visible_gpus()] == ["cuda:0", "cuda:1", "cuda:2"]
     assert device.nvidia_smi_present()
     assert "CUDA_VISIBLE_DEVICES" not in os.environ
 
@@ -30,7 +30,7 @@ def test_the_marker_takes_the_installers_keywords():
 @fake_gpus(2)
 def test_an_installed_machine_replaces_the_marked_one(monkeypatch):
     install_fake_gpus(monkeypatch, 0, nvidia_smi=False)
-    assert device.number_of_visible_gpus() == 0
+    assert device.visible_gpus() == []
     assert not device.nvidia_smi_present()
 
 
@@ -64,5 +64,5 @@ def test_the_guard_restores_and_names_leaked_detection():
 @fake_gpus(None)
 def test_a_machine_with_no_inventory_reads_as_no_gpus():
     assert device._cuda_inventory() is None
-    assert device.number_of_visible_gpus() == 0
+    assert device.visible_gpus() == []
     assert not device.nvidia_smi_present()

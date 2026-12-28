@@ -6,10 +6,12 @@ Tests for standalone_helpers.py.
 import os
 import subprocess
 import sys
+import types
+from pathlib import Path
 
 import pytest
 
-from proto_tools.utils.device import determine_visible_devices
+from proto_tools.utils.device import accelerator_probe
 from proto_tools.utils.standalone_helpers_source.standalone_helpers import (
     _parse_cuda_indices,
     get_subprocess_device_env,
@@ -23,41 +25,42 @@ _real_gpu_shares_system_memory = device_helpers.gpu_shares_system_memory
 # ── Consistency: standalone_helpers vs main codebase ──────────────────────────
 
 
-def test_get_subprocess_device_env_matches_determine_visible_devices_cpu():
-    """Verify CPU device handling matches between standalone and main."""
-    env = get_subprocess_device_env("cpu")
-    expected = determine_visible_devices("cpu")
+def _host_pin(*indices: int) -> str:
+    """Return the CUDA_VISIBLE_DEVICES the host's cuda probe pins visible ``indices`` to."""
+    return accelerator_probe("cuda").pin_env(list(indices))["CUDA_VISIBLE_DEVICES"]
 
-    assert env["CUDA_VISIBLE_DEVICES"] == expected, (
-        "get_subprocess_device_env('cpu') should match determine_visible_devices('cpu')"
-    )
+
+def test_get_subprocess_device_env_hides_cuda_on_cpu_as_the_host_does():
+    """A cpu subprocess sees no NVIDIA GPU, as the host's cuda probe hides it."""
+    expected = accelerator_probe("cuda").hide_env()["CUDA_VISIBLE_DEVICES"]
+    assert get_subprocess_device_env("cpu")["CUDA_VISIBLE_DEVICES"] == expected
 
 
 @fake_gpus(8)
-def test_get_subprocess_device_env_matches_determine_visible_devices_with_parent(monkeypatch):
+def test_get_subprocess_device_env_matches_host_pinning_with_parent(monkeypatch):
     """Verify device mapping matches when parent has CUDA_VISIBLE_DEVICES set."""
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3,5,7")
 
     # Test single device mapping
     env = get_subprocess_device_env("cuda:0")
-    expected = determine_visible_devices("cuda:0")
+    expected = _host_pin(0)
     assert env["CUDA_VISIBLE_DEVICES"] == expected, "Logical cuda:0 should map to physical GPU 3"
 
     env = get_subprocess_device_env("cuda:1")
-    expected = determine_visible_devices("cuda:1")
+    expected = _host_pin(1)
     assert env["CUDA_VISIBLE_DEVICES"] == expected, "Logical cuda:1 should map to physical GPU 5"
 
     env = get_subprocess_device_env("cuda:2")
-    expected = determine_visible_devices("cuda:2")
+    expected = _host_pin(2)
     assert env["CUDA_VISIBLE_DEVICES"] == expected, "Logical cuda:2 should map to physical GPU 7"
 
     # Single visible parent device
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4")
-    assert get_subprocess_device_env("cuda:0")["CUDA_VISIBLE_DEVICES"] == determine_visible_devices("cuda:0")
+    assert get_subprocess_device_env("cuda:0")["CUDA_VISIBLE_DEVICES"] == _host_pin(0)
 
     # Spaces in the parent value are stripped
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", " 3, 5 , 7 ")
-    assert get_subprocess_device_env("cuda:0")["CUDA_VISIBLE_DEVICES"] == determine_visible_devices("cuda:0")
+    assert get_subprocess_device_env("cuda:0")["CUDA_VISIBLE_DEVICES"] == _host_pin(0)
 
 
 @fake_gpus(8)
@@ -67,12 +70,12 @@ def test_get_subprocess_device_env_matches_multi_device(monkeypatch):
 
     # Test multi-device shorthand: cuda:2,3
     env = get_subprocess_device_env("cuda:2,3")
-    expected = determine_visible_devices("cuda:2,3")
+    expected = _host_pin(2, 3)
     assert env["CUDA_VISIBLE_DEVICES"] == expected, "cuda:2,3 should map to physical GPUs 5,7"
 
     # Test multi-device verbose: cuda:0,cuda:1
     env = get_subprocess_device_env("cuda:0,cuda:1")
-    expected = determine_visible_devices("cuda:0,cuda:1")
+    expected = _host_pin(0, 1)
     assert env["CUDA_VISIBLE_DEVICES"] == expected, "cuda:0,cuda:1 should map to physical GPUs 0,1"
 
 
@@ -394,13 +397,14 @@ def test_resolve_weights_dir_in_env_no_venv_raises(monkeypatch):
         resolve_weights_dir("fampnn")
 
 
-# ── oom (CUDA OOM detection / cleanup / actionable errors) ────────────────────
+# ── oom (GPU OOM detection / cleanup / actionable errors) ────────────────────
 
 from proto_tools.utils.standalone_helpers_source.standalone_helpers import (  # noqa: E402 -- grouped with tests below
     GpuOutOfMemoryError,
-    is_cuda_oom,
+    is_gpu_oom,
     oom_guard,
     raise_oom,
+    release_gpu_memory,
 )
 
 
@@ -409,17 +413,48 @@ from proto_tools.utils.standalone_helpers_source.standalone_helpers import (  # 
     [
         "CUDA out of memory. Tried to allocate 2.00 GiB",  # torch marker
         "jaxlib.xla_extension.XlaRuntimeError: RESOURCE_EXHAUSTED: Failed to allocate 2GB",  # JAX marker
+        "MPS backend out of memory (MPS allocated: 17.97 GB, other allocations: 1.02 GB, max allowed: 18.13 GB)",
     ],
 )
-def test_is_cuda_oom_detects_markers(text):
+def test_is_gpu_oom_detects_markers(text):
     """Torch and JAX OOM markers are detected from both strings and exceptions."""
-    assert is_cuda_oom(text)
-    assert is_cuda_oom(RuntimeError(text))
+    assert is_gpu_oom(text)
+    assert is_gpu_oom(RuntimeError(text))
 
 
 @pytest.mark.parametrize("text", ["ValueError: bad input", ""])
-def test_is_cuda_oom_ignores_non_oom(text):
-    assert not is_cuda_oom(text)
+def test_is_gpu_oom_ignores_non_oom(text):
+    assert not is_gpu_oom(text)
+
+
+@pytest.mark.parametrize(
+    ("cuda_initialized", "mps_available", "emptied"),
+    [(True, False, ["cuda"]), (False, True, ["mps"]), (False, False, [])],
+)
+def test_release_gpu_memory_empties_only_kinds_in_use(monkeypatch, cuda_initialized, mps_available, emptied):
+    """Only the GPU kinds this process actually uses get their cache emptied."""
+    from proto_tools.utils.standalone_helpers_source.standalone_helpers import oom
+
+    fake_torch = types.SimpleNamespace(
+        cuda=types.SimpleNamespace(is_initialized=lambda: cuda_initialized),
+        backends=types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda: mps_available)),
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    calls: list[str] = []
+    monkeypatch.setattr(oom, "empty_cache", calls.append)
+    release_gpu_memory()
+    assert calls == emptied
+
+
+def test_release_gpu_memory_without_torch(monkeypatch):
+    """A torch-free (JAX-only) env still gets ``gc.collect`` and no error."""
+    from proto_tools.utils.standalone_helpers_source.standalone_helpers import oom
+
+    monkeypatch.setitem(sys.modules, "torch", None)
+    calls: list[str] = []
+    monkeypatch.setattr(oom, "empty_cache", calls.append)
+    release_gpu_memory()
+    assert calls == []
 
 
 def test_raise_oom_is_actionable_and_chained():
@@ -498,7 +533,33 @@ from types import SimpleNamespace  # noqa: E402
 from proto_tools.utils.standalone_helpers_source.standalone_helpers.memory import (  # noqa: E402
     JAX_UNTRACKED_MEMORY_REASON,
     get_jax_memory_stats,
+    get_pytorch_memory_stats,
 )
+
+
+def test_get_pytorch_memory_stats_reports_process_memory_for_cpu(monkeypatch):
+    """PyTorch tracks no CPU tensor allocations, so a CPU device reports the worker process's memory, without torch."""
+    monkeypatch.setitem(sys.modules, "torch", None)
+    stats = get_pytorch_memory_stats("cpu")
+    assert stats["available"] and stats["scope"] == "process", stats
+    assert stats["max_allocated_bytes"] > 0
+    if sys.platform.startswith("linux"):
+        assert 0 < stats["allocated_bytes"] <= stats["max_allocated_bytes"]
+
+
+def test_process_memory_peak_is_never_below_current(monkeypatch):
+    """Linux updates ``ru_maxrss`` lazily, so current RSS can read above it; the reported peak covers current."""
+    import io
+
+    from proto_tools.utils.standalone_helpers_source.standalone_helpers import memory
+
+    monkeypatch.setattr(memory.sys, "platform", "linux")
+    monkeypatch.setattr(memory.resource, "getrusage", lambda _who: SimpleNamespace(ru_maxrss=100))  # KiB
+    monkeypatch.setattr(memory.os, "sysconf", lambda _name: 4096)
+    monkeypatch.setattr(memory, "open", lambda _path: io.StringIO("0 50 0 0 0 0 0"), raising=False)  # 50 pages
+    stats = memory._process_memory_stats()
+    assert stats["allocated_bytes"] == 50 * 4096
+    assert stats["max_allocated_bytes"] == 50 * 4096
 
 
 def test_get_jax_memory_stats_reports_untracked_allocator(monkeypatch):
@@ -523,3 +584,45 @@ def test_msa_rows_report_warns_only_when_a_sent_alignment_never_loads(caplog):
         report_msa_rows_loaded("tool", loaded={"A": 1, "B": 1, "C": 40}, sent={"A": 120, "B": 1, "C": 120})
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert warnings == ["tool: supplied MSA did not reach the model for chain(s) A; it loaded only the query"]
+
+
+# ── Kind dispatch ────────────────────────────────────────────────────────────
+
+from proto_tools.utils.env_runner import run_in_env  # noqa: E402
+from proto_tools.utils.standalone_helpers_source.standalone_helpers import (  # noqa: E402
+    device_kind,
+    resolve_jax_device,
+)
+
+_DEVICE_HELPERS_CHECK = Path(__file__).resolve().parent / "_device_helpers_env_check.py"
+
+
+@pytest.mark.parametrize(
+    ("device", "kind"),
+    [("cpu", "cpu"), ("cuda", "cuda"), ("cudax2", "cuda"), ("cuda:0,cuda:1", "cuda"), ("mps", "mps"), ("mps:0", "mps")],
+)
+def test_device_kind(device, kind):
+    assert device_kind(device) == kind
+
+
+@pytest.mark.parametrize("device", ["gpu", "mpsx", "cudas"])
+def test_device_kind_rejects_unknown_devices(device):
+    with pytest.raises(ValueError, match="unrecognized device"):
+        device_kind(device)
+
+
+def test_get_subprocess_device_env_leaves_mps_unchanged(monkeypatch):
+    """The Apple GPU has no visibility variable, so a CLI subprocess gets the worker's env as is."""
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3")
+    assert get_subprocess_device_env("mps:0") == dict(os.environ)
+
+
+def test_resolve_jax_device_refuses_mps():
+    with pytest.raises(ValueError, match="no Apple GPU backend"):
+        resolve_jax_device("mps:0")
+
+
+@pytest.mark.uses_env
+def test_device_helpers_dispatch_on_kind_in_a_torch_env():
+    output = run_in_env("mock_mps_tool", script=str(_DEVICE_HELPERS_CHECK), timeout=1800)
+    assert "DEVICE_HELPERS_OK" in output, output

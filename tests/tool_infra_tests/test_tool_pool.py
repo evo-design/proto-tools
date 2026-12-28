@@ -259,7 +259,7 @@ def test_listed_gpus_resolve_to_this_machines_gpus(monkeypatch, gpus, listed, re
     [
         (1, ["gpu:1"], ValueError, "names GPU 1, but only 1 are visible"),
         (1, ["gpux2"], ValueError, "asks for 2 GPUs, but only 1 are visible"),
-        (0, ["gpu"], RuntimeError, "needs a GPU, but none is visible"),
+        (0, ["gpu"], ValueError, "needs a GPU, but none is visible"),
         (0, ["cuda"], RuntimeError, "lists 'cuda' but only 0 are visible"),
         (1, ["cudax2"], RuntimeError, "lists 'cudax2' but only 1 are visible"),
         (2, ["cpu"], ValueError, "lists 'cpu', which is not a GPU"),
@@ -285,6 +285,41 @@ def test_gpus_all_resolves_to_visible_set():
     """gpus='all' (default) returns every visible GPU."""
     pool = ToolPool(cpus=1)  # gpus defaults to "all"
     assert pool._resolve_gpus() == ["cuda:0", "cuda:1", "cuda:2"]
+
+
+@pytest.mark.parametrize(
+    ("gpus", "resolved"), [("all", ["mps:0"]), (1, ["mps:0"]), (["gpu"], ["mps"]), (["mps:0"], ["mps:0"])]
+)
+def test_gpus_resolve_on_an_apple_gpu(monkeypatch, gpus, resolved):
+    """On an Apple silicon Mac the pool holds the one Apple GPU, never more."""
+    install_fake_gpus(monkeypatch, 0, mps=1)
+    assert ToolPool(gpus=gpus, cpus=1)._resolve_gpus() == resolved
+
+
+@pytest.mark.parametrize(
+    ("gpus", "error", "match"),
+    [
+        (2, RuntimeError, "requested gpus=2 but only 1 are visible"),
+        (["mpsx2"], RuntimeError, "lists 'mpsx2' but only 1 are visible"),
+        (["mps:1"], ValueError, "names GPU 1, but only 1 are visible"),
+    ],
+)
+def test_gpus_beyond_the_apple_gpu_are_refused(monkeypatch, gpus, error, match):
+    install_fake_gpus(monkeypatch, 0, mps=1)
+    with pytest.raises(error, match=match):
+        ToolPool(gpus=gpus, cpus=1)._resolve_gpus()
+
+
+@pytest.mark.parametrize(("device", "used"), [("mps", {"mps:0"}), ("cuda", {"cuda:0", "cuda:1"})])
+def test_dispatch_uses_only_devices_of_the_resolved_kind(clean_registry, device, used):
+    """A pool holding several kinds gives each call only the kind its config resolved to."""
+    func, call_log = _register_mock_tool(clean_registry)
+    pool = ToolPool(cpus=1)
+    pool._gpu_devices = ["cuda:0", "cuda:1", "mps:0"]
+
+    pool._parallel_dispatch("mock-process", func, MockInput(items=["a", "b", "c", "d"]), MockConfig(device=device))
+
+    assert {call["device"] for call in call_log} == used
 
 
 def test_gpus_negative_raises():
@@ -1214,7 +1249,7 @@ def test_all_partitions_fail(clean_registry):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.uses_gpu(2)
+@pytest.mark.uses_gpu(2, kind="cuda")
 @pytest.mark.slow
 def test_gpu_fanout_results_in_original_order():
     """Results must be reassembled in original input order."""
@@ -1261,7 +1296,7 @@ def test_gpu_fanout_results_in_original_order():
         DeviceManager.reset_instance()
 
 
-@pytest.mark.uses_gpu(2)
+@pytest.mark.uses_gpu(2, kind="cuda")
 @pytest.mark.slow
 def test_gpu_fanout_persistence_across_pool_calls():
     """Workers should persist across calls within the same pool context.

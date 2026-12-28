@@ -13,6 +13,7 @@ from proto_tools.tools.sequence_scoring.borzoi import (
     BORZOI_OUTPUT_FLANK,
     BORZOI_OUTPUT_RESOLUTION,
 )
+from tests._gpu_mocks import fake_gpus
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_dna_sequences
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
@@ -64,6 +65,7 @@ def test_borzoi_input_rejects_wrong_length():
         BorzoiInput(sequences="ATCG" * 200000)
 
 
+@fake_gpus(1)
 def test_borzoi_run_extracts_target_aligned_window(monkeypatch):
     """run_borzoi should dispatch exact-context windows and return source coordinates."""
     from proto_tools.tools.sequence_scoring.borzoi import (
@@ -119,6 +121,7 @@ def test_borzoi_run_extracts_target_aligned_window(monkeypatch):
 
 
 @pytest.mark.parametrize(("species", "expected_flash_attn"), [("human", True), ("mouse", False)])
+@fake_gpus(1)
 def test_borzoi_flash_attn_is_derived_from_species(monkeypatch, species, expected_flash_attn):
     """Borzoi selects FlashAttention internally from the species checkpoint."""
     from proto_tools.tools.sequence_scoring.borzoi import BorzoiConfig, BorzoiInput, borzoi_prediction, run_borzoi
@@ -156,6 +159,7 @@ def test_borzoi_config_does_not_restart_worker_per_replicate():
     assert "species" not in reload_fields
 
 
+@fake_gpus(1)
 def test_borzoi_run_raises_when_worker_returns_wrong_replicate(monkeypatch):
     """run_borzoi must raise when the worker reports a mismatched applied_replicate.
 

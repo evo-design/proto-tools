@@ -469,7 +469,7 @@ def test_esm2_sample_entropy_masking_shares_esm2_worker(monkeypatch: pytest.Monk
         masking_strategy=MaskingStrategy(method="entropy", num_mutations=3),
         temperature=1.0,
         batch_size=1,
-        device="cuda",
+        device="gpu",
     )
     # An isolated cache hides the module's persistent esm2 worker so the auto-persist overlay is seeded.
     with ToolInstance.scope():

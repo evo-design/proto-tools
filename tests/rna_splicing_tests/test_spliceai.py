@@ -213,13 +213,13 @@ def test_spliceai_predict_cpu() -> None:
 @pytest.mark.uses_gpu
 def test_spliceai_score_gpu(tmp_path: Path) -> None:
     """SpliceAI variant scoring on GPU."""
-    _run_score(tmp_path, "cuda")
+    _run_score(tmp_path, "gpu")
 
 
 @pytest.mark.uses_gpu
 def test_spliceai_predict_gpu() -> None:
     """SpliceAI raw prediction on GPU."""
-    _run_predict("cuda")
+    _run_predict("gpu")
 
 
 # ── Benchmark ─────────────────────────────────────────────────────────────────
@@ -276,7 +276,7 @@ def test_spliceai_score_benchmark(request: pytest.FixtureRequest, tmp_path: Path
     # device is pinned deliberately: this benchmark scores against a fixture mini-genome that
     # exists only on this machine, so the config refuses a remote device by design. Leaving the
     # harness to route it would turn --use-modal into a guaranteed refusal rather than a measurement.
-    config = SpliceAIScoreConfig(reference_fasta=str(genome), annotation=str(annotation), device="cuda")
+    config = SpliceAIScoreConfig(reference_fasta=str(genome), annotation=str(annotation), device="gpu")
 
     result = benchmark_twice(request, "spliceai", lambda: run_spliceai_score(inputs, config))
     validate_output(result)

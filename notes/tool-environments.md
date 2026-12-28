@@ -278,12 +278,12 @@ Each tool's `standalone/env_vars.txt` supports three sections:
 - `[set]`: Literal `KEY=VALUE` assignments, with `${VENV_PATH}` interpolation
 - `[no_passthrough]`: Variable names whose parent value is **blocked** from leaking into the subprocess. For `LD_LIBRARY_PATH` this also skips the `$CONDA_PREFIX/lib` append, though the host directory containing `libcuda.so.1` is still added so GPU init works, and `[set]` entries still apply. Use this for tools whose pip-bundled libs (e.g. JAX's RPATH'd CUDA wheels) get ABI-shadowed by the parent's libs.
 
-**Always passed through** (`_BASE_PASSTHROUGH` in `persistent_worker.py`): identity, locale, temp dirs, Hugging Face and proto paths, package caches, network proxies, and TLS trust (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, `PIP_CERT`). Everything else is blocked unless a tool lists it under `[passthrough]`. If HTTPS fetches in `setup.sh` fail certificate verification, for example `git` reporting `error setting certificate file: /etc/pki/tls/certs/ca-bundle.crt` inside a container whose CA bundle lives elsewhere than where the host's `git` was built to look, export the matching variable before running, e.g. `GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt`.
+**Always passed through** (`_BASE_PASSTHROUGH` in `persistent_worker.py`): identity, locale, temp dirs, Hugging Face and proto paths, `PROTO_HIDDEN_ACCELERATORS`, the PyTorch MPS settings (`PYTORCH_ENABLE_MPS_FALLBACK`, `PYTORCH_MPS_HIGH_WATERMARK_RATIO`), package caches, network proxies, and TLS trust (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, `PIP_CERT`). Everything else is blocked unless a tool lists it under `[passthrough]`. If HTTPS fetches in `setup.sh` fail certificate verification, for example `git` reporting `error setting certificate file: /etc/pki/tls/certs/ca-bundle.crt` inside a container whose CA bundle lives elsewhere than where the host's `git` was built to look, export the matching variable before running, e.g. `GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt`.
 
 **Auto-set environment variables** (always injected by `_build_subprocess_env()`):
 - `CONDA_PREFIX`: set to the **tool env path** (not the parent conda env) so uv/pip install into the correct environment
 - `VIRTUAL_ENV`: set to the **tool env path** for uv >=0.10 compatibility
-- `PATH`: `tool_env/bin` > `cuda/bin` (GPU) > parent PATH entries > system dirs > `foundation_env/bin` (when the foundation env is in use)
+- `PATH`: `tool_env/bin` > `cuda/bin` (cuda workers) > parent PATH entries > system dirs > `foundation_env/bin` (when the foundation env is in use)
 - `JAX_COMPILATION_CACHE_DIR`: a per-toolkit directory beside the model weights, so JAX tools reuse compiled programs across processes (see [storage.md](storage.md#jax-compilation-cache)). A tool opts out with an empty `JAX_COMPILATION_CACHE_DIR=` under `[set]`
 - `LD_LIBRARY_PATH`: tool-specific `[set]` paths > parent `LD_LIBRARY_PATH` entries > `$CONDA_PREFIX/lib` (the latter two are skipped when `LD_LIBRARY_PATH` is in `[no_passthrough]`, in which case just the host's `libcuda.so.1` dir is appended)
 
@@ -492,7 +492,7 @@ For tools that spawn CLI subprocesses (Boltz2, RFDiffusion3, Protenix, AlphaFold
 ```python
 from standalone_helpers import get_subprocess_device_env
 
-env = get_subprocess_device_env("cuda:2")  # Maps to physical GPU
+env = get_subprocess_device_env("cuda:2")  # Maps to physical GPU; "mps" returns the env unchanged
 subprocess.run(cmd, env=env)
 ```
 
@@ -524,7 +524,7 @@ def to_device(device: str) -> dict:
         return {"success": True, "device": device}
     return {"success": True, "device": device, "note": "model not loaded yet"}
 ```
-The wrapper's `.to_device()` uses `move_model_to_device()` from `standalone_helpers`. It calls `model.to()`, frees CUDA memory via `torch.cuda.empty_cache()` when moving off GPU, and makes the new GPU current (`set_current_cuda_device`), so later `.cuda()` calls and Triton kernels follow the model. A movable tool's worker sees every GPU, so it must also *load* on the leased device: see the routing rules in `notes/device-management.md`. On an Exclusive_Process host these tools are pinned too, and respawn instead of moving.
+The wrapper's `.to_device()` uses `move_model_to_device()` from `standalone_helpers`. It calls `model.to()`, frees the old GPU's cache (`empty_cache`, for cuda or mps) when moving off it, and makes the new GPU current (`set_current_cuda_device`), so later `.cuda()` calls and Triton kernels follow the model. A movable tool's worker sees every GPU, so it must also *load* on the leased device: see the routing rules in `notes/device-management.md`. On an Exclusive_Process host these tools are pinned too, and respawn instead of moving.
 
 **JAX tools** (AlphaFold2, ProteinMPNN, AlphaGenome, …) do **not** implement `to_device()`. A JAX runtime initializes a context on *every* visible GPU, so these tools set `pin_visible_devices=True` on the `@tool` registration. The worker is then spawned with `CUDA_VISIBLE_DEVICES` restricted to its assigned physical GPU(s), which it addresses as local `cuda:0..N-1`, and the model is placed on its sole visible GPU at load — there is nothing to move. Because `CUDA_VISIBLE_DEVICES` is fixed for a process, a JAX worker cannot reach another GPU in-process, so DeviceManager **respawns** it on a device change (and kills it on eviction). The user-facing `device=` selection is unchanged; the logical→physical mapping is internal. See `notes/device-management.md`.
 

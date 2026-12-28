@@ -5,16 +5,10 @@ import math
 import pytest
 from pydantic import ValidationError
 
+from tests._gpu_mocks import fake_gpus
 from tests.conftest import benchmark_twice, random_dna_sequences
 from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
-
-
-def _skip_if_no_malinois_gpu() -> None:
-    from proto_tools.utils.device import number_of_visible_gpus
-
-    if number_of_visible_gpus() < 1:
-        pytest.skip("Malinois GPU test requires a visible CUDA GPU")
 
 
 def _load_malinois_worker(monkeypatch):
@@ -127,6 +121,7 @@ def test_malinois_gradient_input_validates_dna_logits() -> None:
         MalinoisGradientInput(inputs=[])
 
 
+@fake_gpus(1)
 def test_malinois_run_dispatches_and_maps_scores(monkeypatch) -> None:
     """run_malinois_score dispatches to the Malinois worker and maps per-cell scores."""
     import proto_tools.tools.sequence_scoring.malinois.malinois_score as malinois_score
@@ -170,6 +165,7 @@ def test_malinois_run_rejects_wrong_sequence_length() -> None:
         run_malinois_score(MalinoisScoreInput(sequences=["A" * 199]), MalinoisScoreConfig())
 
 
+@fake_gpus(1)
 def test_malinois_gradient_dispatches_gradient_terms(monkeypatch) -> None:
     """run_malinois_gradient dispatches relaxed DNA logits and one term per requested cell."""
     import proto_tools.tools.sequence_scoring.malinois.malinois_score as malinois_score
@@ -264,7 +260,7 @@ def test_malinois_gradient_probability_mode_matches_logit_mode() -> None:
     )
 
     logits = [[0.1, 0.2, 0.3, 0.4]] * 200
-    config = MalinoisGradientConfig(device="cuda")
+    config = MalinoisGradientConfig(device="gpu")
 
     logit_mode = run_malinois_gradient(MalinoisGradientInput(inputs=[logits], temperature=1.0), config)
     probability_mode = run_malinois_gradient(
@@ -282,13 +278,11 @@ def test_malinois_gradient_probability_mode_matches_logit_mode() -> None:
 @pytest.mark.slow
 def test_malinois_real_gpu_scores_sequences() -> None:
     """Real GPU smoke test for Malinois scoring through the tool worker."""
-    _skip_if_no_malinois_gpu()
-
     from proto_tools.tools.sequence_scoring.malinois import MalinoisScoreConfig, MalinoisScoreInput, run_malinois_score
 
     result = run_malinois_score(
         MalinoisScoreInput(sequences=["ACGT" * 50, "TGCA" * 50]),
-        MalinoisScoreConfig(cell_types=["K562", "HepG2", "SKNSH"], batch_size=2, device="cuda"),
+        MalinoisScoreConfig(cell_types=["K562", "HepG2", "SKNSH"], batch_size=2, device="gpu"),
     )
 
     assert len(result.results) == 2
@@ -305,8 +299,6 @@ def test_malinois_real_gpu_scores_sequences() -> None:
 @pytest.mark.slow
 def test_malinois_real_gpu_gradient() -> None:
     """Real GPU smoke test for batched differentiable Malinois scoring."""
-    _skip_if_no_malinois_gpu()
-
     from proto_tools.tools.sequence_scoring.malinois import (
         MalinoisActivityTerm,
         MalinoisGradientConfig,
@@ -322,7 +314,7 @@ def test_malinois_real_gpu_gradient() -> None:
                 MalinoisActivityTerm(cell_type="HepG2"),
                 MalinoisActivityTerm(cell_type="SKNSH"),
             ],
-            device="cuda",
+            device="gpu",
         ),
     )
 
@@ -349,8 +341,6 @@ def test_malinois_one_hot_relaxed_input_matches_discrete_scores() -> None:
     off-by-one in the relaxed encoding. ``temperature=None`` makes the comparison exact: a
     softmax over one-hot *logits* would not be one-hot.
     """
-    _skip_if_no_malinois_gpu()
-
     from proto_tools.tools.sequence_scoring.malinois import (
         MalinoisActivityTerm,
         MalinoisGradientConfig,
@@ -367,14 +357,14 @@ def test_malinois_one_hot_relaxed_input_matches_discrete_scores() -> None:
 
     discrete = run_malinois_score(
         MalinoisScoreInput(sequences=[sequence]),
-        MalinoisScoreConfig(cell_types=["K562"], device="cuda"),
+        MalinoisScoreConfig(cell_types=["K562"], device="gpu"),
     )
     relaxed = run_malinois_gradient(
         MalinoisGradientInput(inputs=[one_hot], temperature=None),
         MalinoisGradientConfig(
             gradient_terms=[MalinoisActivityTerm(cell_type="K562")],
             compute_gradient=False,
-            device="cuda",
+            device="gpu",
         ),
     )
 
@@ -391,8 +381,6 @@ def test_malinois_one_hot_relaxed_input_matches_discrete_scores() -> None:
 @pytest.mark.slow
 def test_malinois_real_gpu_batched_gradient_matches_batch_size_one_calls() -> None:
     """Batched gradient results match separate B=1 calls for the same logits."""
-    _skip_if_no_malinois_gpu()
-
     import numpy as np
 
     from proto_tools.tools.sequence_scoring.malinois import (
@@ -413,7 +401,7 @@ def test_malinois_real_gpu_batched_gradient_matches_batch_size_one_calls() -> No
             MalinoisActivityTerm(cell_type="HepG2"),
             MalinoisActivityTerm(cell_type="SKNSH"),
         ],
-        device="cuda",
+        device="gpu",
     )
     with ToolInstance.persist_tool("malinois") as instance:
         batched = run_malinois_gradient(MalinoisGradientInput(inputs=logits_batch), config, instance=instance)

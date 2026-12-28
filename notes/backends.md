@@ -16,33 +16,47 @@ layer), and the backend step in `ToolRegistry`'s wrapper.
 | Field | Meaning |
 |---|---|
 | `name` | Identifier used in `config.backend` and `PROTO_BACKEND`. A lowercase identifier. |
-| `supported_devices` | Concrete device kinds it runs on, e.g. `{"cpu", "cuda"}`. `gpu` is a request, never listed here. |
 | `hardware_reason(device)` | Why this machine cannot run it on `device`, or None. Checks the machine itself, such as a driver or GPU architecture. Device kind is checked separately. |
 | `preferred_on` | Platform keys (`platform_key()`, e.g. `darwin-arm64`) where an unset backend tries this one before `reference`. |
 
-`register_backend(spec)` adds one and `get_backend(name)` returns it. `reference` is registered
-with `supported_devices={"cpu", "cuda"}` and no hardware requirement.
+`register_backend(spec)` adds one and `get_backend(name)` returns it. Registering the same spec
+again is a no-op, and a different spec under a taken name raises. `reference` is registered with no
+hardware requirement. Which devices a backend runs on is a property of each tool, so it lives on
+the config.
 
 ## Configs
 
 Every config has backends; nothing opts in.
 
-- `available_backends: ClassVar[tuple[str, ...]] = ("reference",)`. A toolkit that implements
-  another backend lists it: `available_backends = ("reference", "localfold")`.
+- `supported_backend_devices` maps each backend the tool implements to the concrete device kinds
+  it runs on there. `gpu` is a request, never listed. `BaseConfig` has `{"reference": {"cpu"}}`
+  and `GPUToolConfig` has `{"reference": {"cpu", "cuda"}}`. A toolkit with another backend
+  declares the whole table:
+
+  ```python
+  supported_backend_devices: ClassVar[BackendDevices] = {
+      REFERENCE: {"cpu", "cuda"},
+      LOCALFOLD: {"cpu", "mps"},
+  }
+  ```
+
+  The class freezes it when it is defined, and raises `TypeError` for a table without
+  `reference`, an unregistered backend, an empty set, or an unknown kind. Register the backend
+  before the class that lists it. Registration also refuses a table that lists an accelerator
+  kind on a config that does not inherit `GPUToolConfig`. The JSON schema exports the table
+  sorted, and the deployment fingerprint ignores it.
 - `backend: str | None` is a field on `BaseConfig`. `None` resolves per call. It is part of the
-  cache key, so results from different backends never share an entry. The JSON schema lists
-  `available_backends` as its choices.
+  cache key, so results from different backends never share an entry. The JSON schema lists the
+  table's keys as its choices.
 - Every output records the backend that produced it in `BaseToolOutput.backend`. Error outputs
   and iterable cache hits record it too.
 
 ### What a backend supports
 
-Four hooks, from most to least declarative:
+The table says which devices each backend takes. Three hooks refine it, from most to least
+declarative:
 
-1. **Devices.** `backend_supported_devices(backend)` returns the device kinds this tool runs on with that
-   backend. It defaults to the backend's `supported_devices`. Override it where this tool's
-   implementation runs on fewer kinds.
-2. **Field marker.** `ConfigField(backend_incompatible_values=...)` maps each backend with a
+1. **Field marker.** `ConfigField(backend_incompatible_values=...)` maps each backend with a
    conflict to the values of the field it does not implement:
 
    ```python
@@ -54,7 +68,7 @@ Four hooks, from most to least declarative:
    A key is a backend name, or `"<backend>:<device kind>"` for a value only one build lacks (the
    device kind identifies the build, e.g. `mps` is LocalFold's Metal build). It is copied into the
    field's JSON schema, so UIs and docs can show per-backend support.
-3. **Combinations.** `backend_incompatible_combinations` lists field values a backend does not
+2. **Combinations.** `backend_incompatible_combinations` lists field values a backend does not
    implement together. One matches when every listed field holds one of its listed values:
 
    ```python
@@ -68,7 +82,7 @@ Four hooks, from most to least declarative:
 
    It takes two or more fields (one field takes the marker), keys like the marker, and is copied
    into the config's JSON schema. A misspelled field is rejected when the class is defined.
-4. **`incompatible_backend_reason(backend, device)`.** The base reads the markers and
+3. **`incompatible_backend_reason(backend, device)`.** The base reads the markers and
    combinations and returns, for the first conflict, a reason naming the settings and backend:
    `"templates=True is not implemented for backend 'localfold'"`, with `" on mps"` for a
    build-specific key. Override it only for a rule the declarative forms cannot list, such as a
@@ -77,7 +91,7 @@ Four hooks, from most to least declarative:
 
 Neither a marker nor a combination may refuse the defaults
 (`test_backend_markers_never_list_a_default`): a default config runs on every backend in
-`available_backends`, so a backend that cannot run the defaults is left out of `available_backends` instead.
+the table, so a backend that cannot run the defaults is left out of the table instead.
 
 ### `GPUToolConfig`
 
@@ -95,28 +109,47 @@ A class that inherits `GPUToolConfig` through a second base must list that base 
 own `device` field: pydantic takes an inherited field from the first base that has it, and every
 config inherits `BaseConfig`'s `"cpu"` default (see `ParadeStabilityGradientConfig`).
 
+### Settings that never touch the device
+
+`GPUToolConfig.ignores_device()` returns True for a mode that never uses the local accelerator,
+such as MMseqs2's remote search. Such a call resolves for cpu, leases no GPU, skips the device
+checks, and logs no cpu notice:
+
+```python
+def ignores_device(self) -> bool:
+    return self.search_mode == "remote"
+```
+
 ## Resolution
 
-`config.resolve_execution(device)` returns `(backend, device)`. The wrapper calls it once per call,
+`config.resolve_execution(device, *, cpu_fallback)` returns an `Execution(backend, device,
+fell_back)`. The wrapper calls it once per call,
 before any cache key, and stamps the result on its copy of the config, so the caller's config keeps
 `backend=None`. A tool without a GPU resolves for `cpu` whatever its device says.
 
 1. A remote device (`"modal"`) runs `reference`. An explicit non-reference backend on a remote
    device is refused, because no backend but `reference` is deployed.
-2. An explicit `backend` is the only candidate. Otherwise the candidates are `PROTO_BACKEND`
-   (an unregistered name raises), then backends whose `preferred_on` holds this platform, then
-   `reference`. Candidates the tool does not implement are passed over.
-3. The first candidate whose settings pass `incompatible_backend_reason`, whose
-   `backend_supported_devices` include the device's kind, and whose `hardware_reason` is None wins.
+2. An explicit `backend` is the only candidate. An unset `backend` takes `PROTO_BACKEND` when the
+   tool has that backend, as if it were set (an unregistered name raises). If the tool lacks it, or
+   it cannot run the call, a warning says why and resolution continues as if it were unset: the
+   candidates are backends in the table whose `preferred_on` holds this platform, then `reference`.
+   `PROTO_BACKEND` is read per call and never written to the config.
+3. Each candidate places the device against its own table row and the devices visible here. A
+   `gpu` form takes the first listed kind with a visible device, in `ACCELERATOR_KINDS` order
+   (`gpu:1` becomes `cuda:1`). A concrete kind must be listed and have enough visible devices.
+4. The first candidate whose settings pass `incompatible_backend_reason`, whose device places,
+   and whose `hardware_reason` is None wins. The returned device is the placed one.
 
-A local `gpu` request resolves first to this machine's GPUs (`gpu:1` becomes `cuda:1`), so the
-steps above see the concrete kind. The returned device is the resolved one.
+With `cpu_fallback=True` and no candidate placing the device, the candidates run again on `cpu`
+and the result has `fell_back=True`. The wrapper sets it for a GPU tool left on its default
+device. If cpu fails too, the cpu refusal is raised from the original one.
 
 ### Running a GPU tool on cpu
 
-A GPU tool runs on cpu when asked (`device="cpu"`), except a `gpu_only` tool. When a call finds
-no GPU, a config left on the default `gpu` runs on cpu, while an explicit `gpu` form fails before
-any work starts.
+A GPU tool runs on cpu when asked (`device="cpu"`), except a `gpu_only` tool, which raises
+`GpuOnlyError`. A call left on the default falls back to cpu as above, while an explicit device
+fails before any work starts. A `gpu_only` tool never falls back: its default device raises the
+backends' own refusal.
 
 `GPUToolConfig.cpu_warning()` returns the advice logged for a cpu run, or None where cpu is
 reasonable (IgLM, Cherimoya, small ESM2 checkpoints). Each message is logged once per process.
@@ -131,6 +164,8 @@ Every refusal is a typed `ValueError` from `proto_tools.backends`:
 | `IncompatibleConfigSettingError` | Settings the backend does not implement. `settings` holds the refused field values (one for a marker, several for a combination, none for an override). |
 | `IncompatibleDeviceError` | The backend does not run on the device's kind. Carries `device`. |
 | `BackendHardwareError` | `hardware_reason` refused this machine. |
+| `NoVisibleDeviceError` | The backend lists the device's kind, but too few of those devices are visible here. Carries `device` and `kinds`. |
+| `GpuOnlyError` | A `gpu_only` tool was asked for cpu. |
 | `NoCompatibleBackendError` | Auto resolution ran out of candidates. `errors` maps each candidate to its refusal. |
 
 All of them carry `tool`, `backend` and `reason`, and survive pickling. Every `reason` names its
@@ -141,9 +176,9 @@ skip.
 
 ## Adding a backend
 
-1. Register a `BackendSpec` with its `supported_devices`, and a `hardware_reason` for any machine
-   requirement beyond the device kind.
-2. List it in the `available_backends` of each config that implements it.
-3. Mark the values it does not implement with `backend_incompatible_values`, list values it does
-   not implement together in `backend_incompatible_combinations`, and override `backend_supported_devices`
-   where the tool runs on fewer kinds than the backend.
+1. Register a `BackendSpec`, with a `hardware_reason` for any machine requirement beyond the
+   device kind, in a module the config imports.
+2. Add it, with the device kinds it runs on, to the `supported_backend_devices` of each config
+   that implements it.
+3. Mark the values it does not implement with `backend_incompatible_values`, and list values it
+   does not implement together in `backend_incompatible_combinations`.

@@ -56,6 +56,8 @@ from .containers import (
 from .device import (
     _apply_jax_subprocess_env,
     _parse_cuda_indices,
+    device_kind,
+    empty_cache,
     get_subprocess_device_env,
     gpu_shares_system_memory,
     move_model_to_device,
@@ -64,7 +66,7 @@ from .device import (
 )
 from .memory import get_jax_memory_stats, get_pytorch_memory_stats
 from .msa_usage import count_a3m_rows, report_msa_rows_loaded
-from .oom import GpuOutOfMemoryError, is_cuda_oom, oom_guard, raise_oom, release_cuda_memory
+from .oom import GpuOutOfMemoryError, is_gpu_oom, oom_guard, raise_oom, release_gpu_memory
 from .recovery import is_checkpoint_corruption_error, retry_on_checkpoint_corruption
 
 # ``iterative_sampling`` is not re-exported: it imports torch at module level, so keeping it off the package init lets torch-less envs (CI) import this package. Standalones import the submodule directly.
@@ -111,6 +113,8 @@ __all__ = [
     # device
     "_apply_jax_subprocess_env",
     "_parse_cuda_indices",
+    "device_kind",
+    "empty_cache",
     "get_subprocess_device_env",
     "gpu_shares_system_memory",
     "move_model_to_device",
@@ -124,10 +128,10 @@ __all__ = [
     "report_msa_rows_loaded",
     # oom
     "GpuOutOfMemoryError",
-    "is_cuda_oom",
+    "is_gpu_oom",
     "oom_guard",
     "raise_oom",
-    "release_cuda_memory",
+    "release_gpu_memory",
     # checkpoint recovery
     "is_checkpoint_corruption_error",
     "retry_on_checkpoint_corruption",

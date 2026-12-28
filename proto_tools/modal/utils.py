@@ -59,9 +59,9 @@ def ensure_gpu_ready(toolkit: str, *, timeout_s: float = _GPU_READY_TIMEOUT_S) -
             devices, or no GPU within ``timeout_s`` — a GPU-less or misconfigured
             container, surfaced loudly at startup.
     """
-    from proto_tools.utils.device import number_of_visible_gpus, nvidia_smi_present, parse_cuda_visible_devices
+    from proto_tools.utils.device import nvidia_smi_present, parse_cuda_visible_devices, visible_gpus
 
-    visible: int = number_of_visible_gpus()
+    visible = len(visible_gpus("cuda"))
     if visible > 0:
         return visible
     if not nvidia_smi_present():
@@ -72,7 +72,7 @@ def ensure_gpu_ready(toolkit: str, *, timeout_s: float = _GPU_READY_TIMEOUT_S) -
         )
 
     # A CUDA_VISIBLE_DEVICES whose form hides every GPU ("", "   ", ",0", "x,0" or a repeated
-    # entry) keeps number_of_visible_gpus() at 0 whatever nvidia-smi later reports, so polling
+    # entry) keeps visible_gpus("cuda") empty whatever nvidia-smi later reports, so polling
     # cannot recover; fail fast instead of burning the timeout. Only the form is checked, since
     # nvidia-smi may not list the GPUs yet.
     cvd_raw = os.environ.get("CUDA_VISIBLE_DEVICES")
@@ -87,7 +87,7 @@ def ensure_gpu_ready(toolkit: str, *, timeout_s: float = _GPU_READY_TIMEOUT_S) -
     interval = _GPU_READY_POLL_INITIAL_S
     while time.monotonic() < deadline:
         time.sleep(interval)
-        visible = number_of_visible_gpus()
+        visible = len(visible_gpus("cuda"))
         if visible > 0:
             _utils_logger.warning(
                 "%s: GPU became visible after ~%.1fs at startup (cold-start driver-readiness race)",

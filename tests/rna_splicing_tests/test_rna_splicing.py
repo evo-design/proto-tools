@@ -73,7 +73,7 @@ def test_splice_transformer_cpu() -> None:
 @pytest.mark.uses_gpu
 def test_splice_transformer_gpu():
     """Test SpliceTransformer on GPU."""
-    _run_splice_transformer_and_check(device="cuda")
+    _run_splice_transformer_and_check(device="gpu")
 
 
 # ── Benchmark ─────────────────────────────────────────────────────────────────

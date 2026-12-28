@@ -237,9 +237,9 @@ class AlphaFold3Config(MSAStructurePredictionConfig):
     def remote_unsupported_reason(self, device: RemoteDevice) -> str | None:
         """Local paths (``sif_path``, ``output_dir``) don't exist on a remote worker."""
         if self.sif_path:
-            return f"sif_path points to a local Apptainer image not available on device='{device}'. Unset it, or run locally with device='cuda'."
+            return f"sif_path points to a local Apptainer image not available on device='{device}'. Unset it, or run locally with device='gpu'."
         if self.output_dir:
-            return f"output_dir writes to a local directory the caller cannot reach on device='{device}'. Unset it, or run locally with device='cuda'."
+            return f"output_dir writes to a local directory the caller cannot reach on device='{device}'. Unset it, or run locally with device='gpu'."
         return None
 
     @classmethod

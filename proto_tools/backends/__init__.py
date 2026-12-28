@@ -1,10 +1,11 @@
 """Execution backends: the engines a tool can run on besides its reference implementation.
 
 Every tool runs on the ``reference`` backend, its upstream implementation. A config lists the
-backends its toolkit implements in ``available_backends`` and picks one with its ``backend`` field, which
-``None`` resolves per call (see :meth:`proto_tools.utils.base_config.BaseConfig.resolve_execution`).
-This module registers the backends that exist. Each one is described by a :class:`BackendSpec`
-that names it, says which device kinds it runs on, and says whether this machine can run it.
+backends its toolkit implements, with the device kinds each runs on, in ``supported_backend_devices``
+and picks one with its ``backend`` field, which ``None`` resolves per call (see
+:meth:`proto_tools.utils.base_config.BaseConfig.resolve_execution`). This module registers the
+backends that exist. Each one is described by a :class:`BackendSpec` that names it and says
+whether this machine can run it.
 
 See ``notes/backends.md``.
 """
@@ -12,29 +13,35 @@ See ``notes/backends.md``.
 from __future__ import annotations
 
 import platform
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeAlias
 
 from proto_tools.backends.errors import (
     BackendHardwareError,
     BackendUnavailableError,
+    GpuOnlyError,
     IncompatibleConfigSettingError,
     IncompatibleDeviceError,
     NoCompatibleBackendError,
+    NoVisibleDeviceError,
     find_backend_error,
 )
 
 __all__ = [
     "BACKEND_ENV_VAR",
+    "BackendDevices",
     "REFERENCE",
     "BackendHardwareError",
     "BackendSpec",
     "BackendUnavailableError",
+    "GpuOnlyError",
     "IncompatibleCombination",
     "IncompatibleConfigSettingError",
     "IncompatibleDeviceError",
     "NoCompatibleBackendError",
+    "NoVisibleDeviceError",
     "backend_names",
     "find_backend_error",
     "get_backend",
@@ -46,6 +53,9 @@ REFERENCE = "reference"
 
 # Names a backend to prefer when a config leaves ``backend`` unset.
 BACKEND_ENV_VAR = "PROTO_BACKEND"
+
+# A config's ``supported_backend_devices``: each backend it implements, with the device kinds it runs on
+BackendDevices: TypeAlias = Mapping[str, AbstractSet[str]]
 
 
 def _runs_anywhere(_device: str) -> str | None:
@@ -92,10 +102,6 @@ class BackendSpec:
         name (str): Identifier used in ``config.backend`` and ``PROTO_BACKEND``.
         label (str): Human-readable name.
         description (str): One line on what the backend is.
-        supported_devices (frozenset[str]): Concrete device kinds the backend runs on, e.g.
-            ``{"cpu", "cuda"}``. ``gpu`` is never listed: it is a request for one of the GPU kinds
-            listed here and never resolves to ``cpu``, which is a separate kind. A tool narrows
-            this per backend with ``BaseConfig.backend_supported_devices``.
         hardware_reason (Callable[[str], str | None]): Returns why this machine cannot run the
             backend on a local device string such as ``"cuda:0"``, or None when it can.
         preferred_on (frozenset[str]): Platform keys (see :func:`platform_key`) where an
@@ -105,7 +111,6 @@ class BackendSpec:
     name: str
     label: str
     description: str
-    supported_devices: frozenset[str]
     hardware_reason: Callable[[str], str | None] = _runs_anywhere
     preferred_on: frozenset[str] = field(default_factory=frozenset)
 
@@ -119,11 +124,16 @@ def register_backend(spec: BackendSpec) -> None:
     Args:
         spec (BackendSpec): The backend to register.
 
+    Registering an identical spec again does nothing, so a module that registers a backend can be
+    imported again. Callables compare by where they are defined.
+
     Raises:
-        ValueError: If a backend of that name is already registered, or the name is not a
+        ValueError: If a different backend of that name is already registered, or the name is not a
             lowercase identifier usable in a directory or environment variable name.
     """
-    if spec.name in _BACKENDS:
+    if (registered := _BACKENDS.get(spec.name)) is not None:
+        if _identity(registered) == _identity(spec):
+            return
         raise ValueError(f"Backend {spec.name!r} is already registered")
     if not spec.name.isidentifier() or spec.name != spec.name.lower() or spec.name == "helpers":
         raise ValueError(
@@ -131,6 +141,11 @@ def register_backend(spec: BackendSpec) -> None:
             "(standalone_helpers/ is the published helper package)"
         )
     _BACKENDS[spec.name] = spec
+
+
+def _identity(spec: BackendSpec) -> tuple[Any, ...]:
+    """Return ``spec``'s fields with each callable named by its module and qualified name."""
+    return tuple((value.__module__, value.__qualname__) if callable(value) else value for value in vars(spec).values())
 
 
 def get_backend(name: str) -> BackendSpec:
@@ -178,6 +193,5 @@ register_backend(
         name=REFERENCE,
         label="Reference",
         description="The model's upstream implementation, in its own environment.",
-        supported_devices=frozenset({"cpu", "cuda"}),
     )
 )

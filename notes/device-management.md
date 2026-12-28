@@ -40,9 +40,19 @@ GPUs with `.to(device)` without a restart. The GPUs come from nvidia-smi, or fro
 where nvidia-smi is not installed. Tool environments then read the driver version from the kernel
 module, so they still get a CUDA build of torch and JAX.
 
+Each accelerator kind in `ACCELERATOR_KINDS` (`cuda`, `mps`) has a probe, `accelerator_probe(kind)`.
+`visible_gpus(kind=None)` lists the visible devices as `GPUDevice(kind, index)`, cuda first. An
+Apple silicon Mac shows one `mps:0`. `PROTO_HIDDEN_ACCELERATORS` (e.g. `mps` or `cuda,mps`) hides
+the kinds it names, so they report no device.
+
+DeviceManager allocates every kind the same way, from `visible_gpus(kind)`. `mps:0` is leased like a
+cuda device: one worker at a time unless workers share devices (see
+[Multiple workers per device](#multiple-workers-per-device)).
+
 The memory display helpers (`get_gpu_memory_info`, `get_gpu_process_memory`,
-`display_gpu_memory_usage`) are the exception: they show every GPU on the machine by its nvidia-smi
-index, so the display matches nvidia-smi. Allocation never reads them.
+`display_gpu_memory_usage`) are the exception: they show every accelerator on the machine by its
+physical index and ignore `CUDA_VISIBLE_DEVICES` and `PROTO_HIDDEN_ACCELERATORS`, so the display
+matches nvidia-smi and Activity Monitor. Allocation never reads them.
 
 <img src="../guides/assets/device-management/general-specific.svg" alt="A general request lands on any free managed GPU, while a specific request pins to the named device." width="560">
 
@@ -107,7 +117,7 @@ What eviction *does* to the displaced worker is set by `offload_strategy` (or
 Not every tool can stay resident on a GPU or be offloaded to CPU, and for tools that
 cannot, DeviceManager falls back to RESTART regardless of the configured
 strategy. The CPU strategy is also auto-escalated to RESTART when any GPU is in
-Exclusive_Process compute mode, because an evicted subprocess retains its CUDA
+Exclusive_Process compute mode (a cuda mode, read from the probe's `exclusive_mode`; mps has none), because an evicted subprocess retains its CUDA
 context and would block other processes even after offloading to CPU. Physical
 movement of loaded weights is the **`to_device()` protocol**
 documented in `notes/tool-environments.md`, and the move is bounded by
@@ -115,9 +125,9 @@ documented in `notes/tool-environments.md`, and the move is bounded by
 
 ## Managed devices
 
-By default the pool is every visible GPU. Narrow it with
+By default the pool is every visible GPU of every kind. Narrow it with
 `BIO_TOOLS_MANAGED_DEVICES` (set before any tool runs) or
-`configure(managed_devices=[...])` at runtime. General requests then land only
+`configure(managed_devices=[...])` at runtime. Entries are `kind:N`, and a bare `N` means `cuda:N`. General requests then land only
 on managed GPUs. Unmanaged cards are never touched by DeviceManager and stay
 free for other work on the machine.
 
@@ -128,7 +138,7 @@ free for other work on the machine.
 The default is one worker per GPU. With `allow_multiple_per_device=True` (or
 `BIO_TOOLS_ALLOW_MULTI_DEVICE=true`), new allocations prefer free GPUs and then
 pack onto the least-loaded cards instead of triggering eviction, so several
-workers can share a card.
+workers can share a card. The same setting shares `mps:0`.
 
 <img src="../guides/assets/device-management/packing.svg" alt="Four instances packed across two GPUs, two per card." width="560">
 
@@ -155,7 +165,7 @@ benchmarking and reproducing a fixed placement.
 
 | Variable | Programmatic | Values |
 |---|---|---|
-| `BIO_TOOLS_MANAGED_DEVICES` | `managed_devices=[...]` | logical device IDs (`"cuda:0,cuda:1"`) |
+| `BIO_TOOLS_MANAGED_DEVICES` | `managed_devices=[...]` | logical device IDs (`"cuda:0,cuda:1"`, `"mps:0"`; a bare `"0"` is cuda) |
 | `BIO_TOOLS_OFFLOAD_STRATEGY` | `offload_strategy=OffloadStrategy.{RESTART,CPU}` | `"restart"` / `"cpu"` |
 | `BIO_TOOLS_ALLOW_MULTI_DEVICE` | `allow_multiple_per_device=` | `"true"` / `"false"` |
 
@@ -187,7 +197,9 @@ independent examples and in tests).
   - call `set_current_cuda_device(device)` from `standalone_helpers` before
     anything touches CUDA, so `.cuda()`, a bare `"cuda"`,
     `torch.cuda.current_device()`, Triton launches and `empty_cache()` follow it.
-  - `move_model_to_device` does this on every move.
+    It raises for a non-CUDA device, so check `device_kind(device) == "cuda"`
+    before the call.
+  - `move_model_to_device` does this on every move to a CUDA device.
 
   A literal `"cuda:0"` in upstream code is not covered. Patch that call in the
   worker, as Caliby's checkpoint `map_location` and Protenix's
@@ -199,7 +211,11 @@ independent examples and in tests).
   addresses as local `cuda:0..N-1`, and it **respawns** on a device change
   instead of moving in-process. Such tools do not implement `to_device()`. The
   user-facing `device=` selection is unchanged. The logical-to-physical mapping is
-  internal.
+  internal. Pinning applies the kind's `pin_env`. mps has none, so an mps worker is
+  never pinned. A pinned cpu worker gets every kind's `hide_env`, which for mps sets
+  `PROTO_HIDDEN_ACCELERATORS`. No environment variable hides the Apple GPU from torch,
+  so torch in that worker still reports mps as available; the hiding reaches only
+  proto-tools' own queries.
 - On an **Exclusive_Process** host, every GPU tool's worker is pinned
   (`DeviceManager.pins_gpu_workers`), whatever its registration says. A CUDA
   context lives until its process exits, so a worker that moved between GPUs

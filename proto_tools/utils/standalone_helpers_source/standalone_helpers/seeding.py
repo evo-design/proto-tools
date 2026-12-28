@@ -31,7 +31,7 @@ def set_torch_seed(seed: int | None) -> None:
     Sets:
     - ``random.seed`` (Python stdlib)
     - ``numpy.random.seed`` (if numpy is installed)
-    - ``torch.manual_seed`` (CPU + all CUDA devices)
+    - ``torch.manual_seed`` (CPU + all CUDA devices), and ``torch.mps.manual_seed`` on the Apple GPU
     - ``torch.backends.cudnn.deterministic = True``
     - ``torch.backends.cudnn.benchmark = False``
     """
@@ -49,9 +49,12 @@ def set_torch_seed(seed: int | None) -> None:
 
         import torch
 
-        # Seed PyTorch RNG on CPU and all CUDA devices
+        # Seed PyTorch RNG on CPU, all CUDA devices and the Apple GPU
         torch.manual_seed(seed)
-        torch.cuda.manual_seed_all(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+        if torch.backends.mps.is_available():
+            torch.mps.manual_seed(seed)
 
         # Use deterministic cuDNN algorithms instead of faster non-deterministic ones
         torch.backends.cudnn.deterministic = True

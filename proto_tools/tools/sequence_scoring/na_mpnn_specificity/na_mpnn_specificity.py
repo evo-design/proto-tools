@@ -231,7 +231,7 @@ def example_input() -> NAMPNNSpecificityInput:
     key="na-mpnn-specificity",
     local_only=(
         "NA-MPNN requires a local repository checkout and checkpoint on disk, which are not available "
-        "on a remote worker. Run locally with device='cuda' or 'cpu'."
+        "on a remote worker. Run locally with device='gpu' or 'cpu'."
     ),
     label="NA-MPNN Specificity",
     category="sequence_scoring",

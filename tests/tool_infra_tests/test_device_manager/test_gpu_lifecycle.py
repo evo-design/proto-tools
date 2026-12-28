@@ -34,7 +34,7 @@ from unittest.mock import patch
 import pytest
 
 from proto_tools.tools.tool_registry import ToolRegistry, ToolSpec
-from proto_tools.utils.device import number_of_visible_gpus
+from proto_tools.utils.device import GPUDevice, visible_gpus
 from proto_tools.utils.device_manager import DeviceManager, OffloadStrategy
 from proto_tools.utils.standalone_helpers_source.standalone_helpers.memory import JAX_UNTRACKED_MEMORY_REASON
 from proto_tools.utils.tool_instance import ToolInstance
@@ -112,7 +112,10 @@ def _routing_manager(devices: list[str]) -> Iterator[DeviceManager]:
 
     On an Exclusive_Process host DeviceManager still escalates CPU offload to RESTART.
     """
-    with patch("proto_tools.utils.device_manager.number_of_visible_gpus", return_value=len(devices)):
+    with patch(
+        "proto_tools.utils.device_manager.visible_gpus",
+        return_value=[GPUDevice("cuda", i) for i in range(len(devices))],
+    ):
         DeviceManager.reset_instance()
         ToolInstance.clear_all()
         dm = DeviceManager.get_instance()
@@ -142,7 +145,7 @@ def _lease(dm: DeviceManager, instance_name: str) -> str | None:
 
 
 @pytest.mark.extensive
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 @pytest.mark.slow
 @pytest.mark.parametrize("tool_spec", _GPU_TOOLKITS)
 def test_gpu_tool_device_lifecycle(tool_spec: ToolSpec) -> None:
@@ -155,7 +158,7 @@ def test_gpu_tool_device_lifecycle(tool_spec: ToolSpec) -> None:
         )
         pytest.skip(f"{key}: minimal() config runs on CPU, so there is no GPU lifecycle to exercise")
 
-    two_gpus = number_of_visible_gpus() >= 2
+    two_gpus = len(visible_gpus("cuda")) >= 2
     devices = ["cuda:0", "cuda:1"] if two_gpus else ["cuda:0"]
     leased = devices[-1]
     toolkit = tool_spec.source_file.parent.name

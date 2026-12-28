@@ -59,7 +59,7 @@ def local_checkpoint_on_remote(model_checkpoint: str, device: str) -> str | None
         return None
     return (
         f"model_checkpoint points to a local file not available on device='{device}'. Use bundled weights "
-        f"({', '.join(sorted(LIGANDMPNN_BUNDLED_MODELS))}), or run locally with device='cuda' or device='cpu'."
+        f"({', '.join(sorted(LIGANDMPNN_BUNDLED_MODELS))}), or run locally with device='gpu' or device='cpu'."
     )
 
 

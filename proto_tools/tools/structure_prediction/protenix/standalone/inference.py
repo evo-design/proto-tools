@@ -426,12 +426,13 @@ class ProtenixModel:
         """
         from protenix.utils.distributed import DIST_WRAPPER  # type: ignore[import-not-found]
         from runner.batch_inference import get_default_runner
-        from standalone_helpers import _parse_cuda_indices, set_current_cuda_device
+        from standalone_helpers import _parse_cuda_indices, device_kind, set_current_cuda_device
 
         indices = _parse_cuda_indices(device)
         if indices:
             DIST_WRAPPER.local_rank = indices[0]
-        set_current_cuda_device(device)
+        if device_kind(device) == "cuda":
+            set_current_cuda_device(device)
 
         logger.update_status("Loading Protenix weights")
 

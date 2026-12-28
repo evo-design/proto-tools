@@ -14,7 +14,7 @@ from proto_tools.utils.device_manager import OffloadStrategy
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 @pytest.mark.slow
 def test_evicted_instance_variable_still_works():
     """An instance reference remains usable after RESTART eviction.

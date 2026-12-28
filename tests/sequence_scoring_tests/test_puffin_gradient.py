@@ -19,6 +19,7 @@ from proto_tools.tools.sequence_scoring.puffin.puffin_prediction import (
     PUFFIN_PADDING,
     TRACK_NAMES,
 )
+from tests._gpu_mocks import fake_gpus
 from tests.conftest import benchmark_twice, make_persistent_fixture
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
@@ -134,6 +135,7 @@ def test_puffin_gradient_input_normalizes_a_single_candidate():
 # ── Dispatch contract ─────────────────────────────────────────────────────────
 
 
+@fake_gpus(1)
 def test_puffin_gradient_dispatch_contract(monkeypatch):
     """The payload carries one item per candidate plus the objective and the track ordering."""
     captured = _patch_worker(monkeypatch)

@@ -10,6 +10,7 @@ GPUs cannot release the old GPU, so every GPU worker respawns on a device change
 from __future__ import annotations
 
 import contextlib
+import types
 from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -44,7 +45,7 @@ def _host(monkeypatch: pytest.MonkeyPatch, exclusive: bool) -> Iterator[DeviceMa
 @contextlib.contextmanager
 def _real_host_as_exclusive() -> Iterator[DeviceManager]:
     """A fresh DeviceManager on this host's real GPUs, with Exclusive_Process mode forced on."""
-    with patch("proto_tools.utils.device_manager.is_exclusive_process_mode", return_value=True), _manager() as dm:
+    with patch("proto_tools.utils.device.is_exclusive_process_mode", return_value=True), _manager() as dm:
         yield dm
 
 
@@ -94,9 +95,9 @@ def test_no_invocation_keeps_the_instance_setting() -> None:
 @fake_gpus(2, exclusive=True)
 def test_exclusive_mode_is_read_once() -> None:
     """nvidia-smi is queried when the DeviceManager is built, not on every dispatch."""
-    from proto_tools.utils import device_manager
+    from proto_tools.utils import device
 
-    query = device_manager.is_exclusive_process_mode
+    query = device.is_exclusive_process_mode
     with _manager() as dm:
         calls = query.call_count
         for _ in range(5):
@@ -213,8 +214,7 @@ def test_pool_partitions_see_the_tool_flags() -> None:
 
 
 @pytest.mark.parametrize(
-    ("device", "expected"),
-    [("cuda:1", 1), ("cuda:2,3", 2), ("cuda:0,cuda:1", 0), ("cpu", None), ("cuda", None), ("cuda:x", None)],
+    ("device", "expected"), [("cuda:1", 1), ("cuda:2,3", 2), ("cuda:0,cuda:1", 0), ("cuda", None), ("cuda:x", None)]
 )
 def test_set_current_cuda_device(device: str, expected: int | None) -> None:
     fake_torch = MagicMock()
@@ -225,6 +225,32 @@ def test_set_current_cuda_device(device: str, expected: int | None) -> None:
         fake_torch.cuda.set_device.assert_not_called()
     else:
         fake_torch.cuda.set_device.assert_called_once_with(expected)
+
+
+def test_set_current_cuda_device_refuses_other_kinds() -> None:
+    """Callers check the device kind first, so a non-CUDA device reaching it is a bug."""
+    with pytest.raises(ValueError, match="CUDA device"):
+        set_current_cuda_device("mps")
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_move_model_off_cuda_skips_set_current_cuda_device(custom: bool) -> None:
+    """Moving off cuda never calls the CUDA-only helper."""
+    from proto_tools.utils.standalone_helpers_source.standalone_helpers import device as device_mod
+
+    fake_torch = types.SimpleNamespace(
+        nn=types.SimpleNamespace(Module=type("Module", (), {})), Tensor=type("T", (), {})
+    )
+    model = MagicMock()
+    custom_move_fn = (lambda m, old, new: m) if custom else None
+    with (
+        patch.dict("sys.modules", {"torch": fake_torch}),
+        patch.object(device_mod, "set_current_cuda_device") as spy,
+        patch.object(device_mod, "empty_cache"),
+    ):
+        device_mod.move_model_to_device(model, "cuda:0", "mps", custom_move_fn=custom_move_fn)
+        device_mod.move_model_to_device(model, "cpu", "cuda:1", custom_move_fn=custom_move_fn)
+    spy.assert_called_once_with("cuda:1")
 
 
 # ── Moving a model between GPUs in-process ────────────────────────────────────
@@ -262,7 +288,7 @@ print(json.dumps({**steps, "same_param": ref is model.norm_weight, "current": to
 
 
 @pytest.mark.uses_env
-@pytest.mark.uses_gpu(2)
+@pytest.mark.uses_gpu(2, kind="cuda")
 def test_move_model_to_device_takes_cached_tensors_along() -> None:
     """``.to()`` skips tensors held as plain attributes; the move helper must not leave them behind.
 
@@ -320,7 +346,7 @@ print(json.dumps({
 
 
 @pytest.mark.uses_env
-@pytest.mark.uses_gpu(3)
+@pytest.mark.uses_gpu(3, kind="cuda")
 def test_move_between_gpus_is_direct_and_opens_no_context_on_a_third_gpu() -> None:
     """A model moving from one GPU to another goes straight across, touching only those two GPUs.
 
@@ -361,7 +387,6 @@ def test_worker_makes_the_request_device_current(monkeypatch, torch_state, devic
     Exclusive_Process GPU it would lock out the subprocess doing the work.
     """
     import sys
-    import types
 
     from proto_tools.utils import _worker_bootstrap
 
@@ -382,7 +407,7 @@ def test_worker_makes_the_request_device_current(monkeypatch, torch_state, devic
 
 
 @pytest.mark.uses_env
-@pytest.mark.uses_gpu(2)
+@pytest.mark.uses_gpu(2, kind="cuda")
 def test_auto_pinned_worker_sees_only_its_gpu() -> None:
     """On an Exclusive_Process host a GPU worker lands on its lease alone, and a move respawns it."""
     from proto_tools.tools.testing.mock_pytorch_tool import (

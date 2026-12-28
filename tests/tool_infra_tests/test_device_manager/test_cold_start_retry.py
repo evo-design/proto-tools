@@ -56,11 +56,12 @@ def test_transient_nvidia_smi_miss_recovers(monkeypatch, device):
 
 
 @pytest.mark.parametrize(
-    ("device", "match"), [("cuda", "no GPUs visible"), ("gpu", "needs a GPU, but none is visible")]
+    ("device", "error", "match"),
+    [("cuda", RuntimeError, "no GPUs visible"), ("gpu", ValueError, "needs a GPU, but none is visible")],
 )
-def test_cpu_host_raises_immediately_without_retry(monkeypatch, device, match):
+def test_cpu_host_raises_immediately_without_retry(monkeypatch, device, error, match):
     """Real CPU host (nvidia-smi absent): raise at once, never sleep/retry."""
-    with _manager_on(monkeypatch, 0, nvidia_smi=False) as (dm, sleep), pytest.raises(RuntimeError, match=match):
+    with _manager_on(monkeypatch, 0, nvidia_smi=False) as (dm, sleep), pytest.raises(error, match=match):
         dm.request_device("esmfold", "inst1", device=device, eviction_callback=_noop_callback)
     sleep.assert_not_called()  # no cold-start retry on a host with no nvidia-smi
 
@@ -79,3 +80,22 @@ def test_lease_api_retries_transient_miss(monkeypatch):
         with dm.lease("esmfold", device="cuda") as device:
             assert device.startswith("cuda:")
     sleep.assert_called()  # retried rather than raising on the first 0
+
+
+@pytest.mark.parametrize(
+    ("setup", "device"),
+    [
+        (lambda mp, dm: mp.setenv("PROTO_HIDDEN_ACCELERATORS", "cuda"), "cuda"),
+        (lambda mp, dm: mp.setenv("CUDA_VISIBLE_DEVICES", ""), "cuda"),
+        (lambda mp, dm: dm.configure(managed_devices=["mps:0"]), "cuda"),
+    ],
+    ids=["hidden-kind", "cuda-visible-devices-empty", "managed-without-the-kind"],
+)
+def test_gpus_absent_by_configuration_refuse_without_retry(monkeypatch, setup, device):
+    """GPUs hidden or excluded on purpose cannot appear on a re-poll, so the refusal comes at once."""
+    with _manager_on(monkeypatch, 2, nvidia_smi=True) as (dm, sleep):
+        install_fake_gpus(monkeypatch, 2, mps=1, nvidia_smi=True)
+        setup(monkeypatch, dm)
+        with pytest.raises((RuntimeError, ValueError)):
+            dm.request_device("esmfold", "inst1", device=device, eviction_callback=_noop_callback)
+    sleep.assert_not_called()

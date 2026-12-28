@@ -1023,8 +1023,8 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "uses_gpu: mark test as requiring GPU")
     config.addinivalue_line(
         "markers",
-        "fake_gpus(cuda, *, nvidia_smi, cuda_visible_devices, exclusive): run on a fake machine with this many "
-        "NVIDIA GPUs (tests/_gpu_mocks.install_fake_gpus); unlike uses_gpu, it needs no GPU",
+        "fake_gpus(cuda, *, mps, nvidia_smi, cuda_visible_devices, exclusive): run on a fake machine with this many "
+        "NVIDIA GPUs and mps Apple GPUs (tests/_gpu_mocks.install_fake_gpus); unlike uses_gpu, it needs no GPU",
     )
     config.addinivalue_line(
         "markers",
@@ -1046,9 +1046,12 @@ def pytest_configure(config):
     # This prevents setup_logging() from creating timestamped files during test imports
     os.environ["PYTEST_RUNNING"] = "1"
 
-    # Hide CUDA devices when --skip-ci is specified to simulate CI environment
+    # Hide every accelerator when --skip-ci is specified to simulate CI environment
     if config.getoption("--skip-ci"):
+        from proto_tools.utils.device import ACCELERATOR_KINDS, HIDDEN_ACCELERATORS_ENV_VAR
+
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
+        os.environ[HIDDEN_ACCELERATORS_ENV_VAR] = ",".join(ACCELERATOR_KINDS)
 
     # Handle --env-report
     env_report_opt = config.getoption("--env-report")
@@ -1121,48 +1124,53 @@ _GPU_DETECTION = [
             "_run_nvidia_smi_query",
             "nvidia_smi_present",
             "is_exclusive_process_mode",
-            "number_of_visible_gpus",
+            "visible_gpus",
             "cuda_physical_indices",
+            "_mps_inventory",
+            "_run_text",
+            "_PROBES",
         )
     ),
-    *(
-        ("proto_tools.utils.device_manager", name)
-        for name in ("nvidia_smi_present", "is_exclusive_process_mode", "number_of_visible_gpus")
-    ),
+    ("proto_tools.utils.device_manager", "visible_gpus"),
     ("proto_tools.utils.system_info", "get_gpu_info"),
     ("proto_tools.utils.system_info", "_NVIDIA_DRIVER_VERSION_FILES"),
 ]
 _HOST_GPU_DETECTION: dict[Any, Any] = {}  # filled at session start, after pytest_configure's --skip-ci
 
+# The environment variables that decide which accelerators are visible; compared by value after each test
+_GPU_VISIBILITY_ENV = ("CUDA_VISIBLE_DEVICES", "PROTO_HIDDEN_ACCELERATORS")
+
 
 def pytest_sessionstart(session):
-    """Record the host's GPU detection and CUDA_VISIBLE_DEVICES, which every test must leave as found."""
-    _HOST_GPU_DETECTION["CUDA_VISIBLE_DEVICES"] = os.environ.get("CUDA_VISIBLE_DEVICES")
+    """Record the host's GPU detection and visibility variables, which every test must leave as found."""
+    for name in _GPU_VISIBILITY_ENV:
+        _HOST_GPU_DETECTION[name] = os.environ.get(name)
     for module, name in _GPU_DETECTION:
         _HOST_GPU_DETECTION[module, name] = getattr(importlib.import_module(module), name)
 
 
 def _restore_host_gpu_detection() -> list[str]:
-    """Put the host's GPU detection and CUDA_VISIBLE_DEVICES back, returning what had been left changed."""
+    """Put the host's GPU detection and visibility variables back, returning what had been left changed."""
     changed = []
     for module, name in _GPU_DETECTION:
         original = _HOST_GPU_DETECTION[module, name]
         if getattr(importlib.import_module(module), name) is not original:
             changed.append(f"{module}.{name}")
             setattr(importlib.import_module(module), name, original)
-    host, left = _HOST_GPU_DETECTION["CUDA_VISIBLE_DEVICES"], os.environ.get("CUDA_VISIBLE_DEVICES")
-    if left != host:
-        changed.append(f"CUDA_VISIBLE_DEVICES={left!r} (host: {host!r})")
-        if host is None:
-            os.environ.pop("CUDA_VISIBLE_DEVICES", None)
-        else:
-            os.environ["CUDA_VISIBLE_DEVICES"] = host
+    for name in _GPU_VISIBILITY_ENV:
+        host, left = _HOST_GPU_DETECTION[name], os.environ.get(name)
+        if left != host:
+            changed.append(f"{name}={left!r} (host: {host!r})")
+            if host is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = host
     return changed
 
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_teardown(item, nextitem):
-    """Fail a test that leaves the host's GPU detection or CUDA_VISIBLE_DEVICES changed, after restoring both.
+    """Fail a test that leaves the host's GPU detection or visibility variables changed, after restoring them.
 
     Runs after every fixture has torn down, so it sees what the next test would inherit.
     """
@@ -1944,10 +1952,11 @@ def _default_raise_mode(monkeypatch):
 def _forget_device_state(monkeypatch):
     """Start every test with no log-once device notices and no cached GPU report from an earlier test."""
     from proto_tools.tools import tool_registry
-    from proto_tools.utils import device, system_info
+    from proto_tools.utils import base_config, device, system_info
 
     monkeypatch.setattr(tool_registry, "_CPU_NOTICES_LOGGED", set())
     monkeypatch.setattr(device, "_WARNED_CUDA_VISIBLE", set())
+    monkeypatch.setattr(base_config, "_ENV_BACKEND_WARNED", set())
     system_info.get_gpu_info.cache_clear()
     yield
     system_info.get_gpu_info.cache_clear()

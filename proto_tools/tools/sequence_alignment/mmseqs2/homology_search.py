@@ -34,7 +34,7 @@ from proto_tools.utils import (
     propagate,
     resolve_num_threads,
 )
-from proto_tools.utils.device import RemoteDevice, is_remote_device
+from proto_tools.utils.device import RemoteDevice
 from proto_tools.utils.system_info import available_memory_bytes
 
 logger = logging.getLogger(__name__)
@@ -387,10 +387,10 @@ class Mmseqs2HomologySearchConfig(GPUToolConfig):
 
     @property
     def uses_gpu_search(self) -> bool:
-        """Whether ``device`` selects MMseqs2-GPU. Ignored when the search is remote."""
+        """Whether the resolved ``device`` selects MMseqs2-GPU, which runs on cuda only. Ignored for a remote search."""
         from proto_tools.utils.device import parse_device_string
 
-        return parse_device_string(self.device).kind in ("cuda", "gpu")
+        return parse_device_string(self.device).kind == "cuda"
 
     @model_validator(mode="after")
     def _validate_gpu_device_platform(self) -> Any:
@@ -402,20 +402,9 @@ class Mmseqs2HomologySearchConfig(GPUToolConfig):
             )
         return self
 
-    def check_device_kind(self) -> None:
-        """Check the device kind for a local search only; a remote search ignores the device."""
-        if self.search_mode == "local":
-            super().check_device_kind()
-
-    def resolve_execution(self, device: str) -> tuple[str, str]:
-        """Resolve a local remote-mode search for cpu, since it ignores the device."""
-        local_remote_search = self.search_mode == "remote" and not is_remote_device(device)
-        return super().resolve_execution("cpu" if local_remote_search else device)
-
-    @property
-    def gpus_per_instance(self) -> int:
-        """Number of GPUs the configured search uses. Remote search runs over the network and claims none."""
-        return 0 if self.search_mode == "remote" else super().gpus_per_instance
+    def ignores_device(self) -> bool:
+        """A remote search is an HTTP call, so it never uses the device."""
+        return self.search_mode == "remote"
 
     def local_execution_reason(self, device: RemoteDevice) -> str | None:
         """Remote search is an HTTP call to the ColabFold API, reachable from wherever the caller is."""

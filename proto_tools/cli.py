@@ -580,6 +580,14 @@ def _workspace_lines() -> dict[str, str]:
     return lines
 
 
+def _gpus_line() -> str:
+    """Describe every accelerator on the machine, of every kind, e.g. ``mps:0 Apple M3 Max (68.7 GB)``."""
+    from proto_tools.utils.system_info import get_accelerator_info
+
+    devices = [f"{gpu['device']} {gpu['name']} ({gpu['memory_gb']} GB)" for gpu in get_accelerator_info()]
+    return ", ".join(devices) or "none"
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     """Report whether this environment can run tools, and name the fix for whatever cannot."""
     lines: dict[str, str] = {}
@@ -598,12 +606,13 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     # report a workspace this machine cannot actually reach.
     if not any(r.startswith("modal auth:") for r in remedies):
         lines.update(_workspace_lines())
+    lines["GPUs"] = _gpus_line()
 
     if args.json:
         print(_dump_json({"checks": lines, "remedies": remedies}))
         return 1 if remedies else 0
 
-    order = ["modal auth", "workspace", "environment", "apps deployed", "PROTO_HOME", "temp space"]
+    order = ["modal auth", "workspace", "environment", "apps deployed", "PROTO_HOME", "temp space", "GPUs"]
     for label in order:
         if label in lines:
             print(f"{label:<16}: {lines[label]}")

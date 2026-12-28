@@ -117,10 +117,10 @@ def workspace_info(
     """
     if device == "local":
         from proto_tools.tools import ToolRegistry
-        from proto_tools.utils.device import number_of_visible_gpus
+        from proto_tools.utils.device import visible_gpus
         from proto_tools.utils.proto_home import get_proto_home
 
-        gpus = number_of_visible_gpus()
+        gpus = len(visible_gpus("cuda"))
         return {
             "device": "local",
             "authenticated": True,  # nothing to authenticate against
@@ -845,7 +845,7 @@ def run_tool(
     # whose local_execution_reason answers it here (an HTTP-backed search mode).
     if is_remote(device) and not runs_in_process(tool_key) and cfg.local_execution_reason(device) is None:
         try:
-            cfg.resolve_execution(device)
+            cfg.resolve_execution(device, cpu_fallback=False)
         except BackendUnavailableError as refusal:
             return {"ok": False, "error": str(refusal), "not_supported_on": device}
         if (reason := cfg.remote_unsupported_reason(device)) is not None:

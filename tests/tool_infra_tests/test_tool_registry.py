@@ -1073,6 +1073,7 @@ class MockGPUConfigWithDevice(GPUToolConfig, MockConfigWithDevice):
     """The same config for ``uses_gpu=True`` registrations."""
 
 
+@fake_gpus(1)
 def test_tool_registry_under_allocation_raises_error(clean_registry):
     """Test that under-allocation raises ValueError."""
 
@@ -1099,6 +1100,7 @@ def test_tool_registry_under_allocation_raises_error(clean_registry):
         spec.function(inputs, config)
 
 
+@fake_gpus(2)
 def test_tool_registry_over_allocation_logs_warning(clean_registry, caplog):
     """Test that over-allocation logs a warning but succeeds."""
     import logging

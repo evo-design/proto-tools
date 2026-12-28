@@ -348,10 +348,10 @@ class Mmseqs2SearchProteinsConfig(GPUToolConfig):
 
     @property
     def uses_gpu_search(self) -> bool:
-        """Whether ``device`` selects MMseqs2-GPU."""
+        """Whether the resolved ``device`` selects MMseqs2-GPU, which runs on cuda only."""
         from proto_tools.utils.device import parse_device_string
 
-        return parse_device_string(self.device).kind in ("cuda", "gpu")
+        return parse_device_string(self.device).kind == "cuda"
 
     @field_validator("target_sequences", mode="before")
     @classmethod

@@ -150,7 +150,7 @@ def test_backend_markers_never_list_a_default(config_model):
     """No marker or combination refuses the defaults, so a default config runs on every backend it lists.
 
     A refused default would make the backend unusable unless the caller changes that field, which
-    is a missing backend implementation, not a refused setting. Narrow ``available_backends`` instead.
+    is a missing backend implementation, not a refused setting. Leave the backend out of ``supported_backend_devices`` instead.
     """
     offenders = _defaults_a_marker_refuses(config_model)
     assert not offenders, f"{config_model.__name__}: these backend refusals match its defaults: {offenders}"

@@ -142,7 +142,7 @@ class OpenDDEV2Config(MSAStructurePredictionConfig):
             return (
                 "model_checkpoint points to a local file. "
                 f"Use a bundled model name ({', '.join(sorted(_BUNDLED_MODELS))}), or run locally with "
-                "device='cuda' or device='cpu'."
+                "device='gpu' or device='cpu'."
             )
         return None
 
