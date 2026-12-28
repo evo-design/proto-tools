@@ -1,6 +1,11 @@
 # Proto Tools
 
-![Proto Tools](https://proto-bio.github.io/proto-assets/covers/open-wings-code/carousel.png)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://proto-bio.github.io/proto-assets/covers/animated/proto-logo-dark.gif">
+    <img src="https://proto-bio.github.io/proto-assets/covers/animated/proto-logo-light.gif" alt="Proto Tools" width="100%">
+  </picture>
+</p>
 
 <p align="center">
   <a href="https://proto.evodesign.org/docs/mcp/installation">
