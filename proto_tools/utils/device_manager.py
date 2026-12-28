@@ -881,10 +881,10 @@ class DeviceManager:
 
         Raises:
             ValueError: If eviction_callback is None for a GPU allocation, or ``gpu`` is requested
-                and no cuda device is visible (``gpu`` resolves among cuda only).
+                and no accelerator is visible.
             RuntimeError: If no device of the requested concrete kind is visible.
         """
-        device = resolve_device(device, kinds=("cuda",))
+        device = resolve_device(device, kinds=ACCELERATOR_KINDS)
         with self._instance_lock:
             existing = self._check_existing_allocation(
                 instance_name,
@@ -979,11 +979,11 @@ class DeviceManager:
         TimeoutError
             If no GPU becomes available within timeout.
         ValueError
-            If ``gpu`` is requested and no cuda device is visible (``gpu`` resolves among cuda only).
+            If ``gpu`` is requested and no accelerator is visible.
         RuntimeError
             If no device of the requested concrete kind is visible.
         """
-        device = resolve_device(device, kinds=("cuda",))
+        device = resolve_device(device, kinds=ACCELERATOR_KINDS)
         self._validate_device(device)
 
         # Non-accelerator devices: passthrough, no tracking
@@ -1233,7 +1233,7 @@ class DeviceManager:
         Returns:
             str | None: The resolved device string, or None if the instance is not allocated.
         """
-        target_device = resolve_device(target_device, kinds=("cuda",))
+        target_device = resolve_device(target_device, kinds=ACCELERATOR_KINDS)
         self._validate_device(target_device)
 
         with self._instance_lock:

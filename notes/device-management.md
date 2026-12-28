@@ -33,6 +33,12 @@ workers restart the next time they are used.
 A GPU tool's config inherits `GPUToolConfig`, which defaults to `"gpu"`. See `backends.md` for how
 it resolves and when a GPU tool runs on cpu.
 
+A call without a config, such as `run_in_env`, a direct `ToolInstance` run or a device move,
+resolves `"gpu"` among the accelerator kinds its backend lists in any of the toolkit's tools'
+tables. So `run_in_env("mock_mps_tool", backend="mock_metal", device="gpu")` runs on `mps`, while
+the reference backend, which lists cuda, refuses on a Mac. A backend that lists no accelerator
+refuses `"gpu"`. DeviceManager itself takes any kind, since its callers hand it resolved devices.
+
 Device indices are **virtual**: `cuda:N` is the N-th GPU `CUDA_VISIBLE_DEVICES` leaves visible,
 read as the CUDA driver reads it. A pinned worker sees only its GPUs, renumbered from `cuda:0`. An
 unpinned worker inherits the parent's `CUDA_VISIBLE_DEVICES`, so a PyTorch model can move between

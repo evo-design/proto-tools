@@ -43,7 +43,7 @@ Canonical reference is `pyproject.toml [tool.pytest.ini_options].markers`. Tool-
 
 ## GPU kinds
 
-A `uses_gpu` test runs on whichever GPU kind the machine has (cuda or mps), so it passes an explicit `device="gpu"`. Never leave the default: on a Mac it falls back to cpu and runs the real model there. A test about one kind (DeviceManager, multi-GPU, `CUDA_VISIBLE_DEVICES`, pinning, a `run_in_env` call, which resolves `gpu` among cuda only) pins it with `uses_gpu(n, kind="cuda")`. `test_uses_gpu_device_kinds.py` refuses a cuda device argument in a test without a kind. `--skip-ci` hides every kind.
+A `uses_gpu` test runs on whichever GPU kind the machine has (cuda or mps), so it passes an explicit `device="gpu"`. Never leave the default: on a Mac it falls back to cpu and runs the real model there. A test about one kind (DeviceManager, multi-GPU, `CUDA_VISIBLE_DEVICES`, pinning, a `run_in_env` call, which resolves `gpu` among its backend's kinds) pins it with `uses_gpu(n, kind="cuda")`. `test_uses_gpu_device_kinds.py` refuses a cuda device argument in a test without a kind. `--skip-ci` hides every kind.
 
 A `uses_gpu` test without a kind skips when its setup or call raises a backend refusal (found with `find_backend_error`) that only says its kinds are not visible here, such as a cuda-only tool on a Mac. Any other refusal fails, including one on a visible kind. A pinned test never skips this way.
 

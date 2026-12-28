@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from proto_tools.backends import REFERENCE
-from proto_tools.utils.device import is_accelerator, resolve_device
+from proto_tools.utils.device import is_accelerator
 from proto_tools.utils.device_manager import DeviceManager
 from proto_tools.utils.download_progress import ProgressDeadline
 from proto_tools.utils.logging_config import verbose_level_from_env
@@ -97,7 +97,7 @@ def run_in_env(
         # Lease GPUs through DeviceManager so run_in_env shares the same arbitration as tool
         # workers. Transient leases are never evicted and honor allow_multiple_per_device
         # (shared-GPU mode). A cpu run needs no lease.
-        device = resolve_device(device, kinds=("cuda",))
+        device = instance._resolve_device(device)
         if is_accelerator(device):
             dm = DeviceManager.get_instance()
             run_device = stack.enter_context(dm.lease(toolkit, device=device, timeout=float(timeout + 60)))

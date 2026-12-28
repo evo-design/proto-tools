@@ -69,7 +69,8 @@ import sys
 import tempfile
 import threading
 import warnings
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
+from collections.abc import Set as AbstractSet
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -83,7 +84,7 @@ from proto_tools.backends import (
 )
 from proto_tools.utils.base_config import DEFAULT_TIMEOUT, BaseConfig
 from proto_tools.utils.dependency_caps import write_env_caps
-from proto_tools.utils.device import is_accelerator, parse_device_string, resolve_device
+from proto_tools.utils.device import ACCELERATOR_KINDS, is_accelerator, parse_device_string, resolve_device
 from proto_tools.utils.device_manager import DeviceManager
 from proto_tools.utils.download_progress import ProgressDeadline
 from proto_tools.utils.env_warmup import warm_environment
@@ -255,11 +256,14 @@ def _status_field(status: str, name: str) -> str | None:
 
 
 def _device_change_needed(current: str, requested: str) -> bool:
-    """Whether a worker on ``current`` must move to satisfy ``requested`` (auto/equivalent device forms = no move)."""
+    """Whether a worker on ``current`` must move to satisfy ``requested`` (auto/equivalent device forms = no move).
+
+    ``requested`` is already resolved (see ``ToolInstance._resolve_device``), so it never takes the ``gpu`` form.
+    """
     if not requested:
         return False
     try:
-        cur, req = parse_device_string(current), parse_device_string(resolve_device(requested, kinds=("cuda",)))
+        cur, req = parse_device_string(current), parse_device_string(requested)
     except ValueError:
         return current != requested  # unparseable form: compare verbatim
     if req.devices is None:  # auto request (cuda / cudaxN) satisfied by any same-kind, same-count allocation
@@ -756,7 +760,7 @@ class ToolInstance:
         effective_script = Path(script_path) if script_path else inst.script_path
         device = input_dict.get("device")
         if device:
-            device = resolve_device(device, kinds=("cuda",))
+            device = inst._resolve_device(device)
             input_dict = {**input_dict, "device": device}
         pinned = _dispatch_pins_worker()
 
@@ -1350,6 +1354,7 @@ class ToolInstance:
         Returns:
             ToolInstance: Self, for method chaining.
         """
+        device = self._resolve_device(device)
         with self._instance_lock:
             instance_name = self._device_manager_name()
 
@@ -1539,6 +1544,8 @@ class ToolInstance:
             reload_on (set[str] | None): Config field names that trigger worker restart on change.
         """
         self._ensure_env()
+        if device := input_dict.get("device"):
+            input_dict = {**input_dict, "device": self._resolve_device(device)}
         sp = script_path or self.script_path
         # ``reload_on is None`` = caller isn't driving reload tracking; don't
         # compare against or overwrite the tracked state. Empty set still tracks.
@@ -2709,8 +2716,8 @@ class ToolInstance:
         return canonical
 
     @classmethod
-    def _toolkit_backends(cls, toolkit: str) -> list[str]:
-        """Return the backends any of ``toolkit``'s tools implements, ``reference`` first.
+    def _toolkit_device_tables(cls, toolkit: str) -> list[Mapping[str, AbstractSet[str]]]:
+        """Return the ``supported_backend_devices`` table of each of ``toolkit``'s tools.
 
         A toolkit's tools, and the backends they import, register when its package is imported, so a
         toolkit with no registered tool yet is imported first.
@@ -2721,20 +2728,64 @@ class ToolInstance:
         assert tool_dir is not None
         tool_dir = tool_dir.resolve()
 
-        def implemented() -> set[str]:
-            return {
-                backend
+        def tables() -> list[Mapping[str, AbstractSet[str]]]:
+            return [
+                spec.config_model.supported_backend_devices
                 for spec in ToolRegistry.list_all()
-                if spec.toolkit_dir.resolve() == tool_dir
-                for backend in getattr(spec.config_model, "supported_backend_devices", ())
-            }
+                if spec.toolkit_dir.resolve() == tool_dir and hasattr(spec.config_model, "supported_backend_devices")
+            ]
 
-        names = implemented()
+        found = tables()
         package_root = Path(__file__).resolve().parent.parent.parent
-        if not names and tool_dir.is_relative_to(package_root):
+        if not found and tool_dir.is_relative_to(package_root):
             importlib.import_module(".".join(tool_dir.relative_to(package_root).parts))
-            names = implemented()
+            found = tables()
+        return found
+
+    @classmethod
+    def _toolkit_backends(cls, toolkit: str) -> list[str]:
+        """Return the backends any of ``toolkit``'s tools implements, ``reference`` first."""
+        names = {backend for table in cls._toolkit_device_tables(toolkit) for backend in table}
         return [name for name in backend_names() if name in names | {REFERENCE}]
+
+    @classmethod
+    def _device_kinds(cls, toolkit: str, backend: str) -> tuple[str, ...]:
+        """Return the accelerator kinds any of ``toolkit``'s tools lists for ``backend``, in ``ACCELERATOR_KINDS`` order.
+
+        Args:
+            toolkit (str): The toolkit's directory name.
+            backend (str): Backend name.
+
+        Returns:
+            tuple[str, ...]: The kinds, e.g. ``("cuda",)``; empty when the backend runs on cpu only.
+        """
+        listed = {kind for table in cls._toolkit_device_tables(toolkit) for kind in table.get(backend, ())}
+        return tuple(kind for kind in ACCELERATOR_KINDS if kind in listed)
+
+    def _resolve_device(self, device: str) -> str:
+        """Resolve a ``gpu`` device among the accelerator kinds this instance's backend runs on.
+
+        A call through a tool's wrapper arrives resolved by ``BaseConfig.resolve_execution``. This
+        covers the callers without a config: ``run_in_env``, a direct run, and a device move.
+
+        Args:
+            device (str): Device string, e.g. ``"gpu"``, ``"gpu:1"``, ``"mps"`` or ``"cpu"``.
+
+        Returns:
+            str: The concrete device; any form other than ``gpu`` passes through.
+
+        Raises:
+            ValueError: If the backend runs on no accelerator kind, or none of its kinds is visible.
+        """
+        if parse_device_string(device).kind != "gpu":
+            return device
+        kinds = self._device_kinds(self.toolkit, self.backend)
+        if not kinds:
+            raise ValueError(
+                f"{self.toolkit}: backend {self.backend!r} runs on no GPU kind, so device={device!r} cannot "
+                "run; set device='cpu'"
+            )
+        return resolve_device(device, kinds=kinds)
 
     @classmethod
     def _env_backend(cls, toolkit: str, backend: str) -> str:

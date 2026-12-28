@@ -13,10 +13,12 @@ from proto_tools.backends import REFERENCE, BackendSpec, register_backend
 from proto_tools.cli import main as cli_main
 from proto_tools.tools.testing.mock_mps_tool import MockMPSToolConfig, MockMPSToolInput, run_mock_mps_tool
 from proto_tools.tools.testing.mock_mps_tool._backend import MOCK_METAL
+from proto_tools.utils.device_manager import DeviceManager
 from proto_tools.utils.env_runner import run_in_env
 from proto_tools.utils.platforms import toolkit_platforms_dir
 from proto_tools.utils.tool_instance import ToolInstance
 from proto_tools.utils.tool_versions import hashed_files
+from tests._gpu_mocks import fake_gpus
 from tests._mock_backend import MOCKBE
 
 _TOOLKIT = "mock_mps_tool"
@@ -283,6 +285,61 @@ def test_an_instance_of_another_backend_is_refused(monkeypatch, call):
             call(reference, MockMPSToolConfig(backend=MOCK_METAL, device="cpu"))
 
 
+# ── Devices without a config ──────────────────────────────────────────────────
+
+
+class _Placed(Exception):
+    """Raised by a stubbed DeviceManager with the device a call asked it for."""
+
+
+def _placed(monkeypatch):
+    """Stub the env build and DeviceManager so a call stops, raising ``_Placed``, at the device it asks for."""
+    monkeypatch.setattr(ToolInstance, "_ensure_env", lambda self: None)
+
+    def place(_self, *_args, device, **_kwargs):
+        raise _Placed(device)
+
+    monkeypatch.setattr(DeviceManager, "lease", place)
+    monkeypatch.setattr(DeviceManager, "request_device", place)
+
+
+_CONFIGLESS_CALLS = [
+    pytest.param(lambda backend: run_in_env(_TOOLKIT, backend=backend, code="pass", device="gpu"), id="run_in_env"),
+    pytest.param(lambda backend: ToolInstance._oneshot(_TOOLKIT, {"device": "gpu"}, backend=backend), id="oneshot"),
+    pytest.param(
+        lambda backend: ToolInstance(_TOOLKIT, backend=backend)._run_persistent({"device": "gpu"}), id="persistent"
+    ),
+    pytest.param(lambda backend: _raise_placed(ToolInstance(_TOOLKIT, backend=backend)._to("gpu").device), id="to"),
+]
+
+
+def _raise_placed(device):
+    raise _Placed(device)
+
+
+@fake_gpus(1, mps=1)
+@pytest.mark.parametrize(("backend", "expected"), [(MOCK_METAL, "mps"), (REFERENCE, "cuda")])
+@pytest.mark.parametrize("call", _CONFIGLESS_CALLS)
+def test_gpu_resolves_among_the_kinds_of_the_backend_without_a_config(monkeypatch, call, backend, expected):
+    _placed(monkeypatch)
+    with ToolInstance.scope(), pytest.raises(_Placed) as placed:
+        call(backend)
+    assert str(placed.value) == expected
+
+
+@fake_gpus(0, mps=1)
+@pytest.mark.parametrize("call", _CONFIGLESS_CALLS)
+def test_gpu_refuses_a_backend_whose_kinds_are_not_visible(monkeypatch, call):
+    _placed(monkeypatch)
+    with ToolInstance.scope(), pytest.raises(ValueError, match=r"needs a GPU, but none is visible \(checked cuda;"):
+        call(REFERENCE)
+
+
+def test_gpu_refuses_a_backend_that_runs_on_no_gpu_kind():
+    with pytest.raises(ValueError, match="mock_cpu_tool: backend 'reference' runs on no GPU kind"):
+        ToolInstance("mock_cpu_tool")._resolve_device("gpu")
+
+
 # ── Versions ──────────────────────────────────────────────────────────────────
 
 
@@ -336,3 +393,12 @@ def test_run_in_env_runs_in_the_backend_env_with_its_worker_importable():
     assert Path(payload["prefix"]).resolve() == ToolInstance(_TOOLKIT, backend=MOCK_METAL).env_path.resolve()
     # Only the mock_metal worker doubles each value
     assert payload["results"]["results"][0]["result"] == [2.0, 4.0]
+
+
+@pytest.mark.uses_gpu(1, kind="mps")
+def test_run_in_env_places_gpu_on_mps_for_a_backend_that_runs_there():
+    """Without a config, ``device="gpu"`` resolves among the backend's own kinds, here mock_metal's mps."""
+    output = run_in_env(
+        _TOOLKIT, backend=MOCK_METAL, code="import os\nprint(os.environ['RUN_IN_ENV_DEVICE'])", device="gpu"
+    )
+    assert output.strip().splitlines()[-1] == "mps:0"  # DeviceManager leases the one Apple GPU by index
