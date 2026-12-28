@@ -343,12 +343,12 @@ class Mmseqs2SearchProteinsConfig(GPUToolConfig):
     )
 
     def cpu_warning(self) -> str | None:
-        """MMseqs2 defaults to cpu by design, so a cpu run carries no GPU advice."""
+        """Return None because MMseqs2 defaults to CPU by design."""
         return None
 
     @property
     def uses_gpu_search(self) -> bool:
-        """Whether the resolved ``device`` selects MMseqs2-GPU, which runs on cuda only."""
+        """Whether the resolved ``device`` selects MMseqs2-GPU (CUDA only)."""
         from proto_tools.utils.device import parse_device_string
 
         return parse_device_string(self.device).kind == "cuda"

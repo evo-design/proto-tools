@@ -53,14 +53,14 @@ has `success=True` and `errors=[]`.
 
 ## Backend and device refusals always raise
 
-A call no backend can run on the requested device is refused before dispatch with a `BackendUnavailableError` (a `ValueError`), whatever `PROTO_CAPTURE_ERRORS` says. `NoVisibleDeviceError` means the device's kind is not visible here, and `GpuOnlyError` that a `gpu_only` tool was asked for cpu. `find_backend_error` finds one inside a wrapping exception. `notes/backends.md` lists every type.
+When no backend can serve a call on the requested device, the call raises a `BackendUnavailableError` (a `ValueError`) before dispatch regardless of `PROTO_CAPTURE_ERRORS` (e.g. `NoVisibleDeviceError` when the required device kind isn't visible, or `GpuOnlyError` when a `gpu_only` tool is asked to run on CPU). Use `find_backend_error` to unwrap refusals from `ValidationError` or exception chains. See `notes/backends.md` for the full hierarchy.
 
-Input validation against config splits into two hooks, both asked before any of the batch is dispatched or preprocessed and neither captured by `PROTO_CAPTURE_ERRORS`:
+Input validation against config uses two hooks, both enforced before dispatch or `preprocess` and never captured by `PROTO_CAPTURE_ERRORS`:
 
-- **Universal `(inputs, config)` rules (`config.invalid_input_reason(inputs)`)** — rules that fail identically on every backend and device (e.g. explicit `model_name="protenix-v2"` over its 2,560-token cap). Checked once at every entry point (`refuse_invalid_inputs` in the `@tool` wrapper and in MCP `run_tool`) before backend resolution, remote dispatch, or `preprocess`. Raises a plain `ValueError`, never wraps in `NoCompatibleBackendError`, and never triggers `cpu_fallback`.
-- **Backend- or device-specific input rules (`config.incompatible_input_reason(inputs, backend, device)`)** — rules that depend on the backend or device (e.g. ESMFold2's non-canonical residue refusal on `colabfold:mps`, or a `PerBackend` default checkpoint's cap). Resolution asks it per candidate, passing over a refusing candidate when no backend is named (raising `NoCompatibleBackendError` only if every candidate refuses) and raising `IncompatibleInputError` when one is explicit. Neither triggers `cpu_fallback`. A remote device skips resolution, so the wrapper's remote branch and the MCP's `run_tool` ask it themselves through `refuse_incompatible_inputs`, against the device the container will bind.
+- **Universal `(inputs, config)` rules (`config.invalid_input_reason(inputs)`)** — rules that fail identically on every backend and device (e.g. an explicit `model_name="protenix-v2"` exceeding its 2,560-token cap). Checked once at each entry point (`refuse_invalid_inputs` in the `@tool` wrapper and MCP `run_tool`) before backend resolution, remote dispatch, or `preprocess`. Raises a plain `ValueError`, never wraps in `NoCompatibleBackendError`, and never triggers `cpu_fallback`.
+- **Backend- or device-specific rules (`config.incompatible_input_reason(inputs, backend, device)`)** — rules tied to a specific backend or device (e.g. ESMFold2's non-canonical residue refusal on `colabfold:mps`, or `ProtenixConfig`'s `PerBackend` default on `colabfold`). Resolution checks each candidate, skipping refusing candidates when no backend is specified (`NoCompatibleBackendError` only if all refuse) and raising `IncompatibleInputError` when one is explicit. Neither triggers `cpu_fallback`. For remote calls, the wrapper's remote branch and MCP `run_tool` invoke `refuse_incompatible_inputs` directly against the container's device.
 
-A worker skips both checks (`entry_checks_skipped`), for the reason an outage is not re-checked there. `notes/backends.md` describes both hooks.
+Workers skip both checks inside `entry_checks_skipped()`, just like outages. See `notes/backends.md` for details.
 
 ## Upstream outages: `OutageError`
 

@@ -34,27 +34,8 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 # Compatibility Matrices
 # ============================================================================
-# Based on official PyTorch Release Matrix (https://github.com/pytorch/pytorch/blob/main/RELEASE.md)
-# and NVIDIA driver-CUDA mapping (https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/)
-#
-# NVIDIA Driver → CUDA Native Support:
-#   Driver 570+: CUDA 12.8
-#   Driver 550-569: CUDA 12.4 (cu126 via forward compat; cu124 lacks torch 2.7+)
-#   Driver 535-549: CUDA 12.2
-#   Driver 525-534: CUDA 12.0-12.1
-#
-# PyTorch CUDA Support (stable):
-#   PyTorch 2.8+: CUDA 12.8 (driver 570+)
-#   PyTorch 2.5+: CUDA 12.6 (driver 550+, cu126 via forward compat)
-#   PyTorch 2.4+: CUDA 12.6 (driver 525+, cu126 via CUDA forward compat, all CUDA 12.x drivers)
-
-# PyTorch version + wheel index compatibility by NVIDIA driver major version
-# Format: {min_driver_major: (min_torch, max_torch_exclusive, cuda_variant)}  # noqa: ERA001 -- format docs
-# The cuda_variant maps to https://download.pytorch.org/whl/{cuda_variant}
-# Sources:
-#   PyTorch releases: https://github.com/pytorch/pytorch/blob/main/RELEASE.md
-#   Driver → CUDA mapping: https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/
-#   Available wheel indices: https://download.pytorch.org/whl/
+# PyTorch CUDA wheel compatibility by minimum NVIDIA driver major version
+# (mapping min_driver_major -> (min_torch, max_torch_exclusive, cuda_variant)).
 _TORCH_COMPATIBILITY = {
     570: ("2.8", "3", "cu128"),  # Driver 570+ (CUDA 12.8): torch 2.8+
     550: ("2.5", "3", "cu126"),  # Driver 550-569 (CUDA 12.4+): torch 2.5+ (cu126 via CUDA forward compat)
@@ -63,10 +44,8 @@ _TORCH_COMPATIBILITY = {
     0: ("2.1", "2.4", "cu118"),  # Fallback for older drivers (CUDA 11.x era)
 }
 
-# linux-aarch64 buckets checked before _TORCH_COMPATIBILITY. The aarch64 cu128 (and cu129) wheels
-# bundle an NVRTC that cannot target newer GPU architectures, so every jiterator kernel fails ("nvrtc:
-# error: invalid value for --gpu-architecture"), and their rowwise fp8 torch._scaled_mm aborts with
-# an arch-conditional MMA error. The cu130 wheels (torch 2.9+, driver 580+) handle both.
+# linux-aarch64 overrides checked before _TORCH_COMPATIBILITY: aarch64 cu128/cu129 NVRTC breaks
+# newer GPU archs (jiterator and rowwise fp8 _scaled_mm); cu130 (driver 580+) handles both.
 _AARCH64_TORCH_COMPATIBILITY = {
     580: ("2.9", "3", "cu130"),
 }
@@ -79,10 +58,8 @@ _TORCH_INDEX_FLOOR = {
 
 _TORCH_INDEX_BASE = "https://download.pytorch.org/whl"
 
-# JAX version compatibility by NVIDIA driver major version
-# Based on official JAX docs (https://docs.jax.dev/en/latest/installation.html)
-# JAX cuda12 requires driver >= 525, JAX cuda13 requires driver >= 580
-# Format: {min_driver_major: (min_jax_version, max_jax_version_exclusive)}  # noqa: ERA001 -- format docs
+# JAX compatibility by minimum NVIDIA driver major version (cuda12 >= 525, cuda13 >= 580),
+# mapping min_driver_major -> (min_jax_version, max_jax_version_exclusive).
 _JAX_CUDA13_MIN_DRIVER = 580
 
 _JAX_COMPATIBILITY = {
@@ -175,15 +152,15 @@ def _get_jax_spec(driver_major: int, cuda_major: int) -> tuple[str, str]:
 
 
 def min_driver_for(build: str) -> int | None:
-    """Return the oldest NVIDIA driver major this module hands ``build`` to, or None for one it never picks.
+    """Return the minimum NVIDIA driver major version required for ``build``, or ``None`` if unrecognized.
 
-    An env built for ``build`` can run on any driver at least this new.
+    An environment built for ``build`` is compatible with any driver at or above this major version.
 
     Args:
-        build (str): A torch index variant (``"cu130"``) or a JAX CUDA variant (``"cuda13"``).
+        build (str): PyTorch wheel index variant (e.g. ``"cu130"``) or JAX CUDA variant (e.g. ``"cuda13"``).
 
     Returns:
-        int | None: The driver major, or None for a build this module never picks.
+        int | None: Minimum driver major version, or ``None`` if this module never selects ``build``.
     """
     if build == "cuda13":
         return _JAX_CUDA13_MIN_DRIVER
@@ -289,9 +266,8 @@ def detect_compute_environment() -> dict[str, str]:
         if cc:
             cc_major = cc.split(".")[0]
             env["TORCH_CUDA_ARCH_LIST"] = f"{cc_major}.0"
-            # flash-attn ignores TORCH_CUDA_ARCH_LIST and builds four archs by default. Every linux-aarch64
-            # build compiles from source on the GPU that runs it, so build just that GPU's arch family.
-            # A toolkit that builds it passes the user's own value through env_vars.txt, which wins over this.
+            # flash-attn ignores TORCH_CUDA_ARCH_LIST and compiles four archs by default; narrow
+            # linux-aarch64 source builds to this GPU's arch family (user env_vars.txt still wins).
             if machine == "aarch64":
                 env["FLASH_ATTN_CUDA_ARCHS"] = f"{cc_major}0"
 

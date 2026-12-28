@@ -206,7 +206,7 @@ class IgLMGenerationConfig(GPUToolConfig):
         return cast("IgLMGenerationConfig", super().minimal(**kwargs))
 
     def cpu_warning(self) -> str | None:
-        """IgLM checkpoints are small enough to run on cpu."""
+        """Return None because IgLM checkpoints are small enough to run on CPU."""
         return None
 
 

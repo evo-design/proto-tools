@@ -78,13 +78,13 @@ HOSTED_ENV_VAR = "PROTO_IS_HOSTED_ENV"
 
 
 class Execution(NamedTuple):
-    """Where a call runs, from :meth:`BaseConfig.resolve_execution`.
+    """Resolved backend and concrete device returned by :meth:`BaseConfig.resolve_execution`.
 
     Attributes:
-        backend (str): The backend.
-        device (str): The concrete device, e.g. ``"cuda:0"``, ``"mps"``, ``"cpu"`` or ``"modal"``.
-        fell_back (bool): Whether a call left on its default device runs on cpu because no
-            accelerator could take it.
+        backend (str): Selected backend name.
+        device (str): Concrete device string (e.g. ``"cuda:0"``, ``"mps"``, ``"cpu"``, or ``"modal"``).
+        fell_back (bool): True when a call with the default device fell back to CPU because no
+            accelerator was available.
     """
 
     backend: str
@@ -93,20 +93,20 @@ class Execution(NamedTuple):
 
 
 def _frozen_table(table: BackendDevices) -> BackendDevices:
-    """Return ``supported_backend_devices`` with frozenset values, behind a read-only mapping."""
+    """Return a read-only copy of ``supported_backend_devices`` with ``frozenset`` values."""
     return MappingProxyType({backend: frozenset(kinds) for backend, kinds in table.items()})
 
 
 def _check_backend_table(name: str, table: BackendDevices) -> None:
-    """Reject a ``supported_backend_devices`` that names an unregistered backend or an unknown, or no, kind.
+    """Validate ``supported_backend_devices`` at config class definition.
 
     Args:
-        name (str): The config class's name, for the message.
-        table (BackendDevices): The table to check.
+        name (str): Config class name for error messages.
+        table (BackendDevices): Backend-to-device-kinds mapping to validate.
 
     Raises:
-        TypeError: If the table has no ``reference`` key, names an unregistered backend, lists a kind
-            that is neither ``cpu`` nor an accelerator kind, or gives a backend no kind.
+        TypeError: If ``reference`` is missing, a backend is unregistered, a backend maps to an
+            empty set, or an unknown device kind is listed.
     """
     if REFERENCE not in table:
         raise TypeError(f"{name}.supported_backend_devices must list {REFERENCE!r}")
@@ -182,25 +182,25 @@ _preprocess_frozen: ContextVar[frozenset[int]] = ContextVar("_preprocess_frozen"
 
 
 class PerBackend:
-    """A :func:`ConfigField` default that differs by backend. Use it only when no one default runs on every backend.
+    """Backend-specific default for :func:`ConfigField`, for rare fields where no single default works everywhere.
 
-    A field left unset takes the default of the backend the call runs on. A backend the mapping
-    does not name takes ``reference``'s. A value the caller sets is never replaced. The toolkit's
-    ``## Backend Differences`` must name the field.
+    When the field is left unset, it resolves to the active backend's default (falling back to
+    ``reference`` if the backend isn't listed). Explicit caller values are never replaced. Any
+    field using ``PerBackend`` must be documented under ``## Backend Differences`` in the
+    toolkit's ``AGENTS.md``.
 
     Usage:
         model: str = ConfigField(default=PerBackend({REFERENCE: "v1", COLABFOLD: "v2"}), ...)
     """
 
     def __init__(self, values: Mapping[str, Any]) -> None:
-        """Store each backend's default.
+        """Initialize per-backend defaults.
 
         Args:
-            values (Mapping[str, Any]): The default for each backend that has its own, keyed by
-                backend name.
+            values (Mapping[str, Any]): Default value per backend name; must include ``reference``.
 
         Raises:
-            TypeError: If ``values`` has no ``reference`` key.
+            TypeError: If ``reference`` is not in ``values``.
         """
         if REFERENCE not in values:
             raise TypeError(f"PerBackend: a default for {REFERENCE!r} is required, got {sorted(values)}")
@@ -227,9 +227,9 @@ def ConfigField(
         title (str | None): Short user-readable title; must be a non-empty string.
         description (str | None): Field description; must be a non-empty string.
         reload_on_change (bool | tuple[str, ...]): If True, changing this field between persistent
-            worker calls triggers a subprocess restart. A tuple of backend names restarts only those
-            backends' workers, for a field one backend bakes into its loaded model and another
-            takes per call.
+            worker calls restarts the worker subprocess. Pass a tuple of backend names to restart
+            only those backends (for fields baked into the loaded model on some backends and passed
+            per call on others).
         include_in_key (bool): If False, field is excluded from tool cache key
             generation. Fields that don't affect computation results (device,
             verbose, timeout) should set this to False.
@@ -238,14 +238,13 @@ def ConfigField(
             A value set in the config takes precedence. A blank value counts as unset. The
             field defaults from the environment, never enters the cache key, and is left
             out of ``repr``. Anything that persists or displays configs should drop it.
-        backend_incompatible_values (dict[str, tuple[Any, ...]] | None): For each backend with a
-            conflict, the values of this field it does not implement. A key is a backend name
-            (``"colabfold"``), or a backend and device kind (``"colabfold:mps"``) for a value only
-            that build lacks. Any listed value makes that backend incompatible with the config (see
-            :meth:`BaseConfig.incompatible_backend_reason`).
-        ignored_by (tuple[str, ...]): Backends on which this field does nothing. Only for a field
-            that cannot change the result, such as a worker count. A call that sets it and runs on
-            one of them logs a debug message.
+        backend_incompatible_values (dict[str, tuple[Any, ...]] | None): Maps backend keys
+            (``"colabfold"``, or ``"colabfold:mps"`` for a build-specific gap) to tuples of
+            unsupported field values. Setting a listed value marks that backend incompatible
+            (see :meth:`BaseConfig.incompatible_backend_reason`).
+        ignored_by (tuple[str, ...]): Backends that ignore this field. Use only for settings that
+            cannot affect outputs (e.g. worker thread count); setting the field on a listed backend
+            logs a debug message.
         kwargs: All other standard Pydantic Field arguments.
 
     Usage:
@@ -302,12 +301,12 @@ def ConfigField(
 
 
 def _listed(value: Any, values: Iterable[Any]) -> bool:
-    """Return whether ``value`` is among ``values``, without ``True`` matching ``1`` or ``False`` matching ``0``."""
+    """Return whether ``value`` is in ``values`` without equating ``bool`` and ``int`` (``True`` != ``1``)."""
     return any(value == other and isinstance(value, bool) == isinstance(other, bool) for other in values)
 
 
 def _conflict_reason(settings: dict[str, Any], backend: str, kind: str | None) -> str:
-    """Return the refusal reason for settings a marker or combination lists, naming the backend and any build."""
+    """Format the refusal reason for incompatible settings, naming the backend and optional device kind."""
     named = " with ".join(f"{name}={value!r}" for name, value in settings.items())
     build = f" on {kind}" if kind is not None else ""
     return f"{named} is not implemented for backend {backend!r}{build}"
@@ -317,7 +316,7 @@ _ENV_BACKEND_WARNED: set[tuple[str | None, str]] = set()
 
 
 def _warn_once(tool: str | None, backend: str, reason: str) -> None:
-    """Warn once per tool and backend that ``PROTO_BACKEND`` was passed over, and why."""
+    """Log once per ``(tool, backend)`` that ``PROTO_BACKEND`` was skipped and why."""
     if (tool, backend) not in _ENV_BACKEND_WARNED:
         _ENV_BACKEND_WARNED.add((tool, backend))
         logger.warning("%s: %s; resolving the backend automatically", tool, reason)
@@ -394,9 +393,7 @@ class BaseConfig(BaseModel):
     supported_backend_devices: ClassVar[BackendDevices] = _frozen_table({REFERENCE: {"cpu"}})
     backend_incompatible_combinations: ClassVar[tuple[IncompatibleCombination, ...]] = ()
 
-    # True once ``preprocess`` has run for this call. Private rather than a field: it describes
-    # what the framework has already done, not anything a caller chooses, so it stays out of the
-    # published schema, out of the cache key, and out of the constructor.
+    # Set once preprocess runs; kept private so it stays out of schemas, cache keys, and constructors.
     _preprocess_completed: bool = PrivateAttr(default=False)
 
     # Who asked for this call, when it came from somewhere else. ``None`` on the machine that
@@ -421,9 +418,7 @@ class BaseConfig(BaseModel):
         include_in_key=False,
     )
 
-    # If a nested config leaves one of these fields unset, it inherits the value from its parent.
-    # A nested config is part of one call, so settings that describe how that call should be
-    # carried out belong to the whole tree rather than to whichever config was named directly.
+    # Unset execution settings on nested configs inherit from their parent config.
     INHERITED_BY_NESTED_CONFIGS: ClassVar[tuple[str, ...]] = ("verbose",)
 
     @model_validator(mode="before")
@@ -503,12 +498,11 @@ class BaseConfig(BaseModel):
 
     @classmethod
     def reload_fields(cls, backend: str = REFERENCE) -> set[str] | None:
-        """Return the field names whose change restarts ``backend``'s persistent worker.
+        """Return field names whose changes restart ``backend``'s persistent worker.
 
-        Those are the fields marked ``reload_on_change=True``, and the ones marked with a tuple of
-        backends that names ``backend``. A subclass may instead return worker-payload keys derived
-        from its fields, or ``None`` when its calls run on a persistent worker in any reload state,
-        so they neither restart the worker nor change the tracked values.
+        Includes fields marked ``reload_on_change=True`` or with a backend tuple containing
+        ``backend``. Subclasses may override this to return derived payload keys, or ``None`` if
+        the worker can serve any reload state without restarting.
         """
         fields = set()
         for name, info in cls.model_fields.items():
@@ -518,7 +512,7 @@ class BaseConfig(BaseModel):
         return fields
 
     def ignored_settings(self, backend: str) -> list[str]:
-        """Return the fields this config sets that ``backend`` ignores (``ignored_by``), sorted."""
+        """Return sorted field names explicitly set on this config that ``backend`` ignores."""
         fields = type(self).model_fields
         return sorted(
             name for name in self.model_fields_set if backend in _extra_dict(fields[name]).get("ignored_by", ())
@@ -535,12 +529,12 @@ class BaseConfig(BaseModel):
         return {name for name, info in cls.model_fields.items() if _extra_dict(info).get("credential")}
 
     def cache_key(self) -> str:
-        """Deterministic string for cache key generation, excluding non-key fields at every level.
+        """Return a deterministic cache key, excluding non-key fields at every nesting level.
 
-        Nested configs are excluded field by field like the outer one, so a setting that does not
-        change the result (``verbose``, ``device``, ``timeout``) never splits the cache, whether it
-        sits on this config or on one nested inside it. The one exception is a backend built for
-        several accelerator kinds: its builds' results differ, so the device kind joins the key.
+        Non-key fields (``verbose``, ``device``, ``timeout``) are omitted on both the outer config
+        and any nested configs. Backends supporting multiple accelerator kinds include the resolved
+        device kind under ``"build"`` so results from different builds (e.g. CUDA vs. MPS) never
+        share a cache entry.
         """
         model_dict = self.model_dump(exclude_none=True, exclude=_cache_exclude_map(self))
         if (build := self._build_kind()) is not None:
@@ -548,7 +542,7 @@ class BaseConfig(BaseModel):
         return json.dumps(model_dict, sort_keys=True, default=str)
 
     def _build_kind(self) -> str | None:
-        """Return the device kind naming this config's build, or None for a single-build backend."""
+        """Return the resolved accelerator kind when the active backend supports multiple builds, else None."""
         kinds = self.supported_backend_devices.get(self.backend or "", ())
         if sum(kind in kinds for kind in ACCELERATOR_KINDS) < 2:
             return None
@@ -587,7 +581,7 @@ class BaseConfig(BaseModel):
 
     @classmethod
     def __get_pydantic_json_schema__(cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
-        """List the backends as the choices of ``backend``, and export the device table, so schema readers see what the tool takes."""
+        """Populate valid ``backend`` choices and export backend device/combination metadata into the JSON schema."""
         json_schema = handler.resolve_ref_schema(handler(core_schema))
         for option in json_schema.get("properties", {}).get("backend", {}).get("anyOf", []):
             if option.get("type") == "string":
@@ -605,7 +599,7 @@ class BaseConfig(BaseModel):
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
-        """Freeze and check ``supported_backend_devices``, and reject a combination naming no field of this config."""
+        """Freeze and validate ``supported_backend_devices``, ``PerBackend`` defaults, and incompatible combinations."""
         super().__pydantic_init_subclass__(**kwargs)
         if "supported_backend_devices" in vars(cls):
             cls.supported_backend_devices = _frozen_table(cls.supported_backend_devices)
@@ -621,7 +615,7 @@ class BaseConfig(BaseModel):
                 )
 
     def _backend_default_values(self, backend: str) -> dict[str, Any]:
-        """Return ``backend``'s default for each unset :class:`PerBackend` field that does not hold it."""
+        """Return ``backend``-specific defaults for unset :class:`PerBackend` fields whose values differ."""
         values = {}
         for name, info in type(self).model_fields.items():
             defaults = _extra_dict(info).get("backend_defaults")
@@ -632,15 +626,16 @@ class BaseConfig(BaseModel):
         return values
 
     def with_backend_defaults(self, backend: str) -> Self:
-        """Return this config with each unset :class:`PerBackend` field holding ``backend``'s default.
+        """Return a copy with unset :class:`PerBackend` fields populated for ``backend``.
 
-        The fields stay recorded as unset, so a later call for another backend takes that backend's.
+        Unset fields remain absent from ``model_fields_set`` so resolving another backend later
+        still applies that backend's defaults.
 
         Args:
-            backend (str): The backend the call runs on.
+            backend (str): Target backend name.
 
         Returns:
-            Self: This config when nothing changes, else a copy.
+            Self: ``self`` if no values change, otherwise an updated copy.
         """
         if not (values := self._backend_default_values(backend)):
             return self
@@ -649,10 +644,7 @@ class BaseConfig(BaseModel):
         return bound
 
     def _settings_conflict(self, backend: str, device: str) -> tuple[dict[str, Any], str | None] | None:
-        """Return the settings the first marker or combination refusing ``backend`` on ``device`` names.
-
-        Returns the refused field values with the device kind of a build-specific key, or None.
-        """
+        """Return the first incompatible field/combination values and optional device kind for ``backend`` on ``device``."""
         kind = parse_device_string(device).kind
         keys: dict[str, str | None] = {backend: None}
         # An unresolved "gpu" names no build yet; resolve_execution checks the resolved kind's keys
@@ -670,19 +662,18 @@ class BaseConfig(BaseModel):
         return None
 
     def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
-        """Return why this config cannot run on ``backend`` and ``device``, or None if it can.
+        """Return why this config cannot run on ``backend`` and ``device``, or ``None``.
 
-        The base reads the ``backend_incompatible_values`` markers of :func:`ConfigField` and the
-        ``backend_incompatible_combinations``. Override only for a rule those cannot list, such as a
-        range, returning ``super().incompatible_backend_reason(backend, device)`` when the override
-        has no objection. Phrase the reason as the base does, naming the backend.
+        Checks ``backend_incompatible_values`` markers and ``backend_incompatible_combinations``.
+        Override only for rules that declarative markers cannot express (such as numeric ranges),
+        naming the backend in the reason and chaining to ``super()``.
 
         Args:
-            backend (str): A key of ``supported_backend_devices``.
-            device (str): The call's device; its kind selects build-specific keys.
+            backend (str): Backend key from ``supported_backend_devices``.
+            device (str): Requested or resolved device string.
 
         Returns:
-            str | None: The reason, naming the settings at fault and the backend, or None.
+            str | None: Refusal reason naming the offending settings and backend, or ``None``.
         """
         if (conflict := self._settings_conflict(backend, device)) is None:
             return None
@@ -690,59 +681,47 @@ class BaseConfig(BaseModel):
         return _conflict_reason(settings, backend, build)
 
     def invalid_input_reason(self, inputs: BaseToolInput) -> str | None:  # noqa: ARG002
-        """Return why ``(inputs, self)`` is invalid regardless of backend or device, or None.
+        """Return why ``(inputs, self)`` is invalid on every backend and device, or ``None``.
 
-        Use this for universal call-level rules that depend on both the inputs and the config
-        regardless of where the call runs (for example, an explicit checkpoint's hard token cap).
-        Every entry point runs it once before backend resolution, remote dispatch, or ``preprocess``
-        and raises a plain :class:`ValueError` (never a :class:`BackendUnavailableError`, never
-        triggering ``cpu_fallback``). Override it to add a rule, chaining to
-        ``super().invalid_input_reason(inputs)`` when the override has no objection.
+        Use this for universal call-level rules (for example, an explicit checkpoint's hard token
+        limit). Entry points run it once before backend resolution, remote dispatch, or
+        ``preprocess``, raising a plain :class:`ValueError` (never a :class:`BackendUnavailableError`
+        and never triggering ``cpu_fallback``). Chain to ``super().invalid_input_reason(inputs)``.
 
-        Rules that depend on ``backend`` or ``device`` belong on
+        For rules that depend on ``backend`` or ``device``, override
         :meth:`incompatible_input_reason` instead.
 
         Args:
-            inputs (BaseToolInput): The call's inputs, the whole batch.
+            inputs (BaseToolInput): Full batch of call inputs.
 
         Returns:
-            str | None: The reason the call is invalid, or None.
+            str | None: Validation error message, or ``None``.
         """
         return None
 
     def incompatible_input_reason(self, inputs: BaseToolInput, backend: str, device: str) -> str | None:  # noqa: ARG002
-        """Return why this call's inputs cannot run on ``backend`` and ``device``, or None if they can.
+        """Return why ``inputs`` cannot run on ``backend`` and ``device``, or ``None``.
 
-        The counterpart of :meth:`incompatible_backend_reason` for a backend- or device-specific
-        rule whose subject is in the inputs rather than the settings: a residue one build tokenises
-        wrongly, or a ``PerBackend`` default checkpoint's token cap. Rules that fail identically on
-        every backend and device belong on :meth:`invalid_input_reason` instead. The base has no
-        such rule. Override it to add one, returning
-        ``super().incompatible_input_reason(inputs, backend, device)`` when the override has no
-        objection, and phrase the reason as the settings refusals do, naming the backend and what
-        in the inputs is at fault.
-
-        Every entry point asks this before it dispatches any of the batch, so the whole call is
-        refused rather than the item that happens to break the rule. Where the backend is not
-        explicit, a refusal here only passes that candidate over, so a sister backend that can run
-        the call still takes it.
+        Use this for backend- or device-specific input rules (e.g. a residue unsupported by one
+        build, or a ``PerBackend`` default checkpoint's token limit). Universal rules belong in
+        :meth:`invalid_input_reason`. Checked before batch dispatch or ``preprocess``; when no
+        backend is explicit, a refusal skips this candidate so another backend can take the call.
+        Name the backend in the returned reason and chain to ``super()``.
 
         Args:
-            inputs (BaseToolInput): The call's inputs, the whole batch.
-            backend (str): A key of ``supported_backend_devices``.
-            device (str): The concrete device the call would run on.
+            inputs (BaseToolInput): Full batch of call inputs.
+            backend (str): Backend key from ``supported_backend_devices``.
+            device (str): Concrete device string the call would run on.
 
         Returns:
-            str | None: The reason, naming the backend and what is at fault, or None.
+            str | None: Refusal reason naming the backend and input issue, or ``None``.
         """
         return None
 
     def _input_refusal(self, inputs: BaseToolInput | None, backend: str, device: str) -> IncompatibleInputError | None:
-        """Return why this call's inputs cannot use ``backend`` on ``device``, or None.
+        """Check :meth:`incompatible_input_reason` for ``(inputs, backend, device)``.
 
-        ``inputs`` is None where the question is asked in the abstract, with no call in hand, and
-        nothing is refused then. Inside
-        :func:`~proto_tools.utils.entry_checks.entry_checks_skipped` nothing is refused either.
+        Returns ``None`` when ``inputs`` is ``None`` or inside :func:`entry_checks_skipped`.
         """
         if inputs is None or entry_checks_are_skipped():
             return None
@@ -753,7 +732,7 @@ class BaseConfig(BaseModel):
         return None
 
     def _setting_refusal(self, backend: str, device: str) -> BackendUnavailableError | None:
-        """Return why this config's settings cannot use ``backend`` on ``device``, or None."""
+        """Return a refusal if ``backend`` is unknown or rejects this config's settings on ``device``."""
         tool = type(self).tool_key
         if backend not in self.supported_backend_devices:
             return BackendUnavailableError(
@@ -771,7 +750,7 @@ class BaseConfig(BaseModel):
         return None
 
     def _backend_refusal(self, backend: str, device: str) -> BackendUnavailableError | None:
-        """Return why a call with this config cannot run on ``backend`` and the concrete ``device``, or None."""
+        """Return a refusal if settings, device kind, or host hardware prevent running on ``(backend, device)``."""
         if (refusal := self._setting_refusal(backend, device) or self._device_refusal(backend, device)) is not None:
             return refusal
         if (reason := get_backend(backend).hardware_reason(device)) is not None:
@@ -781,7 +760,7 @@ class BaseConfig(BaseModel):
         return None
 
     def _device_refusal(self, backend: str, device: str) -> IncompatibleDeviceError | None:
-        """Return why ``backend`` does not run on ``device``'s kind for this tool, or None."""
+        """Return an :class:`IncompatibleDeviceError` if ``backend`` does not support ``device``'s kind."""
         kinds = self.supported_backend_devices[backend]
         kind = parse_device_string(device).kind
         # "gpu" is a request for any accelerator kind, so a backend on at least one satisfies it
@@ -792,14 +771,13 @@ class BaseConfig(BaseModel):
         return IncompatibleDeviceError(type(self).tool_key, backend, reason, device=device)
 
     def _place(self, backend: str, device: str, visible: Callable[[str], list[GPUDevice]]) -> str:
-        """Return the concrete device ``backend`` runs ``device`` on here.
+        """Resolve ``device`` to a concrete device string for ``backend`` against visible host GPUs.
 
-        A ``gpu`` form takes the first kind of the backend's table that is visible here, in
-        ``ACCELERATOR_KINDS`` order. A concrete accelerator kind must be in the table and visible.
-        Either way the visible count must cover the request.
+        ``"gpu"`` picks the first listed accelerator kind with visible devices (in
+        ``ACCELERATOR_KINDS`` order); concrete kinds must be listed and have enough visible devices.
 
         Raises:
-            BackendUnavailableError: If the table lacks the kind, or too few devices are visible.
+            BackendUnavailableError: If the kind is unsupported or too few devices are visible.
         """
         spec = parse_device_string(device)
         if spec.kind not in ("gpu", *ACCELERATOR_KINDS):
@@ -818,12 +796,10 @@ class BaseConfig(BaseModel):
         return with_kind(device, kind) if spec.kind == "gpu" else device
 
     def _env_backend(self) -> str | None:
-        """Return the backend ``PROTO_BACKEND`` names, or is an alias of, when ``backend`` is unset and this tool has it.
-
-        Returns None otherwise.
+        """Return the canonical backend from ``PROTO_BACKEND`` when ``self.backend`` is unset and supported here.
 
         Raises:
-            ValueError: If ``PROTO_BACKEND`` names no registered backend.
+            ValueError: If ``PROTO_BACKEND`` is not a registered backend or alias.
         """
         name = canonical_backend(os.environ.get(BACKEND_ENV_VAR, "").strip())
         if self.backend is not None or not name:
@@ -835,10 +811,10 @@ class BaseConfig(BaseModel):
         return None
 
     def _candidates(self) -> list[str]:
-        """Return the backends a call tries, in order: explicit, or else preferred here, then ``reference``.
+        """Return candidate backends in priority order (explicit, or platform-preferred then ``reference``).
 
-        Without an explicit backend, those whose environment is verified on this platform go first,
-        each group keeping that order.
+        For automatic selection, backends verified on the current platform are tried before
+        unverified ones.
         """
         if self.backend is not None:
             return [self.backend]
@@ -858,11 +834,11 @@ class BaseConfig(BaseModel):
         refused: dict[str, BackendUnavailableError] | None = None,
         inputs: BaseToolInput | None = None,
     ) -> tuple[str, str]:
-        """Return the first of ``candidates`` that runs the call on ``device``, with the concrete device.
+        """Return ``(backend, concrete_device)`` for the first compatible candidate on ``device``.
 
-        ``strict`` raises the first refusal, as for a backend the caller chose. ``refused`` holds
-        backends already passed over, which a :class:`NoCompatibleBackendError` lists first.
-        ``inputs`` are the call's, for :meth:`incompatible_input_reason`; None asks in the abstract.
+        If ``strict`` is True, raises the first refusal directly; otherwise collects all refusals
+        (starting with ``refused``) into :class:`NoCompatibleBackendError`. Passing ``inputs=None``
+        skips :meth:`incompatible_input_reason`.
         """
         refusals = dict(refused or {})
         for name in candidates:
@@ -885,40 +861,30 @@ class BaseConfig(BaseModel):
         raise NoCompatibleBackendError(type(self).tool_key, refusals)
 
     def resolve_execution(self, device: str, *, cpu_fallback: bool, inputs: BaseToolInput | None = None) -> Execution:
-        """Return the backend and concrete device a call with this config runs on.
+        """Resolve the backend and concrete device for a call with this config.
 
-        A remote device runs the explicit ``backend``, or ``reference`` when it is unset. Locally an
-        unset ``backend`` takes ``PROTO_BACKEND`` when this tool has that backend; if it cannot run the
-        call, a warning names why and resolution continues as if it were unset, unless
-        ``PROTO_BACKEND_STRICT=1``, which raises its refusal instead. Otherwise the
-        candidates are the explicit ``backend`` alone, or else the backends preferred on this
-        platform, then ``reference``, with those whose environment is verified on this platform moved
-        ahead of the rest. For each one, the device's kind is resolved
-        against that backend's table and the devices visible here: a ``gpu`` form takes the first
-        listed kind that is visible, and a concrete kind must be listed and visible. The first
-        candidate whose settings, device, hardware and input checks pass wins.
+        Remote devices immediately return ``(self.backend or 'reference', device)``. Locally, an
+        explicit ``backend`` is the sole candidate; otherwise ``PROTO_BACKEND`` is tried first if
+        implemented (falling back unless ``PROTO_BACKEND_STRICT=1``), followed by platform-preferred
+        backends and ``reference`` (verified environments first). Each candidate must pass settings,
+        device placement, hardware, and input checks.
 
-        When none passes and ``cpu_fallback`` is set, the same candidates are tried on ``cpu``,
-        unless the GPU attempt failed due to an :class:`IncompatibleInputError` (a candidate placed
-        a GPU and refused the inputs).
+        When no candidate succeeds on GPU and ``cpu_fallback=True``, resolution retries on ``cpu``
+        with ``fell_back=True``—unless the GPU failure involved an :class:`IncompatibleInputError`.
 
         Args:
-            device (str): The call's device, e.g. ``"gpu"``, ``"mps"``, ``"cuda:0"`` or ``"modal"``.
-            cpu_fallback (bool): Whether the call left ``device`` on its default, so it may run on
-                cpu when no accelerator can take it.
-            inputs (BaseToolInput | None): The call's inputs, consulted by
-                :meth:`incompatible_input_reason`. None asks which backend this config resolves to
-                with no call in hand, and no input rule is then applied.
+            device (str): Requested device (e.g. ``"gpu"``, ``"mps"``, ``"cuda:0"``, or ``"modal"``).
+            cpu_fallback (bool): Allow falling back to CPU when the caller left ``device`` unset.
+            inputs (BaseToolInput | None): Call inputs checked by :meth:`incompatible_input_reason`,
+                or ``None`` to skip input rules.
 
         Returns:
-            Execution: The backend, the device, and whether it fell back to cpu.
+            Execution: Resolved ``(backend, device, fell_back)``.
 
         Raises:
-            ValueError: If ``PROTO_BACKEND`` names no registered backend.
-            BackendUnavailableError: If the explicit backend, or a strict ``PROTO_BACKEND``, cannot
-                run the call (a subclass names why, :class:`NoVisibleDeviceError` when its kinds are
-                not visible here), or
-                :class:`NoCompatibleBackendError` if no candidate can.
+            ValueError: If ``PROTO_BACKEND`` is not a registered backend.
+            BackendUnavailableError: If the explicit backend (or strict ``PROTO_BACKEND``) cannot
+                serve the call, or :class:`NoCompatibleBackendError` if all candidates refuse.
         """
         if is_remote_device(device):
             return Execution(self.backend or REFERENCE, device)
@@ -1193,16 +1159,14 @@ class BaseConfig(BaseModel):
 
 
 class GPUToolConfig(BaseConfig):
-    """Config of a tool that uses a GPU.
+    """Base config for ``@tool(uses_gpu=True)`` tools.
 
-    Every ``@tool(uses_gpu=True)`` config inherits this. Its reference backend runs on cpu and cuda
-    (``supported_backend_devices``), and it defaults ``device`` to ``"gpu"``, which each call
-    resolves to an accelerator here that a backend runs on. At construction it refuses an explicit
-    device of a kind no backend of the tool runs on, without probing the machine, so a config
-    builds anywhere. The machine that runs the call checks its accelerators: an explicitly set
-    device that none can take fails there, and a call left on the default falls back to cpu.
-    :meth:`cpu_warning` decides how loudly a cpu run is reported, and :meth:`ignores_device`
-    marks a mode that never touches the device.
+    Defaults ``device`` to ``"gpu"`` and ``supported_backend_devices`` to
+    ``{"reference": {"cpu", "cuda"}}``. At construction, rejects explicit device kinds unsupported
+    by the tool's backends without probing host GPUs; actual GPU availability is checked at
+    dispatch (falling back to CPU when ``device`` is left at its default). Override
+    :meth:`cpu_warning` to tune CPU notices and :meth:`ignores_device` for config modes that never
+    use a local accelerator.
 
     Attributes:
         device (str): Device to run the tool on. Defaults to ``"gpu"``.
@@ -1218,24 +1182,21 @@ class GPUToolConfig(BaseConfig):
     )
 
     def cpu_warning(self) -> str | None:
-        """Return the warning logged when a call with this config runs on cpu, or None for none.
+        """Return the notice logged when running on CPU, or ``None`` if CPU performance is reasonable.
 
-        A GPU tool runs on cpu when ``device="cpu"`` is asked for, or when the default device finds
-        no accelerator it can use, but most are slow there. None also makes that fallback an info
-        log, not a warning. Override for a model that runs well on cpu (return None), or to name a
-        better option, such as a smaller checkpoint, from this config's settings.
+        Returning ``None`` also downgrades automatic CPU fallback logs from warning to info.
+        Override for lightweight models or to suggest a faster checkpoint.
 
         Returns:
-            str | None: The advice, or None when cpu is a reasonable place to run.
+            str | None: Advice message, or ``None``.
         """
         return "a GPU is recommended; use device='gpu' or 'modal'"
 
     def ignores_device(self) -> bool:
-        """Return whether this config's call never uses its device, such as a search sent to a web API.
+        """Return True when this config mode never touches a local accelerator (e.g. a remote web API).
 
-        When True, construction skips the device check, a local call resolves for cpu, the call
-        claims no GPU (``gpus_per_instance == 0``), and the registry skips ``gpu_only``, the cpu
-        notices and the ``device_count`` check. A remote device is still honoured.
+        When True, local calls resolve to CPU, claim no GPU (``gpus_per_instance == 0``), and skip
+        ``gpu_only``, CPU notices, and ``device_count`` checks. Remote devices are still honored.
 
         Returns:
             bool: False by default.
@@ -1243,29 +1204,29 @@ class GPUToolConfig(BaseConfig):
         return False
 
     def resolve_execution(self, device: str, *, cpu_fallback: bool, inputs: BaseToolInput | None = None) -> Execution:
-        """Resolve as :meth:`BaseConfig.resolve_execution`, for cpu when :meth:`ignores_device` holds locally."""
+        """Delegate to :meth:`BaseConfig.resolve_execution`, forcing ``cpu`` locally when :meth:`ignores_device` is True."""
         if self.ignores_device() and not is_remote_device(device):
             device = "cpu"
         return super().resolve_execution(device, cpu_fallback=cpu_fallback, inputs=inputs)
 
     @property
     def gpus_per_instance(self) -> int:
-        """Number of GPUs each worker needs: none when :meth:`ignores_device` holds, else from ``device``."""
+        """Number of GPUs per worker: 0 when :meth:`ignores_device` is True, otherwise derived from ``device``."""
         return 0 if self.ignores_device() else super().gpus_per_instance
 
     @model_validator(mode="after")
     def _validate_device_kind(self) -> "GPUToolConfig":
-        """Run :meth:`check_device_kind` at construction."""
+        """Validate the configured device kind via :meth:`check_device_kind`."""
         self.check_device_kind()
         return self
 
     def check_device_kind(self) -> None:
-        """Refuse a device no backend can use. This never probes the machine's accelerators.
+        """Reject explicit device kinds unsupported by this tool's backends without probing host GPUs.
 
-        Skipped for a remote device and when :meth:`ignores_device` holds.
+        Skipped for remote devices and when :meth:`ignores_device` is True.
 
         Raises:
-            BackendUnavailableError: When no candidate backend runs on the device's kind.
+            BackendUnavailableError: If no candidate backend supports the requested device kind.
         """
         if is_remote_device(self.device) or self.ignores_device():
             return
@@ -1428,21 +1389,19 @@ def refuse_invalid_inputs(config: BaseConfig, inputs: BaseToolInput) -> None:
 
 
 def refuse_incompatible_inputs(config: BaseConfig, inputs: BaseToolInput, backend: str, device: str) -> None:
-    """Raise when ``config`` cannot run ``inputs`` on ``backend`` and ``device``.
+    """Raise :class:`IncompatibleInputError` if ``config`` refuses ``inputs`` on ``backend`` and ``device``.
 
-    What :meth:`BaseConfig.resolve_execution` asks of each candidate, for an entry point that does
-    not resolve one: a dispatch to a remote device runs the backend it is sent, so the question has
-    a single answer and asking it here keeps the refusal on this side of the dispatch. Resolution
-    passes a candidate over; this refuses outright, since no other candidate is in play.
+    Used by remote entry points that bypass :meth:`BaseConfig.resolve_execution` so incompatible
+    batches fail locally before dispatch.
 
     Args:
-        config (BaseConfig): The call's config.
-        inputs (BaseToolInput): The call's inputs, the whole batch.
-        backend (str): The backend the call would run on.
-        device (str): The device it would run on there, not the logical device the caller named.
+        config (BaseConfig): Call config.
+        inputs (BaseToolInput): Full batch of call inputs.
+        backend (str): Target backend name.
+        device (str): Concrete device on the target container (not a logical alias like ``"modal"``).
 
     Raises:
-        IncompatibleInputError: If :meth:`BaseConfig.incompatible_input_reason` names a reason.
+        IncompatibleInputError: If :meth:`BaseConfig.incompatible_input_reason` returns a reason.
     """
     if (refusal := config._input_refusal(inputs, backend, device)) is not None:
         raise refusal
@@ -1472,9 +1431,7 @@ def run_preprocess(config: BaseConfig, inputs: BaseToolInput) -> tuple[BaseToolI
     Raises:
         TypeError: If ``preprocess`` returns neither inputs nor an ``(inputs, config)`` pair.
     """
-    # Adjusted before freezing, so preprocess sees the config this environment can actually honour.
-    # Only where preprocess runs: a caller who prepared the work on their own machine keeps every
-    # setting they chose, since the corpus was available where it was actually needed.
+    # Adjust before freezing so preprocess sees effective local settings (skipped when already preprocessed).
     if is_hosted_env():
         config = _for_hosted_env(config)
 

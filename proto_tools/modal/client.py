@@ -181,14 +181,11 @@ def _require_modal_credentials(client: Any | None = None) -> None:
 
 
 def _physical_device(device: str, on_gpu: bool) -> str | None:
-    """Return the device the target container binds for ``device``, or None to keep ``device`` as it is.
+    """Map a caller ``device`` to the container's physical device, or ``None`` to keep it unchanged.
 
-    proto-tools' ``BaseConfig`` defaults to ``device="cpu"``, and ``"modal"``
-    is not a device any container can bind. Either would run a GPU model on
-    the CPU of a GPU container, so the caller's intent is translated here
-    rather than silently honoured. A ``gpu`` request becomes the container's
-    device too, so a cpu container never resolves it against no GPU. An ``mps``
-    device is refused, since a container has no Apple GPU.
+    Translates logical values (``"modal"``, ``"gpu"``, or the default ``"cpu"``) to ``"cuda"`` /
+    ``"cudaxN"`` on GPU containers or ``"cpu"`` on CPU containers, and rejects ``"mps"`` since
+    Modal containers do not have Apple GPUs.
     """
     from proto_tools.utils.device import is_remote_device, parse_device_string
 
@@ -202,11 +199,10 @@ def _physical_device(device: str, on_gpu: bool) -> str | None:
 
 
 def container_device(tool_key: str, device: str) -> str:
-    """Return the device a Modal container serving ``tool_key`` runs ``device`` on.
+    """Return the concrete device a Modal container serving ``tool_key`` will bind for ``device``.
 
-    What the dispatch itself will bind, so an entry point can ask a device-dependent question
-    before it sends the call. A tool with no deployment answers for a cpu container, since there is
-    no hardware to name and the caller is about to be told the tool is not deployed.
+    Used by entry points to evaluate device-specific rules before remote dispatch. Undeployed tools
+    resolve as CPU containers.
     """
     from proto_tools.modal.tool_map import TOOL_MAP
 
@@ -215,11 +211,7 @@ def container_device(tool_key: str, device: str) -> str:
 
 
 def _resolve_device(config: BaseConfig | None, service_class: str) -> BaseConfig | None:
-    """Replace a logical device with the physical device of the target container.
-
-    See :func:`_physical_device` for the rule; the container's hardware comes from the service,
-    since one service serves every tool of a toolkit.
-    """
+    """Return a copy of ``config`` with logical devices replaced by ``service_class``'s physical device."""
     from proto_tools.modal.tool_map import TOOL_MAP
 
     if config is None:
@@ -569,9 +561,8 @@ def _open_dispatch(key: str, environment: str | None, client: Any | None) -> _Ta
     """Resolve where ``key`` runs and say what the caller should know before it does."""
     app_name, service_class, method_name = resolve_tool(key)
     _require_modal_credentials(client)
-    # Always pinned, never inherited. Left to the Modal profile this resolves to production,
-    # where an app of the same name may belong to an entirely different project. Passed to every
-    # Modal lookup rather than published into os.environ, which two concurrent calls share.
+    # Always pass environment explicitly rather than mutating os.environ or inheriting the profile's
+    # default, which could point at an unrelated production app.
     env = resolve_environment(environment)
     _warn_once_on_drift(key, service_class, environment=env, client=client)
     _warn_once_if_long_running(key, service_class)
@@ -739,10 +730,8 @@ def dispatch_batch_to_modal(
     configs = [_resolve_device(one, target.service) for one in configs]
     method = _bound_method(*target.method_ref, key, scaledown_window, environment=env, client=client)
 
-    # return_exceptions keeps a failed chunk from discarding the chunks that already succeeded and
-    # were already billed; the caller decides what to do with a partial batch. order_outputs keeps
-    # each entry lined up with the input that produced it, which is what makes that decision
-    # possible.
+    # return_exceptions preserves partial results from already-billed chunks; order_outputs keeps
+    # results aligned with inputs so the caller can inspect failures.
     outputs: list[BaseToolOutput | Exception] = []
     with (
         remote_progress("modal"),

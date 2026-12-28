@@ -1,4 +1,4 @@
-"""AlphaFold 3 on the colabfold backend: folds the host's AlphaFold 3 job with ``cf-af3 --model=af3``."""
+"""AlphaFold 3 colabfold worker using ``cf-af3 --model=af3``."""
 
 import json
 import sys
@@ -23,11 +23,11 @@ _terms_logged = False
 
 
 def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
-    """Fold one job on the resident ``cf-af3`` server, with the host's AlphaFold 3 settings as ``cf-af3`` flags.
+    """Fold a job on the resident ``cf-af3`` server with explicit AlphaFold 3 settings.
 
-    Every setting is passed, never left to ``cf-af3``'s default, so each means what it means on the
-    reference backend. The sampler is AlphaFold 3's own (Euler steps on the Karras schedule), where
-    ``cf-af3`` defaults to another, and so is the MSA draw.
+    Passes every sampling and MSA flag explicitly—including Euler updates on the Karras schedule
+    and per-pass MSA draws—to match the reference AlphaFold 3 backend rather than ``cf-af3``'s
+    own defaults.
     """
     global _terms_logged  # once per worker
     if not _terms_logged:

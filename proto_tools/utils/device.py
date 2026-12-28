@@ -45,7 +45,7 @@ HIDDEN_ACCELERATORS_ENV_VAR = "PROTO_HIDDEN_ACCELERATORS"
 
 
 def hidden_accelerators() -> frozenset[str]:
-    """Return the accelerator kinds ``PROTO_HIDDEN_ACCELERATORS`` hides, which report no device."""
+    """Return accelerator kinds hidden via ``PROTO_HIDDEN_ACCELERATORS`` (treated as absent)."""
     raw = os.environ.get(HIDDEN_ACCELERATORS_ENV_VAR, "")
     return frozenset(kind for part in raw.split(",") if (kind := part.strip().lower()))
 
@@ -69,32 +69,32 @@ class DeviceSpec:
 
 @dataclass(frozen=True)
 class GPUDevice:
-    """One visible accelerator.
+    """A single visible accelerator.
 
     Attributes:
-        kind (str): Its accelerator kind, e.g. ``"cuda"`` or ``"mps"``.
-        index (int): Its logical (visible) index within its kind.
+        kind (str): Accelerator kind (e.g., ``"cuda"`` or ``"mps"``).
+        index (int): Logical (visible) index within that kind.
     """
 
     kind: str
     index: int
 
     def __str__(self) -> str:
-        """Return the device id, e.g. ``"cuda:0"``."""
+        """Return the ``kind:index`` device string (e.g., ``"cuda:0"``)."""
         return f"{self.kind}:{self.index}"
 
 
 @dataclass(frozen=True)
 class GPUMemory:
-    """Memory of one accelerator on this machine, for display.
+    """Memory snapshot for one accelerator on this machine, used for display.
 
     Attributes:
-        kind (str): Its accelerator kind.
-        index (int): Its physical index (nvidia-smi's for cuda), ignoring visibility.
-        name (str): Its model name.
-        total_bytes (int): Memory it can use. A unified-memory GPU (Apple silicon, NVIDIA GB10)
-            shares the machine's memory, so this is the machine's memory.
-        used_bytes (int): Memory in use by every process on it.
+        kind (str): Accelerator kind.
+        index (int): Physical index (matching nvidia-smi for CUDA), ignoring visibility filters.
+        name (str): Device model name.
+        total_bytes (int): Total usable memory in bytes. On unified-memory GPUs (Apple silicon,
+            NVIDIA GB10), this is the machine's total RAM.
+        used_bytes (int): Memory currently used across all processes on this device.
     """
 
     kind: str
@@ -105,9 +105,9 @@ class GPUMemory:
 
     @property
     def free_bytes(self) -> int:
-        """Return the memory not in use.
+        """Return unused memory in bytes.
 
-        On a unified-memory GPU this ignores the CPU's own allocations, so it reads optimistically.
+        On unified-memory GPUs this ignores CPU allocations, so it is an upper bound.
         """
         return max(self.total_bytes - self.used_bytes, 0)
 
@@ -130,12 +130,8 @@ def is_exclusive_process_mode() -> bool:
     return any(m == "Exclusive_Process" for m in get_gpu_compute_modes())
 
 
-# A CUDA context could not be acquired: cuInit failed, no device is visible, the device is busy or
-# unavailable, or JAX could not initialize its CUDA backend. JAX words the cause differently across
-# versions ("No visible GPU devices" in 0.5, "Backend 'cuda' is not in the list of known backends" in
-# 0.9 and later), so its stable prefix is matched. The backend caches this, so the worker is retired
-# (leaves_worker_unusable). Under Exclusive_Process it is usually a device-handoff race and is retried
-# (tool_registry._is_transient_gpu_acquisition_error).
+# CUDA context-acquisition failures (cached by the backend, so the worker is retired; retried
+# under Exclusive_Process as a transient handoff race). Uses JAX's stable message prefix.
 _GPU_ACQUISITION_ERROR_SIGNATURES = (
     "no visible gpu devices",
     "failed call to cuinit",
@@ -143,19 +139,8 @@ _GPU_ACQUISITION_ERROR_SIGNATURES = (
     "unable to initialize backend 'cuda'",
 )
 
-# Runtime faults of this family destroy the CUDA context rather than only the operation that raised:
-# device-side asserts, illegal memory accesses, misaligned addresses, unspecified launch failures.
-# The two backends report them differently, so both spellings are listed:
-#
-#   torch   RuntimeError: CUDA error: device-side assert triggered
-#   JAX/XLA XlaRuntimeError: INTERNAL: ... CUDA_ERROR_ILLEGAL_ADDRESS
-#
-# XLA is matched by driver enum rather than by a "cuda_error_" prefix, so that CUDA_ERROR_NO_DEVICE
-# (an acquisition failure) and CUDA_ERROR_OUT_OF_MEMORY are not swept in.
-#
-# A recoverable torch allocator error uses "CUDA out of memory" and does not match.
-# A raw-runtime error may instead say "CUDA error: out of memory" and match this set.
-# In that rare case the worker restarts unnecessarily, but results remain correct.
+# Context-destroying CUDA runtime faults (torch "CUDA error:" and specific XLA driver enums,
+# excluding recoverable torch OOM and CUDA_ERROR_NO_DEVICE).
 _POISONED_CUDA_CONTEXT_SIGNATURES = (
     "cuda error:",
     "cuda_error_illegal_address",
@@ -222,12 +207,12 @@ def leaves_worker_unusable(error: object) -> bool:
 
 
 def number_of_physical_gpus() -> int:
-    """Returns the number of physical NVIDIA GPUs, regardless of ``CUDA_VISIBLE_DEVICES``.
+    """Return the number of physical NVIDIA GPUs, ignoring ``CUDA_VISIBLE_DEVICES``.
 
-    Counts the GPU inventory (nvidia-smi, or the CUDA driver where nvidia-smi is not installed).
+    Queries nvidia-smi, falling back to the CUDA driver when nvidia-smi is not installed.
 
     Returns:
-        int: Number of physical GPUs, or 0 when none can be listed.
+        int: Number of physical GPUs, or 0 if none can be listed.
 
     Example:
         >>> number_of_physical_gpus()  # On 8-GPU machine
@@ -259,20 +244,20 @@ _LIBCUDA_INVENTORY: dict[str, list[tuple[int, str]] | None] = {}  # the driver's
 
 
 def forget_libcuda_inventory() -> None:
-    """Drop the cached CUDA driver answer, so the next GPU count asks the driver again."""
+    """Clear the cached CUDA driver inventory so the next query re-probes the driver."""
     _LIBCUDA_INVENTORY.clear()
 
 
 def _libcuda_inventory() -> list[tuple[int, str]] | None:
-    """Return each NVIDIA GPU's index and UUID from the CUDA driver, ignoring ``CUDA_VISIBLE_DEVICES``.
+    """Return ``(index, uuid)`` for each NVIDIA GPU via the CUDA driver, ignoring ``CUDA_VISIBLE_DEVICES``.
 
-    Used where nvidia-smi is not installed, as in a container given CUDA but not the driver tools.
-    The driver is initialised in a subprocess, so this process never creates a CUDA context. The
-    answer, a failure included, is kept for the process; the cold-start retry forgets it first.
+    Fallback for containers with CUDA libraries but no ``nvidia-smi``. Probing runs in a
+    subprocess so this process never initializes a CUDA context. Results (including misses) are
+    cached for the process lifetime; cold-start retries clear the cache first.
 
     Returns:
-        list[tuple[int, str]] | None: ``(index, uuid)`` per GPU, or None when the driver is absent, fails or
-            lists none.
+        list[tuple[int, str]] | None: ``(index, uuid)`` pairs, or None if the driver is absent,
+            fails, or reports no GPUs.
     """
     if "gpus" in _LIBCUDA_INVENTORY:
         return _LIBCUDA_INVENTORY["gpus"]
@@ -281,7 +266,7 @@ def _libcuda_inventory() -> list[tuple[int, str]] | None:
 
 
 def _query_libcuda_inventory() -> list[tuple[int, str]] | None:
-    """Ask the CUDA driver for its GPUs in a subprocess; None when it is absent, fails or lists none."""
+    """Probe the CUDA driver in a subprocess; return None if absent, failing, or empty."""
     try:
         ctypes.CDLL("libcuda.so.1")
     except OSError:
@@ -313,13 +298,13 @@ def _parse_inventory(out: str) -> list[tuple[int, str]]:
 
 
 def _cuda_inventory() -> list[tuple[int, str]] | None:
-    """Return each NVIDIA GPU's physical index and UUID, ignoring ``CUDA_VISIBLE_DEVICES``.
+    """Return ``(index, uuid)`` for each physical NVIDIA GPU, ignoring ``CUDA_VISIBLE_DEVICES``.
 
-    Asks nvidia-smi, and the CUDA driver where nvidia-smi is not installed. macOS has no NVIDIA driver,
-    so a Mac asks neither.
+    Uses ``nvidia-smi`` first and falls back to the CUDA driver if ``nvidia-smi`` is absent.
+    Returns None immediately on macOS.
 
     Returns:
-        list[tuple[int, str]] | None: ``(index, uuid)`` per GPU, or None when neither can be asked.
+        list[tuple[int, str]] | None: ``(index, uuid)`` pairs, or None if neither source works.
     """
     if platform.system() == "Darwin":
         return None
@@ -328,24 +313,24 @@ def _cuda_inventory() -> list[tuple[int, str]] | None:
 
 
 def parse_cuda_visible_devices(raw: str | None, gpus: list[tuple[int, str]] | None = None) -> list[str] | None:
-    """Return the ``CUDA_VISIBLE_DEVICES`` entries the CUDA runtime honours, in ``cuda:N`` order.
+    """Parse ``CUDA_VISIBLE_DEVICES`` into the entries CUDA honours, in ``cuda:N`` order.
 
-    The runtime reads the list left to right, trims each entry, and stops at the first entry that is
-    empty, malformed, names no GPU, or switches between index and UUID form, keeping the entries
-    before it: on a one-GPU host ``"1,0"`` shows no GPU and ``"0,7"`` shows one, and ``"2,<uuid>"``
-    shows only GPU 2. A GPU named twice makes it refuse the whole list, so no GPU is visible. An entry
-    is a GPU index, a ``GPU-`` UUID (or a unique prefix of one), or a ``MIG-`` instance, which is
-    kept unchecked and counts as UUID form.
-    ``standalone_helpers/device.py`` holds a copy for tool workers, which checks only the form.
+    CUDA scans the comma-separated list left to right and stops at the first empty, malformed,
+    non-existent, or mixed (index vs. UUID) entry, keeping everything before it: on a one-GPU
+    host, ``"1,0"`` exposes nothing, ``"0,7"`` exposes GPU 0, and ``"2,<uuid>"`` exposes only
+    GPU 2. Naming the same GPU twice hides all GPUs. Valid entries are decimal indices, ``GPU-``
+    UUIDs (or unique prefixes), and ``MIG-`` instance IDs (kept unchecked as UUID form).
+    ``standalone_helpers/device.py`` keeps a syntax-only copy for tool workers.
 
     Args:
-        raw (str | None): The variable's value, or None when it is unset.
-        gpus (list[tuple[int, str]] | None): Each GPU's nvidia-smi ``(index, uuid)``, to check that
-            indices and UUIDs exist; None checks only the form.
+        raw (str | None): Value of ``CUDA_VISIBLE_DEVICES``, or None if unset.
+        gpus (list[tuple[int, str]] | None): Physical ``(index, uuid)`` inventory to validate
+            against; if None, only syntax is checked.
 
     Returns:
-        list[str] | None: None when unset (every GPU, in nvidia-smi order); otherwise the honoured
-            entries, possibly empty, with UUID prefixes expanded when ``gpus`` is given.
+        list[str] | None: None when ``raw`` is None (all GPUs visible in nvidia-smi order);
+            otherwise the honoured entries (possibly empty), with UUID prefixes expanded when
+            ``gpus`` is provided.
     """
     if raw is None:
         return None
@@ -379,13 +364,14 @@ _WARNED_CUDA_VISIBLE: set[str] = set()  # values already logged as truncated, so
 
 
 def _honoured_cuda_visible_devices() -> tuple[list[str] | None, list[tuple[int, str]] | None]:
-    """Return the honoured ``CUDA_VISIBLE_DEVICES`` entries and the inventory they were checked against.
+    """Return the honoured ``CUDA_VISIBLE_DEVICES`` entries and the inventory used to validate them.
 
-    Logs once per value when the runtime would honour fewer entries than the variable lists.
+    Logs a warning once per distinct raw value when CUDA would honour fewer entries than listed.
 
     Returns:
-        tuple[list[str] | None, list[tuple[int, str]] | None]: The entries (None when unset, empty
-            when no inventory exists) and the inventory (None when unset or when no GPU can be listed).
+        tuple[list[str] | None, list[tuple[int, str]] | None]: ``(entries, inventory)``, where
+            ``entries`` is None if unset (or ``[]`` with no driver) and ``inventory`` is None if
+            unset or unreadable.
     """
     raw = os.environ.get("CUDA_VISIBLE_DEVICES")
     if raw is None:
@@ -406,15 +392,15 @@ def _honoured_cuda_visible_devices() -> tuple[list[str] | None, list[tuple[int, 
 
 
 def cuda_physical_indices() -> list[int | None]:
-    """Return the nvidia-smi index of each GPU the CUDA runtime numbers ``cuda:0``, ``cuda:1``, ...
+    """Return the physical nvidia-smi index for each visible GPU (``cuda:0``, ``cuda:1``, ...).
 
-    ``cuda:N`` strings are always these runtime (virtual) indices; nvidia-smi and the values written
-    to a pinned worker's ``CUDA_VISIBLE_DEVICES`` use the physical ones. Workers run with
-    ``CUDA_DEVICE_ORDER=PCI_BUS_ID``, so the runtime orders GPUs as nvidia-smi does.
+    ``cuda:N`` strings always use logical (visible) indices, whereas ``nvidia-smi`` and a pinned
+    worker's ``CUDA_VISIBLE_DEVICES`` use physical indices. Workers run with
+    ``CUDA_DEVICE_ORDER=PCI_BUS_ID`` so CUDA ordering matches ``nvidia-smi``.
 
     Returns:
-        list[int | None]: One entry per visible NVIDIA GPU; None for a MIG instance, which has no
-            index. Empty when no NVIDIA GPU is visible.
+        list[int | None]: Physical index per visible GPU (None for MIG instances, which have no
+            single GPU index), or an empty list if no NVIDIA GPU is visible.
     """
     entries, gpus = _honoured_cuda_visible_devices()
     if entries is None:
@@ -520,11 +506,7 @@ def _validate_index(idx_str: str, device: str) -> int:
     return idx
 
 
-# Device strings that dispatch the tool somewhere else instead of running it
-# locally. "modal" is the caller's own Modal deployment.
-#
-# This is only the remote set. Local device strings ("cpu", "cuda", "cuda:0",
-# "mps", "cudax4", ...) are unconstrained and validated by parse_device_string.
+# Remote dispatch targets (local device strings are validated by parse_device_string).
 RemoteDevice = Literal["modal"]
 
 # Derived, so the type and the runtime set cannot drift apart.
@@ -553,13 +535,13 @@ _DEVICE_PREFIXES: tuple[str, ...] = (*ACCELERATOR_KINDS, "gpu")
 
 
 def is_accelerator(device: str) -> bool:
-    """Return whether ``device`` names a concrete accelerator kind (``cuda...`` or ``mps...``).
+    """Return True if ``device`` names a concrete accelerator kind (``cuda...`` or ``mps...``).
 
     Args:
-        device (str): A device string; an unresolved ``gpu`` is not a concrete kind.
+        device (str): Device string to test; an unresolved ``"gpu"`` returns False.
 
     Returns:
-        bool: True for an accelerator device string.
+        bool: True for a concrete accelerator device string.
     """
     try:
         return parse_device_string(device).kind in ACCELERATOR_KINDS
@@ -570,16 +552,15 @@ def is_accelerator(device: str) -> bool:
 def parse_device_string(device: str) -> DeviceSpec:
     """Parse a device string into a structured :class:`DeviceSpec`.
 
-    Supports CPU, the remote device string ``"modal"`` (the caller's own Modal deployment, always
-    ``count`` 1), and accelerators. Every accelerator prefix (``cuda``, ``mps``, or ``gpu`` for any
-    kind, see :func:`resolve_device`) shares one grammar: ``X``, ``XxN``, ``X:N``, and ``X:0,1`` or
-    ``X:0,X:1``. One string names one prefix, and an index may appear only once.
+    Accepts ``"cpu"``, ``"modal"`` (remote Modal deployment, always ``count=1``), and accelerator
+    strings using any prefix in ``("cuda", "mps", "gpu")`` with grammar ``X``, ``XxN``, ``X:N``,
+    ``X:0,1``, or ``X:0,X:1``. Each string may use only one prefix and must not repeat an index.
 
     Args:
         device (str): Device string to parse.
 
     Returns:
-        DeviceSpec: class:`DeviceSpec` describing the parsed device.
+        DeviceSpec: Parsed device specification.
 
     Examples:
         >>> parse_device_string("cpu")
@@ -598,7 +579,7 @@ def parse_device_string(device: str) -> DeviceSpec:
         DeviceSpec(kind='gpu', devices=['gpu:0', 'gpu:1'], count=2)
 
     Raises:
-        ValueError: If device string format is invalid.
+        ValueError: If the device string format is invalid.
     """
     device = device.strip()
 
@@ -638,17 +619,17 @@ _GPU_DETECT_INTERVAL_S = 0.5
 
 
 def wait_for_visible_gpus(kind: str) -> list[GPUDevice]:
-    """Return :func:`visible_gpus` of ``kind``, re-polling briefly when its driver is present but shows none.
+    """Return visible GPUs of ``kind``, retrying briefly if its driver is present but shows none.
 
-    A freshly scheduled GPU container can report no GPU for a moment. A kind with no driver, a
-    hidden kind, or a ``CUDA_VISIBLE_DEVICES`` that hides every GPU by its form (``""``, ``"x,0"``,
-    ``"1,1"``) answers at once.
+    Freshly started GPU containers can transiently report zero GPUs. Returns immediately when the
+    driver is absent, the kind is hidden, or ``CUDA_VISIBLE_DEVICES`` syntactically hides all GPUs
+    (e.g., ``""``, ``"x,0"``, ``"1,1"``).
 
     Args:
-        kind (str): An accelerator kind.
+        kind (str): Accelerator kind.
 
     Returns:
-        list[GPUDevice]: The visible devices of ``kind``.
+        list[GPUDevice]: Visible devices of ``kind``.
     """
     gpus = visible_gpus(kind)
     if gpus or not gpu_detection_may_recover(kind):
@@ -663,16 +644,16 @@ def wait_for_visible_gpus(kind: str) -> list[GPUDevice]:
 
 
 def gpu_detection_may_recover(kind: str) -> bool:
-    """Whether a kind showing no device could still show one when polled again, as on a GPU container's cold start.
+    """Return True if an empty probe for ``kind`` could succeed on retry (e.g., container cold start).
 
-    Not when the kind is hidden, when ``CUDA_VISIBLE_DEVICES`` hides every GPU by its form (``""``,
-    ``"x,0"``, ``"1,1"``), or when the kind has no driver here.
+    Returns False when ``kind`` is hidden, lacks a driver, or has ``CUDA_VISIBLE_DEVICES`` set to
+    a value that syntactically hides all GPUs.
 
     Args:
-        kind (str): An accelerator kind.
+        kind (str): Accelerator kind.
 
     Returns:
-        bool: True when a re-poll could find a device of ``kind``.
+        bool: True if re-polling may find a device of ``kind``.
     """
     if kind in hidden_accelerators():
         return False
@@ -682,14 +663,14 @@ def gpu_detection_may_recover(kind: str) -> bool:
 
 
 def device_shortfall(device: str, available: int) -> str | None:
-    """Return why ``available`` visible devices of one kind cannot serve ``device``, or None.
+    """Return why ``available`` visible devices cannot satisfy ``device``, or None if they can.
 
     Args:
-        device (str): An accelerator or ``gpu`` device string.
-        available (int): How many devices of the kind it will run on are visible.
+        device (str): Accelerator or ``"gpu"`` device string.
+        available (int): Number of visible devices of the target kind.
 
     Returns:
-        str | None: The reason, e.g. ``"device='gpu:2' names GPU 2, but only 2 are visible"``.
+        str | None: Human-readable reason, or None if ``available`` is sufficient.
     """
     spec = parse_device_string(device)
     if available == 0:
@@ -703,14 +684,14 @@ def device_shortfall(device: str, available: int) -> str | None:
 
 
 def with_kind(device: str, kind: str) -> str:
-    """Return a ``gpu`` device string rewritten to ``kind``: ``gpux2`` becomes ``mpsx2``, ``gpu:1`` ``cuda:1``.
+    """Rewrite a ``"gpu"`` device string to a concrete ``kind`` (e.g., ``gpux2`` -> ``mpsx2``).
 
     Args:
-        device (str): A ``gpu`` device string.
-        kind (str): The accelerator kind to name.
+        device (str): Generic ``"gpu"`` device string.
+        kind (str): Concrete accelerator kind.
 
     Returns:
-        str: The same request on ``kind``.
+        str: Rewritten device string for ``kind``.
     """
     spec = parse_device_string(device)
     if spec.devices is None:
@@ -719,13 +700,13 @@ def with_kind(device: str, kind: str) -> str:
 
 
 def visibility_note(kinds: Sequence[str]) -> str:
-    """Return the settings that decide which devices of ``kinds`` are visible, for an error message.
+    """Format active visibility environment variables for ``kinds`` for use in error messages.
 
     Args:
-        kinds (Sequence[str]): The accelerator kinds that were checked.
+        kinds (Sequence[str]): Accelerator kinds that were checked.
 
     Returns:
-        str: E.g. ``"CUDA_VISIBLE_DEVICES=(unset); PROTO_HIDDEN_ACCELERATORS=mps"``.
+        str: Semicolon-separated summary (e.g., ``"CUDA_VISIBLE_DEVICES=(unset)"``).
     """
     notes = []
     if "cuda" in kinds:
@@ -736,24 +717,22 @@ def visibility_note(kinds: Sequence[str]) -> str:
 
 
 def resolve_device(device: str, *, kinds: Sequence[str]) -> str:
-    """Resolve a ``gpu`` request to this machine's accelerators of ``kinds``, passing every other device through.
+    """Resolve a generic ``"gpu"`` request against available ``kinds``, passing other devices through.
 
-    The first kind of ``kinds``, in :data:`ACCELERATOR_KINDS` order, with a visible device is used:
-    ``gpu`` and ``gpuxN`` become ``cuda`` and ``cudaxN``, and ``gpu:N`` becomes ``cuda:N``. The
-    indices are virtual (``cuda:N`` is the N-th GPU ``CUDA_VISIBLE_DEVICES`` leaves visible) and are
-    checked against that kind's visible count. ``gpu`` never resolves to ``cpu``. A config resolves
-    its device with ``BaseConfig.resolve_execution`` instead, which also picks the backend.
+    Picks the first kind in :data:`ACCELERATOR_KINDS` order that is allowed by ``kinds`` and has a
+    visible device, rewriting ``gpu``/``gpuxN``/``gpu:N`` to that kind and validating requested
+    logical indices against its visible count. Never falls back to ``"cpu"``; tool configs use
+    ``BaseConfig.resolve_execution`` instead to handle backend selection and CPU fallback.
 
     Args:
-        device (str): Device string, e.g. ``"gpu"``, ``"gpu:1"``, ``"cuda:0"`` or ``"cpu"``.
-        kinds (Sequence[str]): The accelerator kinds the caller can use, e.g. ``("cuda",)``.
+        device (str): Device string (e.g., ``"gpu"``, ``"gpu:1"``, ``"cuda:0"``, or ``"cpu"``).
+        kinds (Sequence[str]): Accelerator kinds the caller supports (e.g., ``("cuda",)``).
 
     Returns:
-        str: The concrete device to run on.
+        str: Concrete device string.
 
     Raises:
-        ValueError: If no device of ``kinds`` is visible, or ``gpu:N`` or ``gpuxN`` asks for more
-            than the chosen kind has.
+        ValueError: If no allowed kind has a visible device, or the request exceeds visible count.
 
     Examples:
         >>> resolve_device("gpu:0,1", kinds=("cuda",))  # two or more visible GPUs
@@ -1004,11 +983,11 @@ def _machine_memory_bytes() -> int:
 
 
 def _cuda_memory_info() -> list[GPUMemory]:
-    """Return every NVIDIA GPU's memory by its nvidia-smi index, ignoring visibility; empty on failure.
+    """Return memory info for all NVIDIA GPUs by physical index, ignoring visibility; empty on failure.
 
-    A unified-memory GPU (GB10) reports ``[N/A]`` for all three memory fields. Like the Apple GPU, its
-    total is the machine's memory and its use is that of its processes. A GPU whose fields are unreadable
-    for any other reason is left out, never given the machine's memory.
+    Unified-memory GPUs (e.g., GB10) report ``[N/A]`` for all three memory fields; for those,
+    total memory is host RAM and used memory is summed across compute processes. GPUs with
+    otherwise unreadable memory fields are skipped.
     """
     out = _run_nvidia_smi_query(
         "--query-gpu=index,name,memory.total,memory.used,memory.free",
@@ -1034,9 +1013,9 @@ def _cuda_memory_info() -> list[GPUMemory]:
 
 
 def _cuda_process_memory() -> list[dict[str, int | str]]:
-    """Return each process's memory on every NVIDIA GPU, by nvidia-smi index; empty on failure.
+    """Return per-process memory across all NVIDIA GPUs by physical index; empty on failure.
 
-    The GPU index is inferred from the PCI bus ID, and is -1 when that mapping fails.
+    GPU index is mapped from PCI bus ID, falling back to ``-1`` if the mapping fails.
     """
     out = _run_nvidia_smi_query(
         "--query-compute-apps=gpu_bus_id,pid,process_name,used_memory",
@@ -1105,10 +1084,10 @@ def _get_pci_bus_to_index_mapping() -> dict[str, int]:
 
 @functools.cache
 def _mps_inventory() -> int:
-    """Return how many Apple GPUs this machine has: one on Apple silicon with an AGXAccelerator, else none.
+    """Return the Apple GPU count: 1 on Apple silicon with an AGXAccelerator, otherwise 0.
 
-    A macOS VM is Darwin/arm64 without one, and MPS is unavailable there. Cached, since the hardware
-    cannot change while the process runs.
+    macOS VMs run Darwin/arm64 without an AGXAccelerator, so MPS is unavailable there. Cached
+    because GPU hardware does not change while the process runs.
     """
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         return 0
@@ -1116,7 +1095,7 @@ def _mps_inventory() -> int:
 
 
 def _run_text(*args: str) -> str | None:
-    """Run a macOS query command (``sysctl``, ``ioreg``), returning stdout or None on failure."""
+    """Run a macOS query command (``sysctl`` or ``ioreg``) and return stdout, or None on failure."""
     try:
         result = subprocess.run(list(args), capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
@@ -1125,7 +1104,7 @@ def _run_text(*args: str) -> str | None:
 
 
 def _ioreg_value(text: str, key: str) -> str | None:
-    """Return the value of ``"key"=value`` or ``"key" = "value"`` in ioreg output, unquoted."""
+    """Extract the unquoted value of ``"key"=...`` from ``ioreg`` output."""
     match = re.search(rf'"{re.escape(key)}"\s*=\s*("([^"]*)"|\d+)', text)
     if match is None:
         return None
@@ -1133,24 +1112,24 @@ def _ioreg_value(text: str, key: str) -> str | None:
 
 
 def _agx_stats() -> str | None:
-    """Return the Apple GPU's ioreg entry (AGXAccelerator), or None when there is none or it cannot be read.
+    """Return the ``AGXAccelerator`` ioreg entry, or None if absent or unreadable.
 
-    ioreg exits 0 with no output when no AGXAccelerator exists.
+    ``ioreg`` exits 0 with empty output when no ``AGXAccelerator`` exists.
     """
     stats = _run_text("ioreg", "-r", "-d", "1", "-c", "AGXAccelerator")
     return stats if stats and stats.strip() else None
 
 
 def _mps_used_bytes(stats: str | None) -> int:
-    """Return the AGXAccelerator's ``"In use system memory"`` from its ioreg entry, 0 when absent."""
+    """Extract ``"In use system memory"`` from ``AGXAccelerator`` ioreg output, or 0 if absent."""
     used = None if stats is None else _ioreg_value(stats, "In use system memory")
     return int(used) if used is not None else 0
 
 
 def _mps_memory_info() -> list[GPUMemory]:
-    """Return the Apple GPU's memory, for display: the machine's memory, and what the GPU driver has in use.
+    """Return Apple GPU memory for display (total host RAM via ``hw.memsize`` and GPU-used bytes).
 
-    The GPU shares the machine's memory, so its total is ``hw.memsize``. Empty off Apple silicon.
+    Returns an empty list off Apple silicon.
     """
     if not _mps_inventory():
         return []
@@ -1172,50 +1151,50 @@ def _mps_memory_info() -> list[GPUMemory]:
 
 
 class AcceleratorProbe(Protocol):
-    """What every accelerator kind reports, so callers never branch on the kind.
+    """Uniform interface implemented by each accelerator kind so callers stay kind-agnostic.
 
-    Functional methods (``visible``, ``memory_used``, ``pin_env``) use visible, logical indices.
-    Display methods (``memory_info``, ``process_memory``) show the whole machine by physical index
-    and ignore visibility, so they can be checked against nvidia-smi or Activity Monitor.
+    Functional methods (``visible``, ``memory_used``, ``pin_env``) operate on logical (visible)
+    indices. Display methods (``memory_info``, ``process_memory``) report machine-wide physical
+    devices and ignore visibility filters so output matches nvidia-smi and Activity Monitor.
     """
 
     kind: str
 
     def visible(self) -> list[str]:
-        """Return the logical ids of this kind's visible devices, e.g. ``["cuda:0", "cuda:1"]``."""
+        """Return logical device IDs visible to this process (e.g., ``["cuda:0", "cuda:1"]``)."""
         ...
 
     def driver_present(self) -> bool:
-        """Return whether this kind's driver is installed, even if it shows no device yet."""
+        """Return True if this kind's driver is installed, even if no device is currently visible."""
         ...
 
     def exclusive_mode(self) -> bool:
-        """Return whether a device of this kind admits only one process at a time."""
+        """Return True if any device of this kind allows only one process at a time."""
         ...
 
     def memory_info(self) -> list[GPUMemory]:
-        """Return each device's memory on the whole machine, for display."""
+        """Return machine-wide memory info for each device of this kind, for display."""
         ...
 
     def memory_used(self, index: int) -> int:
-        """Return the memory every process uses on visible device ``index``, in bytes (0 on failure)."""
+        """Return total memory in bytes used across all processes on visible device ``index`` (0 on failure)."""
         ...
 
     def process_memory(self) -> list[dict[str, int | str]]:
-        """Return each process's memory on this kind's devices, for display."""
+        """Return per-process memory usage on devices of this kind, for display."""
         ...
 
     def pin_env(self, indices: Sequence[int]) -> dict[str, str]:
-        """Return the environment that pins a worker to visible devices ``indices``."""
+        """Return env vars that pin a worker to visible device ``indices``."""
         ...
 
     def hide_env(self) -> dict[str, str]:
-        """Return the environment that keeps a cpu-pinned worker from seeing this kind."""
+        """Return env vars that hide this accelerator kind from a CPU-pinned worker."""
         ...
 
 
 class _CudaProbe:
-    """NVIDIA GPUs, through nvidia-smi or the CUDA driver, numbered as ``CUDA_VISIBLE_DEVICES`` leaves them."""
+    """Probe for NVIDIA GPUs via nvidia-smi or the CUDA driver, respecting ``CUDA_VISIBLE_DEVICES``."""
 
     kind = "cuda"
 
@@ -1252,7 +1231,7 @@ class _CudaProbe:
 
 
 class _MpsProbe:
-    """The Apple GPU: one on Apple silicon. macOS reports no per-process GPU memory and no exclusive mode."""
+    """Probe for the Apple silicon GPU (no per-process memory breakdown or exclusive mode on macOS)."""
 
     kind = "mps"
 
@@ -1287,16 +1266,16 @@ _PROBES: dict[str, AcceleratorProbe] = {"cuda": _CudaProbe(), "mps": _MpsProbe()
 
 
 def accelerator_probe(kind: str) -> AcceleratorProbe:
-    """Return the probe of accelerator ``kind``.
+    """Return the :class:`AcceleratorProbe` for ``kind``.
 
     Args:
-        kind (str): A name from :data:`ACCELERATOR_KINDS`.
+        kind (str): Accelerator kind from :data:`ACCELERATOR_KINDS`.
 
     Returns:
-        AcceleratorProbe: Its probe.
+        AcceleratorProbe: Probe for ``kind``.
 
     Raises:
-        ValueError: If ``kind`` is not an accelerator kind.
+        ValueError: If ``kind`` is not a recognized accelerator kind.
     """
     if kind not in _PROBES:
         raise ValueError(f"Unknown accelerator kind {kind!r}; expected one of {list(ACCELERATOR_KINDS)}")
@@ -1304,16 +1283,15 @@ def accelerator_probe(kind: str) -> AcceleratorProbe:
 
 
 def visible_gpus(kind: str | None = None) -> list[GPUDevice]:
-    """Return every visible accelerator, in :data:`ACCELERATOR_KINDS` order then each probe's order.
+    """Return all visible accelerators, ordered by :data:`ACCELERATOR_KINDS` then logical index.
 
-    Built only from the probes, so ``CUDA_VISIBLE_DEVICES`` and ``PROTO_HIDDEN_ACCELERATORS`` apply.
-    Any GPU: ``bool(visible_gpus())``. One kind's count: ``len(visible_gpus("cuda"))``.
+    Respects ``CUDA_VISIBLE_DEVICES`` and ``PROTO_HIDDEN_ACCELERATORS``.
 
     Args:
-        kind (str | None): An accelerator kind to list alone, or None for every kind.
+        kind (str | None): Specific accelerator kind to query, or None for all kinds.
 
     Returns:
-        list[GPUDevice]: The visible devices.
+        list[GPUDevice]: Visible devices.
 
     Example:
         >>> [str(gpu) for gpu in visible_gpus()]  # an Apple silicon Mac
@@ -1328,17 +1306,16 @@ def visible_gpus(kind: str | None = None) -> list[GPUDevice]:
 
 
 def get_gpu_memory_info(kind: str | None = None) -> list[GPUMemory]:
-    """Return the memory of every accelerator on the machine, for display only.
+    """Return machine-wide memory info for all accelerators, for display only.
 
-    Covers the whole machine by physical index (nvidia-smi's for cuda) and ignores
-    ``CUDA_VISIBLE_DEVICES`` and ``PROTO_HIDDEN_ACCELERATORS``, so it matches nvidia-smi and Activity
-    Monitor. Allocation never reads it.
+    Uses physical indices (matching nvidia-smi for CUDA) and ignores ``CUDA_VISIBLE_DEVICES`` and
+    ``PROTO_HIDDEN_ACCELERATORS``. Device allocation never reads this helper.
 
     Args:
-        kind (str | None): An accelerator kind, or None for every kind.
+        kind (str | None): Specific accelerator kind, or None for all kinds.
 
     Returns:
-        list[GPUMemory]: One entry per device, empty when none can be read.
+        list[GPUMemory]: One entry per device, or an empty list if none can be read.
 
     Example:
         >>> for gpu in get_gpu_memory_info():
@@ -1350,17 +1327,17 @@ def get_gpu_memory_info(kind: str | None = None) -> list[GPUMemory]:
 
 
 def get_gpu_process_memory(kind: str | None = None) -> list[dict[str, int | str]]:
-    """Return each process's memory on every accelerator on the machine, for display only.
+    """Return per-process GPU memory across the machine, for display only.
 
-    Only NVIDIA GPUs report it, by nvidia-smi index, ignoring ``CUDA_VISIBLE_DEVICES``. macOS does
-    not expose per-process GPU memory.
+    Reported only for NVIDIA GPUs (by physical nvidia-smi index, ignoring
+    ``CUDA_VISIBLE_DEVICES``); macOS does not expose per-process GPU memory.
 
     Args:
-        kind (str | None): An accelerator kind, or None for every kind.
+        kind (str | None): Specific accelerator kind, or None for all kinds.
 
     Returns:
-        list[dict[str, int | str]]: Dicts with ``gpu_index`` (physical, -1 when unknown), ``pid``,
-            ``process_name`` and ``used_bytes``.
+        list[dict[str, int | str]]: Dicts with ``gpu_index`` (physical, or ``-1`` if unknown),
+            ``pid``, ``process_name``, and ``used_bytes``.
 
     Example:
         >>> for proc in get_gpu_process_memory():
@@ -1378,21 +1355,20 @@ def display_gpu_memory_usage(
     verbose: bool = False,
     devices: list[str] | None = None,
 ) -> None:
-    """Display accelerator memory usage with horizontal bar chart visualization.
+    """Print accelerator memory usage as a horizontal bar chart.
 
-    Compact, fixed-width display of memory usage with optional process details. Shows every
-    accelerator on the machine by physical index (nvidia-smi's for cuda), ignoring
-    ``CUDA_VISIBLE_DEVICES`` and ``PROTO_HIDDEN_ACCELERATORS``, so the display matches nvidia-smi.
-    Returns without printing when no accelerator can be read.
+    Shows all accelerators on the machine by physical index (ignoring ``CUDA_VISIBLE_DEVICES`` and
+    ``PROTO_HIDDEN_ACCELERATORS``) so output matches nvidia-smi and Activity Monitor. Prints
+    nothing if no accelerator can be queried.
 
     Args:
-        bar_width (int): Width of the progress bar in characters (default: 40)
-        name_width (int): Maximum width for the device name (default: 30, will be truncated)
-        show_processes (bool): Show individual processes using each NVIDIA GPU (default: False)
-        verbose (bool): If True, show full details (name, percentage). If False, show
-            a compact one-line-per-device view. (default: False)
-        devices (list[str] | None): Physical device ids to display, e.g. ``["cuda:0", "mps:0"]``
-            (default: None, show all).
+        bar_width (int): Width of the progress bar in characters (default: 40).
+        name_width (int): Maximum width for the device name before truncation (default: 30).
+        show_processes (bool): Show per-process usage on NVIDIA GPUs (default: False).
+        verbose (bool): If True, print full details (device name, utilization); if False, print a
+            compact one-line-per-device summary (default: False).
+        devices (list[str] | None): Physical device IDs to include (e.g., ``["cuda:0", "mps:0"]``),
+            or None for all devices.
 
     Example output (verbose=True, show_processes=True):
         cuda:0 | NVIDIA H100 80GB HBM3      | [████░░░░░░░░░░░░░░░░░░░░] | 12.5 / 80.0 GB (15.6%)

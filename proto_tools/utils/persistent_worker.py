@@ -44,10 +44,8 @@ _DEFAULT_STDERR_BUFFER_LINES = 20
 _READ_CHUNK = 65536
 _BODY_GRACE_SECONDS = 30
 
-# Heartbeat: while a single worker request is in flight longer than this, log a WARNING so a
-# hung inference / model load is visible live (prod surfaces only proto_tools WARNING+). 0 disables.
-# Override via PROTO_WORKER_HEARTBEAT_SECONDS. Set well above healthy first loads, which can spend
-# minutes downloading weights or JIT-compiling kernels (Evo 2 Flash takes ~10 min on a fresh cache).
+# Log a WARNING heartbeat when a request exceeds this duration (0 disables; override via
+# PROTO_WORKER_HEARTBEAT_SECONDS). Keep well above cold weight downloads and JIT compiles.
 _DEFAULT_HEARTBEAT_SECONDS = 900.0
 
 
@@ -283,9 +281,7 @@ _SYSTEM_PATH_DIRS = [
 # Prepended to PATH for GPU tools so nvcc/nvidia-smi are available
 _CUDA_BIN_DIR = "/usr/local/cuda/bin"
 
-# Shared helpers published to every tool subprocess. Tool envs don't contain proto_tools, so
-# standalone scripts resolve `import standalone_helpers` via PYTHONPATH and setup.sh resolves
-# `source standalone_helpers.sh` via PATH, both pointing here. Nothing is ever copied.
+# Shared helpers exposed to tool subprocesses via PYTHONPATH (Python) and PATH (shell), never copied.
 _STANDALONE_HELPERS_DIR = Path(__file__).parent / "standalone_helpers_source"
 
 
@@ -521,9 +517,10 @@ def _build_subprocess_env(
             ``OMP_NUM_THREADS`` / ``MKL_NUM_THREADS`` / etc., but available to
             any caller that needs to override a specific variable for one
             worker subprocess.
-        pin_visible_devices (bool): Apply the device kind's ``pin_env`` instead of passing the parent's
-            visibility through: a cuda worker sees only its physical GPU(s), as local cuda:0..N-1, and an
-            mps worker is unchanged. A pinned cpu worker gets every kind's ``hide_env``.
+        pin_visible_devices (bool): If True, apply the device kind's ``pin_env`` instead of
+            inheriting parent GPU visibility: CUDA workers see only their assigned physical GPU(s)
+            as local ``cuda:0..N-1``, MPS workers are unchanged, and CPU workers receive every
+            accelerator kind's ``hide_env``.
         toolkit (str | None): Name of the toolkit running in the subprocess, used to choose its
             JAX compilation cache directory. If ``None``, leave the cache disabled.
     """
@@ -547,15 +544,10 @@ def _build_subprocess_env(
         if val is not None:
             env[var] = val
 
-    # Disable user-site packages explicitly. Python can add them to sys.path even inside
-    # the venv, allowing incompatible host packages to shadow the tool's dependencies.
-    # Filtering inherited variables alone does not prevent this. This matches python -s.
+    # Disable user-site packages (like python -s) so host packages cannot shadow tool deps.
     env["PYTHONNOUSERSITE"] = "1"
 
-    # Ensure HF_TOKEN is explicitly set even if the token was stored
-    # in a file (~/.cache/huggingface/token or ~/.git-credentials).
-    # Subprocesses may have a different HF_HOME, so file-based tokens
-    # wouldn't be found at the redirected path.
+    # Export HF_TOKEN explicitly so redirected HF_HOME subprocesses don't miss file-based tokens.
     if "HF_TOKEN" not in env:
         from proto_tools.utils.auth import resolve_hf_token
 
@@ -580,10 +572,8 @@ def _build_subprocess_env(
     for d in _SYSTEM_PATH_DIRS:
         if d not in path_parts:
             path_parts.append(d)
-    # Last, so it only fills gaps: Triton and torch inductor call gcc at run time, and a host that
-    # needed the foundation env may have no compiler at all. Ahead of the host it would shadow a
-    # working host gcc/curl/binutils with conda-forge builds (glibc 2.34 sysroot, gcc newer than
-    # nvcc accepts, conda's CA bundle). setup.sh still gets it first (ToolInstance setup).
+    # Append foundation bin/ last as a fallback for runtime compilers (Triton/inductor) without
+    # shadowing working host gcc/curl/binutils (setup.sh still prepends it first).
     foundation_bin = active_foundation_bin()
     if foundation_bin is not None and str(foundation_bin) not in path_parts:
         path_parts.append(str(foundation_bin))
@@ -610,9 +600,7 @@ def _build_subprocess_env(
     env.setdefault("UV_HTTP_TIMEOUT", "300")
     env.setdefault("PIP_DEFAULT_TIMEOUT", "300")
 
-    # uv's cache lives under PROTO_HOME (a UV_CACHE_DIR from _BASE_PASSTHROUGH wins). Envs hardlink
-    # their packages from it, so it is pruned, never deleted. pip copies rather than links, so its
-    # cache would only spare a re-download, and it is off.
+    # Keep uv's cache under PROTO_HOME for hardlinking (env var wins); disable pip's copy cache.
     from proto_tools.utils.proto_home import get_proto_home
 
     env.setdefault("UV_CACHE_DIR", str(get_proto_home() / "uv_cache"))
@@ -654,9 +642,7 @@ def _build_subprocess_env(
         if jax_cache:
             env["JAX_COMPILATION_CACHE_DIR"] = jax_cache
 
-    # JIT/compile caches go under PROTO_HOME rather than ~ or /tmp: toolkit-specific ones in the
-    # toolkit's folder, general ones (CUDA driver JIT) in one per-user folder. A value the user set
-    # in their shell still wins; NONE mode leaves the library defaults.
+    # Redirect JIT/compile caches under PROTO_HOME (shell env wins; NONE keeps library defaults).
     compile_dir = _compile_cache_dir(toolkit, cache_mode, tool_env_path) if toolkit else None
     defaults = compile_cache_env(compile_dir) if compile_dir is not None else {}
     if cache_mode != "NONE":
@@ -699,9 +685,8 @@ def _build_subprocess_env(
         env["CONDA_PREFIX"] = str(Path(tool_env_path))
         env["VIRTUAL_ENV"] = str(Path(tool_env_path))
 
-    # Build LD_LIBRARY_PATH: tool [set] > tool env /lib > parent LD > conda/lib
-    # (parent LD and conda /lib are skipped if LD_LIBRARY_PATH is in [no_passthrough];
-    # in that case just the host driver-lib dir is appended so libcuda.so.1 still resolves)
+    # LD_LIBRARY_PATH order: tool [set] > tool env /lib > parent LD > conda/lib
+    # ([no_passthrough] drops parent/conda and appends only the host libcuda.so.1 dir).
     ld_parts: list[str] = []
     ld_no_passthrough = "LD_LIBRARY_PATH" in no_passthrough
 
@@ -710,9 +695,7 @@ def _build_subprocess_env(
     if existing_ld:
         ld_parts.extend(existing_ld.split(":"))
 
-    # The conda/lib appended below is the *outer* env (CONDA_PREFIX is read
-    # before it's repointed at the tool env), so the tool's own shared libs
-    # (libgfortran, libgomp) only reach the loader if we add its /lib here.
+    # Add the tool env's own /lib (e.g., libgfortran, libgomp) before outer CONDA_PREFIX/lib.
     if tool_env_path:
         tool_env_lib = str(Path(tool_env_path) / "lib")
         if tool_env_lib not in ld_parts:
@@ -942,9 +925,7 @@ class PersistentWorker:
                     f"{self.toolkit} worker crashed sending request {request_id} ({self._crash_context()})"
                 ) from exc
 
-            # Kill the worker if we fail to read a matching response. The worker is in its own
-            # process group and survives parent-side cancellation by the host platform;
-            # without this, the worker's late response sits in the pipe and corrupts the next send.
+            # Kill the worker on read failure so a late response cannot desync the pipe.
             response_matched = False
             self._deadline = None
             try:
@@ -966,9 +947,8 @@ class PersistentWorker:
                 error_context = self._crash_context()
                 from proto_tools.utils.device import leaves_worker_unusable
 
-                # An acquisition failure (the backend caches it) or a context-destroying runtime fault
-                # both leave this process failing every later request. Tear it down so the next dispatch
-                # (e.g. a registry retry) cold-starts a fresh worker instead.
+                # Retire poisoned workers (cached acquisition failure or destroyed CUDA context) so
+                # the next dispatch starts fresh.
                 if leaves_worker_unusable(response["error"]):
                     self.stop()
                 raise RuntimeError(

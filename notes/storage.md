@@ -105,7 +105,7 @@ The default (`proto_model_cache/` under `PROTO_HOME`) keeps weights outside tool
 
 ## Missing weights
 
-After setup, proto-tools records the files in each folder `setup.sh` resolved with `proto_resolve_weights_dir` (`weights_manifest.json` in the environment). If any go missing later, for example after a scratch filesystem purge, the environment is set up again and only the missing files are downloaded. Weights a worker downloads at run time are re-fetched by the worker itself. An environment whose setup resolved no weights folder is never set up again for its weights, so moving `PROTO_MODEL_CACHE` or a `PROTO_{TOOLKIT}_WEIGHTS_DIR` does not rebuild it.
+After setup, proto-tools records the files in each folder `setup.sh` resolved with `proto_resolve_weights_dir` (`weights_manifest.json` in the environment). If any go missing later (e.g. after a scratch filesystem purge), the environment re-runs setup and downloads only the missing files. Runtime-downloaded weights are re-fetched by the worker itself. Environments whose `setup.sh` never resolved a weights folder skip this check, so moving `PROTO_MODEL_CACHE` or `PROTO_{TOOLKIT}_WEIGHTS_DIR` won't trigger a rebuild.
 
 ## Shared weights for teams
 
@@ -121,9 +121,9 @@ export PROTO_HOME=~/.proto
 export PROTO_MODEL_CACHE=/shared/team/model_weights
 ```
 
-Concurrent setups that need the same file (two jobs, or two toolkits that share weights) take turns. The first downloads the file, and the rest wait and then find it verified. The `setup.sh` helpers use `flock`, which works across nodes on filesystems that support it, which was tested across nodes on a parallel filesystem. Without `flock(1)`, as on macOS, downloads run unlocked.
+Concurrent setups that need the same file (two jobs, or two toolkits sharing weights) coordinate via `flock`, which works across nodes on parallel filesystems that support it. On systems without `flock(1)` (such as macOS), downloads run unlocked.
 
-A shared cache on a parallel filesystem can make loads slow. Libraries like `from_pretrained` memory-map a checkpoint, and there each page fault is a network round-trip, at a few MB/s. A worker can call `warm_weights(path)` from `standalone_helpers` just before its load. It reads the checkpoint sequentially first, which fills the page cache at full speed. It reads whenever the files are not already cached, so later workers on the node pay only a `mincore` check. It does not probe the filesystem first, as the env warm-up does. A load walks tensors in conversion order, so its faults are effectively random, and a sequential probe measures an access pattern the load never uses. Where readahead makes sequential faults fast, that probe reports a fast filesystem while the load still crawls. Workers starting together take turns on a lock, and a checkpoint larger than available memory is skipped. `PROTO_WARM_ENV=1` or `0` forces or skips it, as for the env's shared libraries.
+Shared caches on parallel filesystems can bottleneck checkpoint loading: memory-mapped loaders like `from_pretrained` access tensors in random order, turning each page fault into a slow network round-trip. Workers can call `warm_weights(path)` from `standalone_helpers` right before loading to read uncached checkpoint files sequentially into the OS page cache at full bandwidth (subsequent workers on the same node pay only a `mincore` check). It skips a sequential probe—since readahead can make sequential reads look fast even when random tensor faults crawl—coordinates concurrent starts with a lock, skips checkpoints larger than available memory, and honors `PROTO_WARM_ENV=1`/`0`.
 
 Do **not** share `PROTO_HOME` itself across users, because tool environments are user-specific and should remain per-user. Only model weights (`PROTO_MODEL_CACHE`) are safe to share.
 

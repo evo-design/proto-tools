@@ -159,18 +159,15 @@ def workspace_info(
             "credentials_checked": credentials_checked(),
         }
 
-    # Modal exposes no public reader for the active profile: ``config_profiles()`` lists them all
-    # and ``config_set_active_profile`` writes one, but nothing returns the current one. Read the
-    # private name defensively and outside the block above, so a Modal rename costs this label
-    # rather than reporting a working install as unauthenticated.
+    # Modal has no public getter for the active profile; read the private attribute defensively
+    # outside the auth block so a Modal rename only drops the label.
     workspace = getattr(modal.config, "_profile", None) or "(unknown)"
 
     from proto_tools.modal.app import environment_exists
 
     resolved = resolve_environment(environment)
-    # Asked before counting, because an environment that does not exist counts zero apps and
-    # reads as "nothing deployed yet" — which sends the caller off to deploy into a place that
-    # cannot receive it. The one-time setup is the actual answer.
+    # Check environment existence before counting apps, since a missing environment reports 0 apps
+    # and would mislead callers into deploying before running one-time setup.
     if environment_exists(resolved, client) is False:
         return {
             "device": "modal",
@@ -288,10 +285,8 @@ def catalogue(
     return {"tools": found, "n_total": len(found)}
 
 
-# The vocabulary an agent reaches for rarely matches a tool's own wording:
-# nobody searching for a structure comparison types "alignment". Substring
-# matching cannot bridge that, so map the common cases explicitly. A word can map to several
-# forms when catalogues word the same idea differently ("mutagenesis", "mutation").
+# Map common search terms to catalog wording that substring matching misses
+# (e.g., "comparison" -> "alignment", "mutagenesis" -> "mutation").
 _SYNONYMS: dict[str, tuple[str, ...]] = {
     "compare": ("align",),
     "comparison": ("align",),
@@ -686,7 +681,7 @@ def _setup_errors(device: Device) -> tuple[type[Exception], ...]:
 
 
 def _with_local_device(cfg: Any, local_device: str, device_chosen: bool) -> Any:
-    """Return ``cfg`` on ``local_device``, still reading as the default when the caller set no device."""
+    """Return a copy of ``cfg`` with ``device=local_device``, preserving unset status if ``not device_chosen``."""
     local = cfg.model_copy(update={"device": local_device})
     if not device_chosen:
         local.model_fields_set.discard("device")
@@ -705,20 +700,15 @@ def _dispatch(
     local_device: str = "cpu",
     device_chosen: bool = True,
 ) -> tuple[Any, Device]:
-    """Route one call to the backend ``device`` names, and report where it ran.
+    """Route a tool call to ``device`` and return ``(output, actual_device)``.
 
-    ``local_device`` is the device for a call answered in this process: the caller's, or the tool's
-    default, which the registry resolves. A ``device="local"`` call arrives with it already in ``cfg``.
-    ``device_chosen`` says whether the caller set it; a default keeps its cpu fallback when answered here.
-
-    This process can always answer a call itself, and for some tools that is the only correct
-    answer. Which tools that covers is a property of the
-    tool rather than a choice for the caller, so the answer comes from the registry and the config,
-    the same three questions the tool wrapper asks for a direct call.
+    Calls answered in-process (``local``, undeployed ``in_process`` tools, ``local_only`` tools, or
+    configs with ``local_execution_reason``) use ``local_device`` and preserve CPU fallback when
+    ``device_chosen`` is False.
 
     Returns:
-        tuple[Any, Device]: The tool's output, and the device it actually ran on. The two differ
-            whenever a tool that cannot run remotely was asked for on a remote device.
+        tuple[Any, Device]: The tool output and the device it actually ran on (which may be
+            ``"local"`` even when a remote device was requested).
     """
     from proto_tools.tools import ToolRegistry
 
@@ -726,9 +716,8 @@ def _dispatch(
     if device == "local":
         return spec.function(payload, cfg), "local"
 
-    # An in_process tool has no GPU and no environment, so a deployment is optional. The wrapper
-    # decides between dispatching and running here on whether one exists; ``runs_in_process`` asks
-    # the same question, so the reported device matches where the call actually went.
+    # in_process tools only dispatch remotely if deployed; mirror the wrapper's runs_in_process
+    # check so the reported device matches actual execution.
     if spec.in_process:
         ran_on: Device = "local" if runs_in_process(tool_key) else device
         return spec.function(payload, cfg), ran_on
@@ -838,20 +827,12 @@ def run_tool(
         return {"ok": False, "error": str(OutageError(tool_key, outage)), "outage": outage.model_dump(mode="json")}
     if not entry_checks_are_skipped() and (reason := cfg.invalid_input_reason(payload)) is not None:
         return {"ok": False, "error": reason}
-    # The registry's wrapper asks this before dispatching, but this path does not go through it.
-    # Without the check a setting the device cannot honour -- a local database on a remote
-    # worker -- reaches a container and fails there instead.
-    #
-    # A call answered in this process never reaches a remote worker, so the refusal does not
-    # apply; _dispatch runs it here, as a direct call through the wrapper does. That covers a tool
-    # that is local_only and refuses remote devices by config (ncbi-reference-bundle), and a config
-    # whose local_execution_reason answers it here (an HTTP-backed search mode).
+    # Mirror the @tool wrapper's remote capability checks before dispatching to a worker.
+    # Skipped when answered in-process (e.g., local_only tools or HTTP-backed modes).
     if is_remote(device) and not runs_in_process(tool_key) and cfg.local_execution_reason(device) is None:
         if (reason := cfg.remote_unsupported_reason(device)) is not None:
             return {"ok": False, "error": reason, "not_supported_on": device}
-        # The same goes for an input rule, for the same reason: the remote branches of _dispatch do
-        # not go through the wrapper. A call answered in this process does, and the wrapper asks the
-        # rule against the backend it resolves there.
+        # Mirror the wrapper's remote input check; in-process calls hit the wrapper directly.
         from proto_tools.modal.client import container_device
 
         try:
@@ -909,9 +890,8 @@ def drift_for(tool_key: str, ran_on: Device, *, environment: str | None = None, 
         service, _method = _registry()[tool_key]
     except KeyError:
         return []
-    # Resolved, because the dispatch resolved it too: a caller who named no environment ran in
-    # proto-env, and reading the manifest from the ambient one compares against a deployment they
-    # never called. Unresolved, this reports nothing in exactly the default configuration.
+    # Resolve the environment name the same way dispatch does (defaulting to proto-env) so the
+    # manifest matches the deployed environment actually targeted.
     return drift_warnings(tool_key, service, environment=resolve_environment(environment), client=client)
 
 
@@ -973,17 +953,15 @@ async def deploy_tool(
     except KeyError:
         return {"ok": False, "error": f"{tool_key!r} is not a tool this deployment serves."}
 
-    # ``modal deploy`` omits --env entirely for an empty or absent name, which lands the app in
-    # whichever environment the tokens make active. A dispatch resolves to proto-env instead, so
-    # unresolved the caller watches a deploy succeed and the next call miss it.
+    # Always pass resolved --env (default proto-env); omitting it lets `modal deploy` target the
+    # profile's ambient environment, which dispatch would then miss.
     environment = resolve_environment(environment)
 
     loop = asyncio.get_running_loop()
 
     def emit(phase: str) -> None:
-        # Called from the reader thread; hop back to the loop to send the notification. A caller
-        # who disconnected mid-build leaves a closed loop, and raising here would abandon the
-        # subprocess unwaited rather than let the deploy they paid for finish.
+        # Hop from the reader thread to the event loop; ignore closed loops so client disconnects
+        # don't abandon the running deploy subprocess.
         with contextlib.suppress(RuntimeError):
             asyncio.run_coroutine_threadsafe(report(phase), loop)
 

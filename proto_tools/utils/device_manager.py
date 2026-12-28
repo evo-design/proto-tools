@@ -25,16 +25,16 @@ Configure DeviceManager through environment variables or its Python API.
 
 **Environment Variables:**
 
-- ``BIO_TOOLS_MANAGED_DEVICES``: Comma-separated list of devices for DeviceManager to allocate,
-  as ``kind:N`` (``"cuda:0,cuda:1"``, ``"mps:0"``). A bare number means cuda, as in
-  CUDA_VISIBLE_DEVICES (``"0,1"`` is ``"cuda:0,cuda:1"``). Indices are **logical** (after
-  CUDA_VISIBLE_DEVICES filtering). Default: every visible accelerator of every kind.
+- ``BIO_TOOLS_MANAGED_DEVICES``: Comma-separated list of ``kind:N`` devices
+  (``"cuda:0,cuda:1"``, ``"mps:0"``) for DeviceManager to allocate from. Bare numbers
+  default to CUDA (``"0,1"`` means ``"cuda:0,cuda:1"``). Indices are **logical** (after
+  ``CUDA_VISIBLE_DEVICES`` filtering). Default: all visible accelerators.
 
 - ``BIO_TOOLS_OFFLOAD_STRATEGY``: Eviction strategy when GPUs are full (``"cpu"`` or ``"restart"``).
-  The default is ``"restart"``, which frees GPU memory and reloads the evicted worker on its next call.
+  Default is ``"restart"``, which shuts down the evicted worker and reloads it on its next call.
 
 - ``BIO_TOOLS_ALLOW_MULTI_DEVICE``: Allow multiple tool instances per GPU (``"true"`` or ``"false"``).
-  Default: ``"false"`` (one model per GPU). This applies to ``mps:0`` as to a cuda device.
+  Default is ``"false"`` (one model per GPU, including ``mps:0``).
 
 **CUDA_VISIBLE_DEVICES vs BIO_TOOLS_MANAGED_DEVICES:**
 
@@ -155,9 +155,8 @@ class DeviceManager:
         self._allow_multiple_per_device: bool = False
         self._offload_strategy: OffloadStrategy = OffloadStrategy.RESTART
 
-        # Exclusive_Process hosts: an in-process GPU->GPU move cannot release the old GPU's
-        # CUDA context, so every GPU worker is pinned to its lease (see ``pins_gpu_workers``).
-        # Read once; nvidia-smi is too slow to ask per dispatch.
+        # On Exclusive_Process hosts, pin every GPU worker to its lease since in-process moves
+        # cannot release the old CUDA context (read once; nvidia-smi is slow per dispatch).
         self._exclusive_process: bool = _any_exclusive_mode()
         # Tests turn this off to exercise unpinned, in-process routing on an Exclusive_Process
         # node. Internal only: not a configure() option, env var, or tool config field.
@@ -198,16 +197,16 @@ class DeviceManager:
 
     @staticmethod
     def _normalize_device_id(device_str: str) -> str:
-        """Normalize a managed device id to ``kind:N``.
+        """Normalize a managed device ID to ``kind:N`` form.
 
-        A bare number is a cuda index, as in CUDA_VISIBLE_DEVICES (``"1"`` becomes ``"cuda:1"``).
-        Anything else is returned stripped, and ``_get_available_devices`` validates it.
+        Bare integers are treated as CUDA indices (``"1"`` -> ``"cuda:1"``); all other strings are
+        returned stripped and validated later by ``_get_available_devices``.
 
         Args:
-            device_str (str): A device id, e.g. ``"1"``, ``"cuda:1"`` or ``"mps:0"``.
+            device_str (str): Device ID (e.g., ``"1"``, ``"cuda:1"``, or ``"mps:0"``).
 
         Returns:
-            str: The id in ``kind:N`` form.
+            str: Normalized ``kind:N`` device ID.
         """
         device_str = device_str.strip()
         return f"cuda:{int(device_str)}" if device_str.isdigit() else device_str
@@ -347,21 +346,20 @@ class DeviceManager:
     # ------------------------------------------------------------------
 
     def _get_available_devices(self, kind: str | None = None) -> list[str]:
-        """Return the logical device ids DeviceManager allocates from, for one kind or every kind.
+        """Return logical device IDs available for allocation, optionally filtered by ``kind``.
 
-        These are the managed devices when configured (``configure(managed_devices=...)`` or
-        ``BIO_TOOLS_MANAGED_DEVICES``), and otherwise every visible device. Indices are visible
-        (virtual) ones, numbered as ``CUDA_VISIBLE_DEVICES`` and ``PROTO_HIDDEN_ACCELERATORS``
-        leave them, from :func:`visible_gpus`. Display helpers are never read.
+        Uses ``managed_devices`` when configured (via ``configure`` or
+        ``BIO_TOOLS_MANAGED_DEVICES``), otherwise all visible devices from :func:`visible_gpus`
+        (respecting ``CUDA_VISIBLE_DEVICES`` and ``PROTO_HIDDEN_ACCELERATORS``).
 
         Args:
-            kind (str | None): An accelerator kind, or None for every kind.
+            kind (str | None): Accelerator kind to filter by, or None for all kinds.
 
         Returns:
-            list[str]: Device ids, e.g. ``["cuda:0", "cuda:1"]`` or ``["mps:0"]``.
+            list[str]: Logical device IDs (e.g., ``["cuda:0", "cuda:1"]`` or ``["mps:0"]``).
 
         Raises:
-            ValueError: If a managed device names an unknown kind or a device that is not visible.
+            ValueError: If any configured managed device is unknown or not visible.
         """
         if self._managed_devices is None:
             return [str(gpu) for gpu in visible_gpus(kind)]
@@ -385,20 +383,18 @@ class DeviceManager:
     # ------------------------------------------------------------------
 
     def _resolve_gpu_devices(self, toolkit: str, kind: str) -> list[str]:
-        """Return the devices of ``kind`` to allocate from, retrying a transient cold-start miss.
+        """Return allocatable devices of ``kind``, retrying briefly on cold-start misses.
 
-        On a GPU container cold start, nvidia-smi can briefly report 0 GPUs before the driver
-        initializes. When none are visible *and* the kind's driver is present (a GPU host, not a
-        CPU host), re-poll ``_get_available_devices`` a few times before giving up. The device pool
-        is not cached, so each poll queries again. Returns a possibly-empty list; callers raise
-        when it stays empty.
+        Fresh GPU containers can transiently report zero GPUs while the driver initializes. When
+        none are visible and the driver is present, re-polls ``_get_available_devices`` a few
+        times before returning ``[]``.
 
         Args:
-            toolkit (str): Tool name, for the recovery log line.
-            kind (str): The accelerator kind requested.
+            toolkit (str): Tool name, used in the recovery log message.
+            kind (str): Requested accelerator kind.
 
         Returns:
-            list[str]: Device ids of ``kind`` (e.g. ``["cuda:0"]``), or ``[]``.
+            list[str]: Logical device IDs of ``kind`` (e.g., ``["cuda:0"]``), or ``[]``.
         """
         devices = self._get_available_devices(kind)
         # No retry for GPUs absent by configuration or a kind with no driver; managed devices fail fast
@@ -567,17 +563,17 @@ class DeviceManager:
         return allocated
 
     def _find_n_free_devices(self, n: int, kind: str) -> list[str]:
-        """Find N free devices of ``kind``.
+        """Find up to ``n`` free devices of ``kind``.
 
-        When allow_multiple_per_device=True, prefers free devices but allows
-        reusing allocated devices if needed. When False, only returns unallocated devices.
+        When ``allow_multiple_per_device`` is True, prefers unallocated devices first and falls
+        back to reusing the least-loaded allocated devices.
 
         Args:
             n (int): Number of devices needed.
-            kind (str): The accelerator kind.
+            kind (str): Accelerator kind.
 
         Returns:
-            list[str]: List of free device IDs (up to N), sorted by device index.
+            list[str]: Up to ``n`` device IDs, sorted when all are free.
         """
         available = self._get_available_devices(kind)
         all_allocated = self._get_all_allocated_devices()
@@ -600,24 +596,18 @@ class DeviceManager:
     # ------------------------------------------------------------------
 
     def _ensure_n_free_devices(self, n: int, kind: str, exclude_instance: str | None = None) -> list[str]:
-        """Evict LRU allocations to free N devices of ``kind``.
-
-        Strategy:
-        1. Start with currently free devices
-        2. Sort all allocations by last_used (LRU first)
-        3. Evict allocations until we have N free GPU slots
-        4. Raise if impossible to free N devices
+        """Evict LRU persistent allocations as needed to free ``n`` devices of ``kind``.
 
         Args:
             n (int): Number of devices needed.
-            kind (str): The accelerator kind.
-            exclude_instance (str | None): Instance to exclude from eviction (for moves).
+            kind (str): Accelerator kind.
+            exclude_instance (str | None): Instance to exclude from eviction (used during moves).
 
         Returns:
-            list[str]: List of N device IDs (sorted).
+            list[str]: ``n`` sorted device IDs.
 
         Raises:
-            RuntimeError: If cannot free N devices after eviction.
+            RuntimeError: If fewer than ``n`` devices are available even after LRU eviction.
         """
         freed_devices = set(self._find_n_free_devices(n, kind))
 
@@ -778,19 +768,19 @@ class DeviceManager:
         eviction_callback: Callable[[str], None],
         allocation_type: AllocationType = AllocationType.PERSISTENT,
     ) -> str:
-        """Allocate N devices of ``kind`` with LRU eviction if needed.
+        """Allocate ``n`` devices of ``kind``, evicting LRU persistent allocations if needed.
 
         Args:
             toolkit (str): Tool requesting devices.
             instance_name (str): Unique instance identifier.
             n (int): Number of devices to allocate.
-            kind (str): The accelerator kind.
-            eviction_callback (Callable[[str], None]): Callback for eviction
-                (receives ``"cpu"`` or ``"shutdown"``).
-            allocation_type (AllocationType): Type of allocation (PERSISTENT or TRANSIENT).
+            kind (str): Accelerator kind.
+            eviction_callback (Callable[[str], None]): Eviction callback receiving ``"cpu"`` or
+                ``"shutdown"``.
+            allocation_type (AllocationType): Allocation lifetime (PERSISTENT or TRANSIENT).
 
         Returns:
-            str: Device string (e.g., ``"cuda:0,cuda:1"``).
+            str: Comma-separated device string (e.g., ``"cuda:0,cuda:1"``).
         """
         # Try to find N free devices
         available = self._find_n_free_devices(n, kind)
@@ -1083,11 +1073,11 @@ class DeviceManager:
                 allocation.last_used = time.time()
 
     def get_device_status(self) -> dict[str, Any]:
-        """Return current device allocation status.
+        """Return a snapshot of current allocations and DeviceManager settings.
 
         Returns:
-            dict[str, Any]: Status dictionary with available_devices (visible ids of every kind),
-                allocations, offload_strategy, and allow_multiple_per_device.
+            dict[str, Any]: Dict with ``available_devices``, ``allocations``,
+                ``offload_strategy``, and ``allow_multiple_per_device``.
         """
         with self._instance_lock:
             allocations_info = {}
@@ -1264,9 +1254,7 @@ class DeviceManager:
                         exclude_instance=instance_name,
                     )
                 else:
-                    # Auto-allocate N devices (e.g., "cudax2" → ["cuda:0", "cuda:1"]).
-                    # Release current allocation first so those devices are
-                    # available for reallocation.
+                    # Auto-allocate N devices; release current allocation first so those GPUs can be reused.
                     allocation.device_ids = ["cpu"]
                     try:
                         resolved_devices = self._ensure_n_free_devices(spec.count, spec.kind)
@@ -1304,17 +1292,17 @@ class DeviceManager:
 
 
 def _kind_of(device_id: str) -> str:
-    """Return a device id's kind, e.g. ``"mps"`` for ``"mps:0"``."""
+    """Return the accelerator kind prefix of a device ID (e.g., ``"mps"`` for ``"mps:0"``)."""
     return device_id.partition(":")[0]
 
 
 def _any_exclusive_mode() -> bool:
-    """Return whether any accelerator kind admits only one process per device (cuda Exclusive_Process)."""
+    """Return True if any accelerator kind is in exclusive-process mode."""
     return any(accelerator_probe(kind).exclusive_mode() for kind in ACCELERATOR_KINDS)
 
 
 def _no_device_error(toolkit: str, device: str, kind: str) -> RuntimeError:
-    """Return the error for a request of ``kind`` when no device of it is visible."""
+    """Build a ``RuntimeError`` explaining that no device of ``kind`` is visible."""
     hint = "; check nvidia-smi" if kind == "cuda" else ""
     note = visibility_note((kind,)) or f"this machine has no {kind} device"
     return RuntimeError(

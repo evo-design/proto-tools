@@ -222,9 +222,9 @@ _NVIDIA_DRIVER_VERSION_FILES = (Path("/sys/module/nvidia/version"), Path("/proc/
 
 @functools.lru_cache(maxsize=1)
 def get_gpu_info() -> GPUInfo:
-    """Collect GPU information using nvidia-smi, or the CUDA driver where nvidia-smi is unavailable.
+    """Collect GPU information using nvidia-smi, falling back to the CUDA driver when nvidia-smi is unavailable.
 
-    Cached for the lifetime of the process
+    Cached for the lifetime of the process.
 
     Returns:
         GPUInfo: GPU availability, count, driver/CUDA versions, and device details.
@@ -266,9 +266,7 @@ def get_gpu_info() -> GPUInfo:
                 try:
                     vram_gb = round(float(parts[3]) / 1024, 1)
                 except (ValueError, TypeError):
-                    # Unified memory GPUs (e.g., GB10) report [N/A] for
-                    # dedicated VRAM; fall back to total system RAM since
-                    # it's all GPU-addressable.
+                    # Unified-memory GPUs (e.g., GB10) report [N/A] VRAM; fall back to host RAM.
                     vram_gb = round(_get_ram_gb(), 1)
                 driver_version = parts[4]
 
@@ -304,15 +302,15 @@ def get_gpu_info() -> GPUInfo:
 
 
 def get_accelerator_info() -> list[dict[str, Any]]:
-    """Return every accelerator on the machine, of every kind, for display only.
+    """Return all accelerators on the machine across all kinds, for display only.
 
-    Covers the whole machine by physical index (nvidia-smi's for cuda) and ignores
-    ``CUDA_VISIBLE_DEVICES`` and ``PROTO_HIDDEN_ACCELERATORS``, so it matches nvidia-smi and Activity
-    Monitor. ``visible_gpus`` says what a call can use, and :func:`get_gpu_info` is the NVIDIA view
-    that picks a tool environment's CUDA build.
+    Enumerates physical devices across the whole machine (matching nvidia-smi indices for CUDA)
+    and ignores ``CUDA_VISIBLE_DEVICES`` and ``PROTO_HIDDEN_ACCELERATORS`` so output matches
+    nvidia-smi and Activity Monitor. Use ``visible_gpus`` for devices available to a call, and
+    :func:`get_gpu_info` for the NVIDIA metadata used to pick a tool environment's CUDA build.
 
     Returns:
-        list[dict[str, Any]]: One ``{"device", "name", "memory_gb"}`` per device, e.g.
+        list[dict[str, Any]]: One ``{"device", "name", "memory_gb"}`` dict per accelerator, e.g.
             ``{"device": "mps:0", "name": "Apple M3 Max", "memory_gb": 68.7}``.
     """
     from proto_tools.utils.device import get_gpu_memory_info
@@ -324,7 +322,7 @@ def get_accelerator_info() -> list[dict[str, Any]]:
 
 
 def _gpu_info_without_nvidia_smi() -> GPUInfo:
-    """Report the CUDA driver's GPUs, with the kernel module's driver version and no device details."""
+    """Build a minimal GPUInfo from the CUDA driver and kernel module when nvidia-smi is unavailable."""
     from proto_tools.utils.device import _cuda_inventory
 
     gpus = _cuda_inventory() or []
@@ -338,7 +336,7 @@ def _gpu_info_without_nvidia_smi() -> GPUInfo:
 
 
 def _kernel_driver_version() -> str | None:
-    """Read the NVIDIA driver version the kernel module reports, or None."""
+    """Read the NVIDIA driver version reported by the kernel module, or ``None`` if unavailable."""
     for path in _NVIDIA_DRIVER_VERSION_FILES:
         try:
             match = re.search(r"\d+\.\d+(\.\d+)?", path.read_text())
@@ -564,7 +562,7 @@ def _sanitize_hostname(hostname: str) -> str:
     - Collapses consecutive separators and strips leading/trailing ones
     - Truncates to 40 characters
     """
-    # Strip domain suffix: "sh04-15n01.int" -> "sh04-15n01"
+    # Strip domain suffix: "node-01.cluster.local" -> "node-01"
     hostname = hostname.split(".")[0]
     # Keep only filename-safe characters
     hostname = re.sub(r"[^a-zA-Z0-9\-]", "-", hostname)
@@ -614,11 +612,8 @@ def get_platform_id(
         if username:
             parts.append(username)
 
-    # Determine cluster/OS prefix
-    # Named platforms and macOS are already unique; generic OS names
-    # (e.g. "linux") get the hostname appended to disambiguate machines.
-    # Hostname patterns registered in _HOSTNAME_ALIASES resolve to
-    # friendly names and are treated as named platforms (no raw hostname).
+    # Pick cluster/OS prefix; append hostname only for generic OS names (named platforms and
+    # macOS are already unique).
     include_hostname = False
     hostname_alias = _resolve_hostname_alias(platform_info.hostname)
     if "dgx" in platform_info.hostname.lower() or "spark" in platform_info.hostname.lower():

@@ -1,36 +1,32 @@
 """Pre-read files into the page cache when page faults on their filesystem are slow.
 
 ``import torch`` memory-maps an environment's ``.so`` files, and ``from_pretrained`` memory-maps
-safetensors checkpoints, rather than reading them, so the bytes arrive as page faults. On a
-network filesystem a fault can cost a round trip, and a few GB of environment or checkpoint then
-takes minutes to load. A plain sequential read of the same files can be orders of magnitude
-faster and fills the same page cache the faults would, so reading them first turns a long stall
-into a short read. Where faults are already fast, that read costs about what the load would have
-spent on them anyway. Two measurements decide whether a pre-read of an env's libraries is
-useful. Checkpoints take only the first.
+safetensors checkpoints, so bytes arrive via page faults rather than explicit reads. On a network
+filesystem each fault can cost a round trip, turning a few GB of environment or checkpoint data
+into a multi-minute stall. A sequential read fills the same page cache orders of magnitude faster;
+on fast filesystems, that read costs roughly what the load would have spent faulting anyway.
 
-* Are the files already cached? :func:`_resident_fraction` asks the kernel with ``mincore``,
-  which reads nothing. At ``_WARM_FRACTION`` or more of their bytes resident, warm-up stops
-  there, so every process after the first on a node pays only this check. Below it, a re-read
-  fetches only what is missing, because the resident pages come from memory.
-* Is this filesystem slow to fault? :func:`_fault_throughput` times sequential page faults for
-  at most ``_PROBE_SECONDS``, and only a throughput below ``_SLOW_FAULT_BYTES_PER_SECOND``
-  triggers a read. It probes the file with the most uncached pages, not the largest, which
-  another env sharing it by hardlink may have cached, and times that file's longest stretch
-  of uncached pages. Reusing a window touched by an earlier probe would measure
-  cached reads and incorrectly classify a cold file as fast.
-* :func:`warm_weights` skips the probe and reads any checkpoint that is not already cached. A
-  checkpoint load walks tensors in conversion order, not file order, so its page faults are
-  effectively random, while the probe times sequential ones. Where readahead makes sequential
-  faults fast, the probe reports a fast filesystem and the load still crawls, so for a
-  checkpoint the measurement cannot be trusted. Where faults really are fast, the read costs
-  about what the load would have spent on them.
-* Reading is bounded by a wall-clock deadline and a concurrency cap, and failures are caught so
-  an unsuccessful warm-up does not prevent a run.
+Two checks decide whether to pre-read environment libraries; checkpoints use only the first:
 
-Callers serialize warm-ups of the same files, so processes starting together on a node read
-them once and the rest find them cached: the host warms an env under its build lock, and
-:func:`warm_weights` takes a lock on the checkpoint itself.
+* **Residency** (:func:`_resident_fraction`): queries the kernel with ``mincore`` without reading
+  the files. If at least ``_WARM_FRACTION`` of bytes are already cached, warm-up skips the read so
+  subsequent processes pay only this check. Below that threshold, reading fetches only uncached
+  pages since resident pages are served from memory.
+* **Fault speed** (:func:`_fault_throughput`): times sequential page faults for at most
+  ``_PROBE_SECONDS`` and triggers a pre-read only below ``_SLOW_FAULT_BYTES_PER_SECOND``. It probes
+  the longest uncached run in the file with the most uncached pages (not simply the largest file,
+  which another environment sharing it via hardlink may already have cached), avoiding false "fast"
+  results from cached pages.
+* **Checkpoints** (:func:`warm_weights`): skips the sequential fault probe and pre-reads any
+  uncached checkpoint. Checkpoint loaders walk tensors in conversion order rather than file order,
+  causing effectively random faults; filesystems whose readahead makes sequential faults look fast
+  still stall on random ones, so the probe is unreliable here.
+* Reading is bounded by a wall-clock deadline and a thread cap, and all errors are caught so a
+  warm-up failure never breaks a run.
+
+Callers serialize warm-ups of the same files so concurrent startups read them once and the rest
+find them cached: the host warms an environment under its build lock, and :func:`warm_weights`
+locks the largest checkpoint file.
 """
 
 import ctypes
@@ -148,12 +144,11 @@ def _probe_window(pages: bytes) -> tuple[int, int] | None:
 
 
 def _fault_throughput(path: Path, pages: bytes | None) -> float:
-    """Bytes per second that sequential page faults on ``path`` deliver, over uncached pages.
+    """Measure sequential page-fault throughput (bytes/sec) over uncached pages of ``path``.
 
-    Starts at the longest run of ``pages`` not in the page cache, or at the file's middle where
-    residency is unknown (``None``), and stops after ``_PROBE_BYTES``, the run's end, or
-    ``_PROBE_SECONDS``, so a slow filesystem is recognised within that time rather than measured
-    to completion.
+    Starts at the longest uncached run in ``pages``, or at the midpoint of the file when
+    residency is unknown (``None``). Stops after ``_PROBE_BYTES``, the end of the run, or
+    ``_PROBE_SECONDS`` so slow filesystems are recognized quickly without reading to completion.
     """
     window = _probe_window(pages) if pages is not None else None
     if pages is not None and window is None:
@@ -191,21 +186,21 @@ def _read_whole(path: Path, deadline: float) -> int:
 
 
 def warm_files(files: list[Path], label: str, deadline: float, *, probe: bool = True) -> int:
-    """Pre-read ``files`` into the page cache, where that is worth doing, and return the bytes read.
+    """Pre-read ``files`` into the page cache when beneficial and return the bytes read.
 
-    Does nothing, and returns ``0``, when the files are already mostly in the page cache or,
-    with ``probe``, page faults are fast. Set ``PROTO_WARM_ENV`` to ``1`` or ``0`` to force or
-    skip warm-up without taking either measurement. Failures are caught and read nothing.
+    Skips warm-up and returns ``0`` when the files are already mostly cached or (if ``probe`` is
+    True) page faults are fast. Set ``PROTO_WARM_ENV`` to ``1`` or ``0`` to force or disable
+    warm-up without measuring. Failures are caught and return ``0``.
 
     Args:
-        files (list[Path]): Large files to warm, largest first.
-        label (str): Names what is being warmed in the log line.
-        deadline (float): ``time.monotonic()`` value after which reading stops.
-        probe (bool): Read only when sequential page faults measure slow. Pass ``False`` for
-            files whose reader faults them in some other order, as a checkpoint load does.
+        files (list[Path]): Large files to warm, ordered largest first.
+        label (str): Description of the files for log messages.
+        deadline (float): ``time.monotonic()`` deadline after which reading stops.
+        probe (bool): If True, only pre-read when sequential page faults measure slow. Pass
+            ``False`` for files whose reader accesses pages out of order (such as checkpoints).
 
     Returns:
-        int: Bytes read into the page cache, or ``0`` when warm-up was skipped or failed.
+        int: Bytes read into the page cache, or ``0`` if warm-up was skipped or failed.
     """
     try:
         forced = _forced()
@@ -249,10 +244,10 @@ def warm_files(files: list[Path], label: str, deadline: float, *, probe: bool = 
 
 
 def _weight_files(paths: Iterable[str | os.PathLike[str]]) -> list[Path]:
-    """List the large files under ``paths`` once each, largest first, following symlinks.
+    """List unique large files under ``paths``, largest first, following symlinks.
 
-    A Hugging Face snapshot holds symlinks into ``blobs/``, so links are resolved to the files
-    they name, and a file reached twice is read once.
+    Hugging Face snapshots store symlinks into ``blobs/``, so symlinks are resolved to their
+    targets and duplicate references are deduplicated.
     """
     found: dict[Path, int] = {}
     for root in map(Path, paths):
@@ -278,22 +273,22 @@ def _available_memory() -> int | None:
 
 
 def warm_weights(*paths: str | os.PathLike[str], name: str, budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
-    """Pre-read checkpoint files before a model memory-maps them, where that is worth doing.
+    """Pre-read checkpoint files into the page cache before a model memory-maps them.
 
-    Call it just before the load, with the checkpoint files or the directories holding them,
-    such as a Hugging Face snapshot. Workers starting together take turns on a lock on the
-    largest file, so the first reads the checkpoint and the rest find it cached. Checkpoints
-    larger than the memory available are skipped, since a pre-read would evict itself. See the
-    module docstring for when a pre-read runs. Never raises.
+    Call immediately before loading, passing checkpoint files or directories containing them
+    (such as a Hugging Face snapshot). Concurrent workers serialize on a lock on the largest
+    file so the first warms the cache and the rest find it resident. Checkpoints larger than
+    available memory are skipped to avoid self-eviction. See the module docstring for when
+    warm-up runs. Never raises.
 
     Args:
-        *paths (str | os.PathLike[str]): Checkpoint files, or directories searched for them.
-        name (str): The checkpoint's name, for the log line. A path says little: a Hugging Face
-            snapshot resolves its files into a ``blobs`` directory named after no model.
-        budget_seconds (float): Stop reading after this long, lock wait included.
+        *paths (str | os.PathLike[str]): Checkpoint files or directories to search.
+        name (str): Human-readable checkpoint name for log messages (useful because resolved
+            Hugging Face ``blobs`` paths do not include the model name).
+        budget_seconds (float): Maximum seconds to spend warming, including lock wait time.
 
     Returns:
-        int: Bytes read into the page cache, or ``0`` when warm-up was skipped or failed.
+        int: Bytes read into the page cache, or ``0`` if warm-up was skipped or failed.
     """
     try:
         deadline = time.monotonic() + budget_seconds

@@ -7,20 +7,19 @@ These apply to every RF3 tool in this toolkit (`rf3-prediction`).
 - **Requires a GPU.** RF3 runs through a PyTorch backend and needs an NVIDIA GPU. CPU execution is not practical.
 - **Open weights.** The RF3 checkpoint is downloaded automatically from the IPD file server during environment setup and lands in the proto-tools weights cache. No request form or token is required.
 - **Predictions are stochastic.** Structures come from a diffusion process, so repeated runs vary unless sampling is seeded. The wrapper advances the seed per complex within a batch so duplicate inputs in one call still diversify.
-- **Also runs on the `colabfold` backend.** It is a native port of RF3, on NVIDIA GPUs and on Apple silicon (`mps`). A default call takes it on a Mac, where the reference does not run. On Linux the reference stays the default; set `backend="colabfold"` to use the port. Every setting means what it means on the reference: the worker passes each one to `cf-af3`, including RF3's own sampler and MSA draw, and the chains get the same MSA rows. The metrics are RF3's, rebuilt from the port's PAE and PDE matrices, and the best sample is kept by RF3's `ranking_score`. The port downloads its own copy of the weights on first use. `cyclic_chains` is refused there.
+- **Also supports the `colabfold` backend** (`cf-af3`), a native CUDA/Metal port for NVIDIA GPUs and Apple silicon (`mps`). It is the default on Apple silicon; pass `backend="colabfold"` on Linux to opt in. On first use it downloads its own copy of the weights. The host recomputes RF3's metrics and `ranking_score` from the port's PAE/PDE matrices. See **Backend Differences** below.
 
 ## Backend Differences
 
-Known differences of the `colabfold` backend, tracked as they are found.
+Known differences when running on the `colabfold` backend:
 
-- **No cyclic chains.** A non-empty `cyclic_chains` is refused.
-- **At least two noise levels.** `num_steps=1` is refused.
-- **B-factors hold pLDDT on 0 to 100.** The reference writes 0 to 1. Each structure's `b_factor_type` says which, and `avg_plddt` and `chain_ptm` are on 0 to 1 on both.
-- **No pairing by `TaxID=`.** The reference pairs rows across chains when their A3M headers share a `TaxID=` value. The port pairs none. Rows from our own search carry no `TaxID=`, so they are unpaired on both.
-- **`has_clash` is AlphaFold 3's test.** RF3 counts close atom pairs between each pair of polymer chains; the port flags a chain with too many clashing atoms. `ranking_score` uses whichever the backend reports.
-- **The query row is not forced into a pass's MSA draw.** RF3 always keeps it; the port draws it like any other row. It matters only for a pool deeper than 1,024 rows.
-- **Confidences come rounded.** The port writes its PAE, PDE, pTM and ipTM to two decimals, so the metrics built from them agree to about 0.005.
-- **Its own copy of the weights.** It does not read the reference's files. Its copy and its caches go in `colabfold/` under the toolkit's weights directory, which must be writable.
+- **Unsupported settings.** Non-empty `cyclic_chains` and `num_steps=1` are rejected.
+- **B-factor scale.** Writes pLDDT on a 0–100 scale (`reference` uses 0–1); `b_factor_type` records which scale is used, and `avg_plddt` / `chain_ptm` stay 0–1 on both.
+- **No `TaxID=` pairing.** Does not pair MSA rows by `TaxID=` header (our generated MSAs carry no `TaxID=`, so both backends treat them as unpaired).
+- **AlphaFold 3 clash test.** `has_clash` uses AlphaFold 3's per-chain clash check rather than RF3's inter-chain atom-pair count; `ranking_score` uses whichever the backend reports.
+- **Query row not pinned in MSA subsampling.** For pools deeper than 1,024 rows, the query row is sampled normally instead of being pinned in every pass.
+- **Rounded confidences.** PAE, PDE, pTM, and ipTM are written to two decimal places (~0.005 metric agreement).
+- **Separate weight cache.** Stores its own weights and caches in `colabfold/` under the toolkit's weights directory (must be writable).
 
 ## Tools
 

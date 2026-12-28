@@ -1,4 +1,4 @@
-"""Protenix on the colabfold backend: folds the host's job with ``cf-af3 --model=protenix2``."""
+"""Protenix colabfold worker using ``cf-af3 --model=protenix2``."""
 
 import json
 import sys
@@ -16,13 +16,11 @@ _MSA_ROWS = 1024
 
 
 def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
-    """Fold one job on the resident ``cf-af3`` server, with the host's Protenix settings as ``cf-af3`` flags.
+    """Fold a job on the resident ``cf-af3`` server with explicit Protenix v2 settings.
 
-    Every setting is passed, never left to ``cf-af3``'s default, so each means what it means on the
-    reference backend. The sampler is Protenix's own (Euler steps on the Karras schedule, step
-    scale 1.5), where ``cf-af3`` defaults to another. ``cf-af3`` counts recycles after the first
-    Pairformer pass where Protenix counts every pass, so the flag is one lower. Protenix keeps its
-    own MSA draw, a random row count each pass.
+    Passes every sampling flag explicitly (Euler steps on the Karras schedule, step scale 1.5) to
+    match the reference backend. ``--recycles`` is ``num_pairformer_cycles - 1`` because ``cf-af3``
+    counts recycles after the first Pairformer pass whereas Protenix counts total passes.
     """
     flags = [
         f"--seeds={','.join(str(seed) for seed in input_dict['seeds'])}",

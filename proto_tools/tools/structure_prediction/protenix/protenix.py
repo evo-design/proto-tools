@@ -411,7 +411,7 @@ class ProtenixConfig(MSAStructurePredictionConfig):
         return None
 
     def invalid_input_reason(self, inputs: ProtenixInput) -> str | None:  # type: ignore[override]
-        """Refuse a complex over protenix-v2's hard token cap when that model was explicitly requested."""
+        """Reject complexes exceeding ``protenix-v2``'s 2,560-token cap when explicitly requested."""
         if (
             "model_name" in self.model_fields_set
             and self.model_name == _PROTENIX_V2_MODEL
@@ -423,13 +423,13 @@ class ProtenixConfig(MSAStructurePredictionConfig):
     def incompatible_input_reason(  # type: ignore[override]
         self, inputs: ProtenixInput, backend: str, device: str
     ) -> str | None:
-        """Refuse a complex over protenix-v2's cap when ``backend``'s default selected ``protenix-v2``.
+        """Reject complexes exceeding ``protenix-v2``'s cap when ``backend`` defaults to ``protenix-v2``.
 
-        An explicit ``model_name="protenix-v2"`` fails universally in :meth:`invalid_input_reason`;
-        when ``model_name`` was left unset, only backends whose ``PerBackend`` default is
-        ``protenix-v2`` (such as ``colabfold``) are subject to the cap, so another backend whose
-        default model is uncapped can still run the call. ``backend``'s own default is read here,
-        so a direct call answers for ``backend`` rather than for whichever one this config holds.
+        Explicit ``model_name="protenix-v2"`` fails universally in :meth:`invalid_input_reason`.
+        When ``model_name`` is unset, only backends whose ``PerBackend`` default is ``protenix-v2``
+        (such as ``colabfold``) enforce the cap, leaving uncapped backends eligible. Reads
+        ``self.with_backend_defaults(backend)`` directly so direct calls evaluate ``backend``
+        rather than whichever backend ``self`` currently targets.
         """
         if (
             "model_name" not in self.model_fields_set
@@ -452,10 +452,10 @@ class ProtenixConfig(MSAStructurePredictionConfig):
 
     @classmethod
     def minimal(cls, **kwargs: Any) -> "ProtenixConfig":
-        """The backend's own default model on a short schedule with one diffusion sample (defaults: 10, 200, 5).
+        """Use the backend's default model with a short schedule and one sample (defaults: 10, 200, 5).
 
-        The model is left to each backend's default, so the same minimal config runs on every
-        backend; colabfold runs only ``protenix-v2``. Both defaults read MSAs.
+        Leaves ``model_name`` unset so the same minimal config runs on both ``reference`` and
+        ``colabfold`` (which only runs ``protenix-v2``). Both defaults support MSAs.
         """
         kwargs.setdefault("num_pairformer_cycles", 4)
         kwargs.setdefault("num_diffusion_steps", 5)
@@ -703,14 +703,14 @@ def _write_msas_to_batch_json(
 
 @dataclass(frozen=True)
 class ProtenixChainMSA:
-    """The alignment rows Protenix is given for one protein chain. Both backends send these.
+    """Per-chain MSA rows prepared for Protenix, shared across both backends.
 
     Attributes:
-        index (int): The chain's index in the complex.
-        sequence (str): The chain's sequence.
-        unpaired (MSA | None): Its unpaired rows, or None for its query alone.
-        paired (MSA | None): Its rows aligned by row across chains, or None when it has none.
-        sent (SentMSA): The rows sent, for the MSA report.
+        index (int): Chain index in the complex.
+        sequence (str): Chain amino acid sequence.
+        unpaired (MSA | None): Unpaired alignment rows, or None for query-only folding.
+        paired (MSA | None): Row-aligned paired alignment, or None if unpaired.
+        sent (SentMSA): Conditioning summary for the rows sent.
     """
 
     index: int
@@ -721,20 +721,20 @@ class ProtenixChainMSA:
 
 
 def protenix_chain_msas(comp: Complex, complex_msas: ComplexMSAs) -> list[ProtenixChainMSA]:
-    """Return the rows of every protein chain, in chain order, for Protenix's unpaired and paired MSA slots.
+    """Select unpaired and paired MSAs for every protein chain in ``comp``.
 
-    The unpaired slot gets the chain's deep unpaired MSA when the bundle has one, else its primary
-    MSA, else its query alone: Protenix searches its own MSA server for a complex with a protein
-    chain left without one. A paired bundle also fills the paired slot, which Protenix merges into
-    the unpaired rows (``msa_pair_as_unpair``) and pairs across chains only for two or more distinct
-    protein sequences. Chains of four or fewer residues read no MSA.
+    Each chain's unpaired slot takes its deep unpaired MSA when available, otherwise its primary
+    MSA, otherwise its query alone (omitting an MSA path would cause Protenix to query its own MSA
+    server). Paired bundles also fill the paired slot, which Protenix merges into unpaired rows
+    (``msa_pair_as_unpair``) and pairs across chains only when two or more distinct protein
+    sequences are present. Chains of four or fewer residues do not use MSAs.
 
     Args:
-        comp (Complex): The complex being predicted.
-        complex_msas (ComplexMSAs): The complex's MSA bundle.
+        comp (Complex): Target complex.
+        complex_msas (ComplexMSAs): Pre-computed MSA bundle.
 
     Returns:
-        list[ProtenixChainMSA]: One entry per protein chain.
+        list[ProtenixChainMSA]: One entry per protein chain, in chain order.
     """
     chains = protein_chain_msas(comp.chains, complex_msas)
     is_paired = complex_msas.paired
@@ -763,16 +763,16 @@ def protenix_chain_msas(comp: Complex, complex_msas: ComplexMSAs) -> list[Proten
 def colabfold_protenix_job(
     comp: Complex, complex_msas: ComplexMSAs | None, name: str, seeds: list[int]
 ) -> tuple[AF3JobJSON, dict[int, SentMSA]]:
-    """Build the ``cf-af3`` job for a complex, with the rows the reference is written inline.
+    """Build a ``cf-af3`` job with inline MSAs matching the reference Protenix backend.
 
     Args:
-        comp (Complex): The complex to fold.
-        complex_msas (ComplexMSAs | None): The complex's MSA bundle, if any.
-        name (str): The job's name.
+        comp (Complex): Target complex.
+        complex_msas (ComplexMSAs | None): Pre-computed MSA bundle, if any.
+        name (str): Job name.
         seeds (list[int]): ``modelSeeds``.
 
     Returns:
-        tuple[AF3JobJSON, dict[int, SentMSA]]: The job, and the rows sent per protein chain index.
+        tuple[AF3JobJSON, dict[int, SentMSA]]: Job dict and rows sent per protein chain index.
     """
     chains = protenix_chain_msas(comp, complex_msas) if complex_msas is not None else []
     msas = {
@@ -786,17 +786,18 @@ def colabfold_protenix_job(
 
 
 def protenix_seeds(config: ProtenixConfig, n_complexes: int) -> list[list[int]]:
-    """Return each complex's seeds, the same on both backends.
+    """Compute per-complex seed lists shared across both backends.
 
-    Seeded, a run takes ``seed`` alone; unseeded, it draws one fresh seed per entry of ``seeds``.
-    Each complex shifts them by its index times their count, so duplicate inputs never share a seed.
+    When ``config.seed`` is set, runs that single seed; otherwise draws one fresh random seed per
+    entry in ``config.seeds``. Each complex offsets its slice so duplicate inputs get distinct
+    seeds.
 
     Args:
-        config (ProtenixConfig): Protenix config.
+        config (ProtenixConfig): Protenix configuration.
         n_complexes (int): Number of complexes in the call.
 
     Returns:
-        list[list[int]]: Per complex, its seeds.
+        list[list[int]]: Seed list for each complex.
     """
     base = [config.seed] if config.seed is not None else [config.get_random_int() for _ in config.seeds or [0]]
     return [[seed + index * len(base) for seed in base] for index in range(n_complexes)]
@@ -805,10 +806,7 @@ def protenix_seeds(config: ProtenixConfig, n_complexes: int) -> list[list[int]]:
 def _run_on_colabfold(
     config: ProtenixConfig, inputs: ProtenixInput, index: int, seeds: list[int], instance: Any
 ) -> Structure:
-    """Fold one complex with ``cf-af3 --model=protenix2`` and report Protenix's metrics.
-
-    The worker turns the settings sent here into ``cf-af3`` flags.
-    """
+    """Fold one complex via ``cf-af3 --model=protenix2`` and return the top-ranked :class:`Structure`."""
     comp = inputs.complexes[index]
     complex_msas = inputs.msas[index] if inputs.msas else None
     job, sent = colabfold_protenix_job(comp, complex_msas, f"protenix_job_{index}", seeds)

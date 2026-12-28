@@ -56,10 +56,8 @@ IGNORED_WARNING_SUBSTRINGS = [
 MAX_RETRIES = 3
 RETRY_DELAY = 2.0  # Base delay in seconds (exponential backoff: 2s, 4s, 8s)
 
-# TimeoutError excluded: retrying with the same limit would just time out again.
-#
-# requests.exceptions.ConnectionError does not subclass the builtin one (its MRO is
-# RequestException -> OSError), so a tool raising it via `requests` was never retried here.
+# Exclude TimeoutError (same limit would time out again); include requests.ConnectionError
+# explicitly since it subclasses OSError rather than builtin ConnectionError.
 _RETRYABLE_EXCEPTIONS = (ConnectionError, requests.exceptions.ConnectionError)
 
 
@@ -166,15 +164,15 @@ _CPU_NOTICES_LOGGED: set[str] = set()  # cpu-run notices already logged, so each
 
 
 def _cpu_run_notice(key: str, config: BaseConfig, device: str) -> str | None:
-    """Return the warning for a GPU tool's call that runs on cpu, or None when there is none.
+    """Return the warning message for an explicit CPU run of a GPU tool, or ``None``.
 
     Args:
-        key (str): The tool's registry key.
-        config (BaseConfig): The call's config; a :class:`GPUToolConfig` supplies ``cpu_warning``.
-        device (str): The device the call runs on.
+        key (str): Tool registry key.
+        config (BaseConfig): Call config (consults :meth:`GPUToolConfig.cpu_warning`).
+        device (str): Requested device string.
 
     Returns:
-        str | None: The notice, or None when the call runs on a GPU or the config has no advice.
+        str | None: Warning message, or ``None`` if not running on CPU or no warning applies.
     """
     if device.strip() != "cpu" or not isinstance(config, GPUToolConfig):
         return None
@@ -184,9 +182,9 @@ def _cpu_run_notice(key: str, config: BaseConfig, device: str) -> str | None:
 
 
 def _cpu_fallback_notice(key: str, config: BaseConfig) -> tuple[int, str]:
-    """Return the log level and message for a default ``gpu`` call that falls back to cpu.
+    """Return ``(log_level, message)`` for a default-device GPU call falling back to CPU.
 
-    A warning when the config advises a GPU (see ``GPUToolConfig.cpu_warning``), else an info log.
+    Logs at WARNING when :meth:`GPUToolConfig.cpu_warning` returns advice, or INFO otherwise.
     """
     advice = config.cpu_warning() if isinstance(config, GPUToolConfig) else None
     if advice is None:
@@ -234,13 +232,8 @@ def _packaged_toolkit_names() -> dict[str, Path]:
 
 
 # ---------------------------------------------------------------------------
-# Parallel iterable-field helpers
-#
-# A tool's ``iterable_input_fields`` declares index-parallel input lists (primary
-# first, e.g. ``["complexes", "msas"]``). The framework slices/dedups/keys them as
-# a group so a parallel sibling (``msas``) stays aligned with the primary and is
-# part of the cache key. Single-field tools collapse to today's behavior: a
-# one-element bundle keys identically to the bare item.
+# Parallel iterable-field helpers: slice, dedup, and cache-key index-parallel input lists
+# (e.g., ["complexes", "msas"]) as aligned bundles.
 # ---------------------------------------------------------------------------
 
 
@@ -509,10 +502,8 @@ def _run_chunks_with_retry(
             except Exception as exc:
                 if is_fatal_dispatch_error(exc):
                     raise
-                # The batch call itself failed, so nothing came back to attribute per chunk and
-                # every chunk in it is marked failed. Retrying then resends all of them, not only
-                # those that would have failed individually: "retry just the failures" holds while
-                # the dispatcher reports per-entry exceptions, which both endpoints do.
+                # Whole batch call failed with no per-chunk attribution; mark every chunk failed
+                # so retries resend all of them.
                 return dict.fromkeys(indices, exc)
             if len(returned) != len(indices):
                 error = ValueError(f"{key}: dispatched {len(indices)} chunk(s) but received {len(returned)} result(s)")
@@ -633,9 +624,7 @@ def _dispatch_remote_in_chunks(
         ok.append(outcome)
         ok_spans.append(span)
 
-    # How the batch was split is otherwise invisible to the caller, who asked for one call and
-    # cannot tell from the output that it became several. `ToolPool` reports the same thing for
-    # its partitions. The rest of the metadata is one chunk's, as it is on the pool side.
+    # Surface batch chunking in output metadata (matching ToolPool's partition reporting).
     stats: dict[str, Any] = {
         "total_items": len(items),
         "chunks": len(chunks),
@@ -1194,10 +1183,8 @@ class ToolRegistry:
                     f"@tool({key!r}): iterable_input_fields and iterable_output_field must both be set or both None"
                 )
 
-            # Fan-out granularity: iterable-only, and opt-in. Left unset, a remote device sends the
-            # whole batch to one execution, which is what it did before chunking existed. A value
-            # is a claim about this tool's economics, since one execution per chunk is right for a
-            # fold that takes minutes and ruinous for work measured in milliseconds.
+            # Opt-in fan-out granularity for iterable tools; unset sends the whole batch in one
+            # remote execution (avoiding per-item overhead for fast tools).
             if iterable_input_fields is None:
                 if max_chunk_size not in (None, _UNSET_CHUNK_SIZE):
                     raise ValueError(f"@tool({key!r}): max_chunk_size is only valid for iterable tools")
@@ -1277,9 +1264,8 @@ class ToolRegistry:
 
                 _auto_configure_logging()
 
-                # Coerce inputs/config to the tool's expected classes if a parent
-                # class was passed. Only explicitly-set fields are forwarded so
-                # child class defaults take precedence over parent defaults.
+                # Coerce parent-class inputs/config to the tool's expected subclass, forwarding
+                # only explicitly-set fields so child defaults win.
                 inputs = _coerce_model(inputs, input_class, key, "input")  # type: ignore[assignment]
                 if config is None:
                     config = config_class()
@@ -1378,9 +1364,8 @@ class ToolRegistry:
                             )
                         return _finish_dispatched(dispatched)
 
-                # Endpoint for a remote device, bound here but called at the execute step below, so
-                # a remote device gets the same deduplicated, cached, preprocessed work a local one
-                # does. ``None`` means run locally.
+                # Bind remote endpoint now (invoked below) so remote calls share dedup, caching,
+                # and preprocessing; None means run locally.
                 remote_dispatch: Callable[[BaseToolInput, BaseConfig], BaseToolOutput] | None = None
                 # Set when a remote call is answered on this machine's cpu, which gets no cpu advice
                 answered_here = False
@@ -1395,11 +1380,8 @@ class ToolRegistry:
 
                     if is_remote_device(device_str):
                         # --- Nothing to offload ---
-                        # An in_process tool has no GPU and no environment, so a worker can only help
-                        # it by taking a share of a large batch. That is worth a round trip for some
-                        # of them and not others, so the deciding question is whether one was
-                        # deployed — not whether the tool could run here. Where none exists the call
-                        # runs in the main process rather than failing, since it always can.
+                        # in_process tools only dispatch remotely if deployed; otherwise run locally
+                        # in this process instead of failing.
                         if spec is not None and spec.in_process and not spec.has_deployment:
                             logger.debug(
                                 "Tool %s: device=%r has no deployment and needs none; running in-process",
@@ -1410,21 +1392,15 @@ class ToolRegistry:
                             device_str = "cpu"
                         else:
                             # --- Every remote device ---
-                            # Asked first, because a call that runs here regardless leaves the two
-                            # refusals below with nothing to refuse. This is what lets a tool be
-                            # undeployable overall and still answer a request naming a remote device:
-                            # mmseqs2's remote search is an HTTP call, so no worker is needed for it
-                            # even though its local search could never run on one.
-                            # No endpoint is bound, which is what leaves it running in this process.
+                            # Check local_execution_reason first: calls answered locally (e.g.,
+                            # HTTP-backed search) leave no remote endpoint bound and skip remote checks.
                             if (reason := config.local_execution_reason(device_str)) is not None:
                                 logger.warning("Tool %s: %s Running on this machine instead.", key, reason)
                                 config = config.model_copy(update={"device": "cpu"})
                                 device_str = "cpu"
                                 answered_here = True
                             else:
-                                # Two refusals, in order of how fixed they are. A tool declared
-                                # local_only never runs remotely whatever the config says; otherwise
-                                # the config decides, since it knows what this call reaches for.
+                                # Enforce static local_only before dynamic config-level remote refusals.
                                 if spec is not None and spec.local_only is not None:
                                     raise ValueError(f"{key}: {spec.local_only} {_REMOTE_ROADMAP_NOTE}")
                                 if (reason := config.remote_unsupported_reason(device_str)) is not None:
@@ -1439,10 +1415,8 @@ class ToolRegistry:
                                     dispatch_to_modal,
                                 )
 
-                                # Resolution below returns early for a remote device, so the input
-                                # rules are asked here instead, before the batch is split across
-                                # containers where a refusal would arrive per chunk. The backend is
-                                # the one the dispatch sends, and the device is the container's.
+                                # Run remote input checks before chunk fan-out so refusals happen
+                                # once up front instead of per container.
                                 refuse_incompatible_inputs(
                                     config,
                                     inputs,
@@ -1454,10 +1428,8 @@ class ToolRegistry:
                                 remote_dispatch_many = functools.partial(dispatch_batch_to_modal, key)
 
                     # --- Backend and device ---
-                    # Resolved once, before any cache key, and stamped on this call's config so
-                    # results from different backends never share an entry. A tool without a GPU
-                    # runs on cpu whatever its device says, so it resolves for cpu. A local GPU call
-                    # left on its default device may fall back to cpu, unless the tool is gpu_only.
+                    # Resolve backend/device once before cache keying; non-GPU tools always resolve
+                    # for cpu, and local GPU tools on default device may fall back unless gpu_only.
                     local_gpu = uses_gpu and remote_dispatch is None
                     execution = config.resolve_execution(
                         device_str if uses_gpu or remote_dispatch is not None else "cpu",
@@ -1504,9 +1476,8 @@ class ToolRegistry:
                 # --- Dedup + Cache (cacheable tools only) ---
                 if runtime_cacheable and spec and spec.iterable_input_fields and not stochastic_tool:
                     assert spec.iterable_output_field is not None  # validated at registration
-                    # Iterable path (deterministic only): zip the parallel iterable group into per-row
-                    # bundles, dedup, then strip cached items. Stochastic iterables skip to the
-                    # whole-call cache so duplicates can diverge via per-item RNG.
+                    # Deterministic iterables: dedup and strip cached items per bundle.
+                    # Stochastic iterables use whole-call caching so duplicates get distinct RNG.
                     _iter_fields = _active_iter_fields(inputs, spec)
                     original_items = _zip_iter_items(inputs, _iter_fields)
                     if len(original_items) > 1:
@@ -1583,11 +1554,7 @@ class ToolRegistry:
                 toolkit = source_file.parent.name
                 has_standalone_env = spec is not None and spec.has_standalone_env
                 has_custom_preprocess = type(config).preprocess is not BaseConfig.preprocess
-                # ``instance`` may be a ToolInstance or a string cache key.
-                # Fail fast here (before preprocess runs) if a string references
-                # an unregistered instance outside of persist mode — dispatch would
-                # raise the same error later, but catching it here avoids running
-                # preprocess before the inevitable failure.
+                # Fail fast before preprocess if a string instance isn't registered outside persist mode.
                 from proto_tools.utils.tool_instance import _resolve_instance_or_raise
 
                 resolved_instance: ToolInstance | None = _resolve_instance_or_raise(instance, toolkit)
@@ -1601,10 +1568,8 @@ class ToolRegistry:
                 )
 
                 with auto_persist_ctx:
-                    # Execute with the config preprocess returns, not the caller's: preprocess
-                    # may resolve settings (e.g. use_msa) but must never write to the original.
-                    # A caller that already ran it hands the work over prepared, and running it
-                    # again would repeat an MSA search or a model-based selection on the worker.
+                    # Run with the config returned by preprocess (never mutating caller's), and
+                    # skip preprocess if already done on the caller side.
                     if not config._preprocess_completed:
                         inputs, config = run_preprocess(config, inputs)
 
@@ -1654,9 +1619,7 @@ class ToolRegistry:
 
                     # A batch gets effective_timeout() per item.
                     budget = _batch_timeout(spec, inputs, config)
-                    # A tool without a standalone env runs here, in the caller's process, where no
-                    # ToolInstance enforces its timeout; the deadline does. Partitions and retries
-                    # share it. Tools with a ToolInstance keep their own timeout handling.
+                    # Enforce a shared thread deadline for in-process tools (no ToolInstance timeout).
                     in_process_deadline = None if has_standalone_env else budget
 
                     # Carry per-invocation flags (key, gpu_only, pin_visible_devices, uses_gpu) to ToolInstance.
@@ -2448,17 +2411,12 @@ def _coerce_model(instance: BaseModel, expected_class: type[BaseModel], tool_key
         RuntimeError: If the installed Pydantic version lacks required model-dump support.
     """
     if isinstance(instance, expected_class):
-        # Preserve a more-specific accepted subclass while still re-running its own schema;
-        # otherwise an unchecked ``model_copy`` on that subclass would reopen the same
-        # pre-routing validation bypass. ``round_trip`` keeps non-idempotent field encodings
-        # suitable for validation, while computed fields are outputs rather than inputs.
+        # Re-validate against the concrete subclass via round_trip (excluding computed output fields)
+        # so pre-routing mutation cannot bypass schema validation.
         try:
             dumped = instance.model_dump(round_trip=True, exclude_computed_fields=True)
         except TypeError as exc:  # pragma: no cover - depends on the resolved pydantic
-            # `exclude_computed_fields` landed in pydantic 2.12, which pyproject
-            # declares as the floor. Under an older interpreter this raises from
-            # inside the wrapper on every tool call. Translate that bare TypeError
-            # into the actual dependency mismatch.
+            # exclude_computed_fields requires pydantic >= 2.12; surface a clear version error if older.
             if "exclude_computed_fields" not in str(exc):
                 raise
             import pydantic
@@ -2709,16 +2667,10 @@ def _post_dispatch_cache_and_expand(
         if cache is not None:
             cache.set(key, whole_cache_key, result)
 
-    # Run post_process_iterable for any cacheable iterable, regardless of which
-    # cache path was taken. Deterministic iterables see the full stitched
-    # batch after dedup expand; stochastic iterables see the natural batch
-    # (no dedup happened).
+    # Run post_process_iterable for every cacheable iterable (after dedup expand if deterministic).
     if is_cacheable and spec is not None and spec.iterable_input_fields and spec.post_process_iterable is not None:
         assert spec.iterable_output_field is not None
-        # Placeholders are withheld: a hook works on the item type its tool declares, so handing it
-        # a FailedItem raises and destroys the partial result the caller asked to receive. It still
-        # sees every item that succeeded, and mutates them in place, so the survivors are
-        # post-processed exactly as they would be in a batch that never failed.
+        # Exclude FailedItem placeholders so the hook only sees valid items and mutates them in place.
         items = [item for item in getattr(result, spec.iterable_output_field) if not isinstance(item, FailedItem)]
         spec.post_process_iterable(items)
 

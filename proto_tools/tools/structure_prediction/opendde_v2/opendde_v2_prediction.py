@@ -146,7 +146,7 @@ class OpenDDEV2Config(MSAStructurePredictionConfig):
     )
 
     def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
-        """Refuse any checkpoint but ``opendde_v2``, the one ``cf-af3`` ships a port of."""
+        """Reject checkpoints other than ``opendde_v2`` on ``colabfold``."""
         if backend == COLABFOLD and self.model_checkpoint != "opendde_v2":
             return (
                 f"model_checkpoint={self.model_checkpoint!r} is not implemented for backend 'colabfold', "
@@ -273,7 +273,7 @@ def _fold_on_reference(
     seed: int,
     dispatch_idx: int,
 ) -> tuple[str, dict[str, Any], dict[int, SentMSA]]:
-    """Fold one complex with OpenDDE's own package; returns the best sample's mmCIF, its metrics and the rows sent."""
+    """Fold one complex on the reference OpenDDE-v2 backend and return ``(cif, metrics, sent_msas)``."""
     # Internal label for OpenDDE's ephemeral output files (temp dir is discarded; results returned via Output).
     job_name = f"opendde_v2_{dispatch_idx}"
     with tempfile.TemporaryDirectory() as temp_dir:

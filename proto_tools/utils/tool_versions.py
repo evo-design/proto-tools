@@ -144,9 +144,9 @@ def hashed_files(toolkit_dir: Path) -> dict[str, Path]:
         toolkit_dir (Path): The toolkit directory.
 
     Returns:
-        dict[str, Path]: Label (``toolkit/...``, ``env/...`` or ``env_<backend>/...`` for a shared
-            env a backend folder names, or, for a shared module, its ``proto_tools/...`` path) to
-            absolute file path.
+        dict[str, Path]: Mapping from label to absolute file path—``toolkit/...`` for toolkit files,
+            ``env/...`` or ``env_<backend>/...`` for shared environments referenced by a backend
+            directory, and ``proto_tools/...`` for shared first-party modules.
     """
     from proto_tools.tools import ToolRegistry
     from proto_tools.utils.tool_instance import ToolInstance

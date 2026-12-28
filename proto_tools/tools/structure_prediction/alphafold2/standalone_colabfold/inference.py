@@ -1,4 +1,4 @@
-"""AlphaFold2 on the colabfold backend: folds the host's job with ``cf-af2``."""
+"""AlphaFold2 colabfold worker using ``cf-af2``."""
 
 import json
 import sys
@@ -19,35 +19,33 @@ MSA_MASK = 0.15
 
 
 def model_name(model_num: int, num_chains: int) -> str:
-    """Return the AlphaFold 2 parameter set ``--model`` names for a fold.
+    """Map a parameter set index and chain count to the ``cf-af2 --model`` checkpoint name.
 
-    ``cf-af2`` reads the family off the checkpoint name, so a monomer takes the pTM models and a
-    complex AlphaFold-Multimer v3, as the reference's ColabDesign path picks them by chain count.
+    Matches the reference ColabDesign path: monomers use pTM checkpoints and multi-chain complexes
+    use AlphaFold-Multimer v3.
 
     Args:
-        model_num (int): AlphaFold 2 parameter set, 1 to 5.
-        num_chains (int): Chains in the complex.
+        model_num (int): AlphaFold 2 parameter set index (1 to 5).
+        num_chains (int): Number of chains in the target.
 
     Returns:
-        str: ``model_<N>_multimer_v3`` for a complex, else ``model_<N>_ptm``.
+        str: ``model_<N>_multimer_v3`` for complexes, or ``model_<N>_ptm`` for monomers.
     """
     return f"model_{model_num}_multimer_v3" if num_chains > 1 else f"model_{model_num}_ptm"
 
 
 def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
-    """Fold one job once per parameter set on the resident ``cf-af2`` server, settings as flags.
+    """Fold one job per requested parameter set via the resident ``cf-af2`` server.
 
-    Every setting is passed, never left to ``cf-af2``'s default, so each means what it means on the
-    reference backend. ``--defaults`` is never passed: it would move a multimer to 20 recycles, a
-    0.5 angstrom early stop and 2,048 extra rows, where the reference recycles a fixed
-    ``num_recycles``, never stops early and predicts at ColabDesign's depths. ``--tolerance`` is left
-    out for the same reason, since its own default is that early stop off.
+    All sampling and MSA flags are passed explicitly rather than relying on ``cf-af2`` defaults so
+    behavior matches the reference backend. ``--defaults`` and ``--tolerance`` are omitted so
+    multimers keep the requested fixed ``num_recycles`` without early stopping or widened MSA
+    depths.
 
-    ``--model`` is part of the server's signature, so each parameter set costs a restart and a weight
-    load. The host ranks the folds; this returns them in the order it asked for.
-
-    The alignments go in files rather than in the job: ``cf-af2`` refuses a job that carries its own,
-    and reads none from it even when ``--a3m`` is given beside it.
+    Because ``--model`` is part of the server signature, switching parameter sets restarts the
+    resident server and reloads weights. Results are returned in ``active_models`` order; ranking
+    happens on the host. Alignments are passed as separate ``--a3m`` / ``--paired-a3m`` files
+    because ``cf-af2`` rejects inline alignments in the job JSON.
     """
     flags = [
         f"--recycles={input_dict['num_recycles']}",

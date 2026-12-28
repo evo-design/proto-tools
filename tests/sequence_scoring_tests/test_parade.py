@@ -161,7 +161,7 @@ def test_parade_checkpoint_link_vs_path_and_https_enforcement() -> None:
         == "https://example.com/X.ckpt"
     )
     # Local paths pass through unchanged and are NOT treated as links.
-    for path in ("/oak/checkpoints/model.ckpt", "model.ckpt", "sub/model.ckpt", "./model.ckpt"):
+    for path in ("/data/checkpoints/model.ckpt", "model.ckpt", "sub/model.ckpt", "./model.ckpt"):
         assert ParadeActivityConfig(model_checkpoint=path).model_checkpoint == path
     assert ParadeActivityConfig().model_checkpoint == "parade"
     with pytest.raises(ValueError, match="model_checkpoint must not be empty"):

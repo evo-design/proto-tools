@@ -1,24 +1,25 @@
-"""Run folds on a resident colabfold server, for ``standalone_colabfold/`` worker scripts.
+"""Run folds on a resident colabfold server for ``standalone_colabfold/`` worker scripts.
 
-The shared ``colabfold`` env installs a colabfold-binaries release as ``<site-packages>/colabfold_binaries/``
-(``bin/cf-af3`` and its siblings, ``manifest.json``): the CUDA build on Linux, the Metal build on Apple
-silicon. A ``cf-*`` binary started with ``--serve=<dir>`` keeps one model loaded on one device; each
-``--server=<dir>`` call is then a warm fold, byte-identical to a cold one. :func:`fold` starts that
-server on first use, restarts it when it has exited or the toolkit, model, flags or device change, and
-stops it when the worker exits (SIGTERM included) or is moved off its device. The server's output goes
-to the worker's log at debug level, not to a file.
+The shared ``colabfold`` environment installs a colabfold-binaries release at
+``<site-packages>/colabfold_binaries/`` (``bin/cf-af3`` and siblings, plus ``manifest.json``):
+the CUDA build on Linux and the Metal build on Apple silicon. Starting a ``cf-*`` binary with
+``--serve=<dir>`` keeps one model loaded on one device so subsequent ``--server=<dir>`` calls
+run warm folds that are byte-identical to cold ones. :func:`fold` starts the server on first
+use, restarts it if it exits or if the toolkit, model, flags, or device change, and stops it
+when the worker exits (including on SIGTERM) or moves off its device. Server output is logged
+at debug level rather than written to a file.
 
-Each toolkit keeps every file colabfold writes in its own folder,
-``<require_weights_dir(toolkit)>/colabfold/``, never under ``$HOME``:
+Each toolkit stores all colabfold files under ``<require_weights_dir(toolkit)>/colabfold/``,
+never under ``$HOME``:
 
-- the weights, and their decompressed copies beside them (``--weights-dir``);
-- ``ccd/``, the chemical components fetched from the RCSB (``--ccd-dir``);
-- ``cache/``, Metal's per-port GEMM list (``XDG_CACHE_HOME``);
-- ``cuda-cache/``, the driver's JIT cache (``CUDA_CACHE_PATH``).
+- weights and their decompressed copies alongside them (``--weights-dir``);
+- ``ccd/``, chemical components fetched from RCSB (``--ccd-dir``);
+- ``cache/``, Metal's per-port GEMM cache (``XDG_CACHE_HOME``);
+- ``cuda-cache/``, the CUDA driver JIT cache (``CUDA_CACHE_PATH``).
 
-Server starts take turns on a lock in that folder, so workers starting together on a fresh cache
-download and unpack the weights once. ``standalone_colabfold/`` scripts re-export :func:`to_device`
-and :func:`get_memory_stats` for the DeviceManager.
+Server startups serialize on a lock in that directory so concurrent workers on a cold cache
+download and unpack weights only once. ``standalone_colabfold/`` scripts re-export
+:func:`to_device` and :func:`get_memory_stats` for DeviceManager.
 """
 
 from __future__ import annotations
@@ -52,13 +53,13 @@ _MAX_LOGGED_LINES = 200
 
 
 def install_root() -> Path:
-    """Return the installed release, ``<site-packages>/colabfold_binaries``.
+    """Return the installed colabfold-binaries directory (``<site-packages>/colabfold_binaries``).
 
     Returns:
-        Path: The directory holding ``bin/`` and ``manifest.json``.
+        Path: Directory containing ``bin/`` and ``manifest.json``.
 
     Raises:
-        RuntimeError: If colabfold-binaries is not installed in this env.
+        RuntimeError: If colabfold-binaries is not installed in this environment.
     """
     root = Path(sysconfig.get_paths()["purelib"]) / "colabfold_binaries"
     if not (root / "manifest.json").is_file():
@@ -67,20 +68,20 @@ def install_root() -> Path:
 
 
 def manifest() -> dict[str, Any]:
-    """Return the installed release's ``manifest.json`` (version, variant, platform, pinned commits).
+    """Return the parsed ``manifest.json`` for the installed release (version, variant, platform, pinned commits).
 
     Returns:
-        dict[str, Any]: The manifest.
+        dict[str, Any]: Parsed manifest dictionary.
     """
     release: dict[str, Any] = json.loads((install_root() / "manifest.json").read_text())
     return release
 
 
 def files_dir(toolkit: str) -> Path:
-    """Return the folder holding everything colabfold writes for ``toolkit``.
+    """Return the directory storing all colabfold files for ``toolkit``.
 
     Args:
-        toolkit (str): The toolkit whose weights folder holds it, e.g. ``boltz2``.
+        toolkit (str): Toolkit name whose weights directory holds it (e.g. ``"boltz2"``).
 
     Returns:
         Path: ``<require_weights_dir(toolkit)>/colabfold``.
@@ -89,23 +90,23 @@ def files_dir(toolkit: str) -> Path:
 
 
 def _file_flags(files: Path) -> list[str]:
-    """Return the flags that keep a ``cf-*`` call's weights and CCD components in ``files``."""
+    """Return CLI flags pointing ``cf-*`` weights and CCD directories into ``files``."""
     return [f"--weights-dir={files}", f"--ccd-dir={files / 'ccd'}"]
 
 
 def _written_input_flags(tmp: Path, input_files: Mapping[str, Sequence[str]]) -> list[str]:
-    """Write each flag's input files into ``tmp`` and return the flags naming them.
+    """Write input file contents into ``tmp`` and return the corresponding CLI flags.
 
-    A port that reads alignments from files rather than from the job takes one path per chain copy,
-    comma-joined (``--a3m=a.a3m,b.a3m``), so the order given here is the order of the job's chains.
+    Ports that read alignments from files rather than inline in the job expect one path per chain
+    copy, comma-joined (``--a3m=a.a3m,b.a3m``), in the same order as the job's chains.
 
     Args:
-        tmp (Path): The fold's temporary directory, which outlives the call.
-        input_files (Mapping[str, Sequence[str]]): Flag name without dashes, e.g. ``"a3m"``, to the
-            contents of its files.
+        tmp (Path): Temporary directory for the fold, which outlives the subprocess call.
+        input_files (Mapping[str, Sequence[str]]): Mapping from flag name without dashes
+            (e.g. ``"a3m"``) to the sequence of file contents to write.
 
     Returns:
-        list[str]: One ``--<flag>=<path>[,<path>...]`` for each flag with files.
+        list[str]: One ``--<flag>=<path>[,<path>...]`` flag for each non-empty entry.
     """
     written = []
     for flag, contents in input_files.items():
@@ -121,12 +122,12 @@ def _written_input_flags(tmp: Path, input_files: Mapping[str, Sequence[str]]) ->
 
 
 def _file_env(files: Path) -> dict[str, str]:
-    """Return the variables that keep a ``cf-*`` call's caches in ``files``."""
+    """Return environment variables pointing ``cf-*`` cache directories into ``files``."""
     return {"XDG_CACHE_HOME": str(files / "cache"), "CUDA_CACHE_PATH": str(files / "cuda-cache")}
 
 
 class _Server:
-    """One ``cf-*`` binary serving one model on one device."""
+    """Resident ``cf-*`` server process holding one model on one device."""
 
     def __init__(self, toolkit: str, binary: str, model: str, device: str, flags: tuple[str, ...]) -> None:
         self.signature = (toolkit, binary, model, device, flags)
@@ -167,7 +168,7 @@ class _Server:
             raise
 
     def _read_output(self, stream: IO[str]) -> None:
-        """Log the server's output, keep its last lines, and note when it says it is serving."""
+        """Stream server output to debug logs, retain tail lines, and signal readiness."""
         ready = f"serving {self.dir}"
         for count, raw in enumerate(stream):
             line = raw.rstrip("\n").rsplit("\r", 1)[-1]  # of a progress line redrawn in place, its last state
@@ -180,18 +181,18 @@ class _Server:
                 logger.debug("%s: further output is not logged", self.name)
 
     def _last_output(self) -> str:
-        """Return the server's last lines, complete once it has exited."""
+        """Return the server's recent output lines, draining the reader thread if it has exited."""
         if self._reader is not None and self.exit_status is not None:
             self._reader.join(timeout=5)
         return "\n".join(self._tail)
 
     @property
     def exit_status(self) -> int | None:
-        """The server's exit status, or None while it runs."""
+        """Return the server's exit status, or ``None`` if it is still running."""
         return None if self.process is None else self.process.poll()
 
     def _wait_until_serving(self, process: subprocess.Popen[str]) -> None:
-        """Block until the server prints its ready line; first use also downloads the weights."""
+        """Block until the server prints its ready line (first startup may download weights)."""
         while not self._ready.wait(timeout=0.2) and process.poll() is None:
             pass
         if process.poll() is not None:
@@ -206,26 +207,26 @@ class _Server:
         suffix: str = ".cif",
         input_files: Mapping[str, Sequence[str]] | None = None,
     ) -> list[dict[str, Any]]:
-        """Fold one job on the server and return its outputs.
+        """Fold one job on the server and return its sample outputs.
 
-        The client featurises the job in its own process, so it takes the same file flags and
-        variables as the server.
+        Because the client featurizes the job in its own process, it receives the same file flags
+        and cache environment variables as the server.
 
         Args:
-            job (dict[str, Any]): An AlphaFold 3 input job.
-            flags (list[str]): Per-fold flags, e.g. ``--seed=7`` or ``--save-pde``.
-            suffix (str): The output's extension, which decides the format a port writes. Only
-                ``cf-af3`` writes mmCIF on every build: ``cf-af2`` and ``cf-ef2`` write PDB alone on
-                Apple silicon, so both take ``".pdb"`` on every build rather than one format a build.
-            input_files (Mapping[str, Sequence[str]] | None): Alignments a port reads from files
-                rather than from the job, by flag name, written into the fold's temporary directory.
+            job (dict[str, Any]): AlphaFold 3 input job payload.
+            flags (list[str]): Per-fold CLI flags (e.g. ``--seed=7`` or ``--save-pde``).
+            suffix (str): Output file extension selecting the structure format. Only ``cf-af3``
+                writes mmCIF on every build; ``cf-af2`` and ``cf-ef2`` only write PDB on Apple
+                silicon, so both use ``".pdb"`` on all builds for consistency.
+            input_files (Mapping[str, Sequence[str]] | None): Alignments read from files rather
+                than inline in the job, keyed by flag name and written to the fold's temp dir.
 
         Returns:
-            list[dict[str, Any]]: Every sample of the fold (``--samples`` for each seed), ordered by seed
-                then sample number, each with
-                ``structure`` (the text ``suffix`` asked for), ``confidences`` and ``summary`` (the parsed
-                ``_confidences.json`` / ``_summary_confidences.json``). Ranking them is the caller's,
-                since ``cf-af3`` ranks by AlphaFold 3's score whatever the model.
+            list[dict[str, Any]]: One dict per sample (``--samples`` per seed), ordered by seed
+                then sample index, with keys ``structure`` (text in the requested format),
+                ``confidences`` (parsed ``_confidences.json``), and ``summary`` (parsed
+                ``_summary_confidences.json``). Callers rank samples themselves, since ``cf-af3``
+                always ranks by AlphaFold 3's score regardless of model.
         """
         with tempfile.TemporaryDirectory(prefix="colabfold-job-") as tmp:
             job_path = Path(tmp) / "job.json"
@@ -304,23 +305,23 @@ def fold(
 ) -> list[dict[str, Any]]:
     """Fold a job on this worker's resident server, starting or restarting it as needed.
 
-    One server runs per worker. A call naming a different toolkit, binary, model, device or server
-    flags stops it and starts the one asked for, and a server that has exited (a crash, or an OOM
-    kill) is started again.
+    One server runs per worker. Changing the toolkit, binary, model, device, or server flags
+    restarts the server with the new configuration, and a server that has exited (e.g. from a
+    crash or OOM kill) is restarted automatically.
 
     Args:
-        job (dict[str, Any]): An AlphaFold 3 input job.
-        toolkit (str): The toolkit folding, whose weights folder holds colabfold's files.
-        binary (str): ``cf-af3``, ``cf-af2``, ``cf-ef2`` or ``cf-rfd4p``.
-        model (str): The ``--model=`` value, e.g. ``boltz2``.
-        device (str): The device, e.g. ``cuda:0`` or ``mps:0``.
-        server_flags (tuple[str, ...]): Flags the server starts with, e.g. accepting model terms.
-        flags (list[str] | None): Per-fold flags.
-        suffix (str): The output's extension; ``".pdb"`` for a port that writes no mmCIF.
-        input_files (Mapping[str, Sequence[str]] | None): Alignments read from files, by flag name.
+        job (dict[str, Any]): AlphaFold 3 input job payload.
+        toolkit (str): Toolkit name; its weights directory stores colabfold's files.
+        binary (str): Binary name (``cf-af3``, ``cf-af2``, ``cf-ef2``, or ``cf-rfd4p``).
+        model (str): Value for ``--model=`` (e.g. ``"boltz2"``).
+        device (str): Target device (e.g. ``"cuda:0"`` or ``"mps:0"``).
+        server_flags (tuple[str, ...]): Flags passed when starting the server (e.g. accepting model terms).
+        flags (list[str] | None): Per-fold CLI flags.
+        suffix (str): Output file extension; use ``".pdb"`` for ports that do not write mmCIF.
+        input_files (Mapping[str, Sequence[str]] | None): Alignments read from files, keyed by flag name.
 
     Returns:
-        list[dict[str, Any]]: The fold's samples, each with ``structure``, ``confidences`` and ``summary``.
+        list[dict[str, Any]]: Sample dicts, each with ``structure``, ``confidences``, and ``summary``.
     """
     global _server  # noqa: PLW0603 -- one server per worker process
     signature = (toolkit, binary, model, device, tuple(server_flags))
@@ -337,18 +338,18 @@ def fold(
 
 
 def _exit_on_sigterm(signum: int, _frame: object) -> None:
-    """Turn SIGTERM into a normal exit, so ``atexit`` stops the server and removes its files."""
+    """Convert SIGTERM into SystemExit so ``atexit`` stops the server and cleans up its directory."""
     raise SystemExit(128 + signum)
 
 
 def _stop_on_sigterm() -> None:
-    """Make SIGTERM, which stops a worker, run ``atexit``, unless the worker handles SIGTERM itself."""
+    """Install a SIGTERM handler that triggers ``atexit`` cleanup unless the worker already handles it."""
     if threading.current_thread() is threading.main_thread() and signal.getsignal(signal.SIGTERM) is signal.SIG_DFL:
         signal.signal(signal.SIGTERM, _exit_on_sigterm)
 
 
 def stop() -> None:
-    """Stop this worker's server, if one is running."""
+    """Stop this worker's resident server, if one is running."""
     global _server  # noqa: PLW0603 -- one server per worker process
     if _server is not None:
         _server.stop()
@@ -356,16 +357,16 @@ def stop() -> None:
 
 
 def to_device(device: str) -> dict[str, Any]:
-    """Stop the server when the DeviceManager moves this worker off its device; the next fold restarts it.
+    """Stop the server when DeviceManager moves this worker off its device; the next fold restarts it.
 
-    A move to ``cpu`` (eviction) or another GPU frees the old one at once, when the DeviceManager
-    already counts it as free.
+    Moving to ``cpu`` (eviction) or another GPU frees the old device immediately so memory is
+    released as soon as DeviceManager marks it free.
 
     Args:
-        device (str): The device the worker is moved to.
+        device (str): Target device for the worker.
 
     Returns:
-        dict[str, Any]: The DeviceManager's ``to_device`` reply.
+        dict[str, Any]: ``to_device`` response for DeviceManager.
     """
     if _server is not None and _server.signature[3] != device:
         stop()
@@ -373,10 +374,10 @@ def to_device(device: str) -> dict[str, Any]:
 
 
 def get_memory_stats() -> dict[str, Any]:
-    """Report that the server's memory is held outside this process, for the DeviceManager.
+    """Report to DeviceManager that device memory is held by the external server process.
 
     Returns:
-        dict[str, Any]: The DeviceManager's ``get_memory_stats`` reply.
+        dict[str, Any]: ``get_memory_stats`` response for DeviceManager.
     """
     return {"available": False, "framework": "colabfold", "reason": "the cf-* server holds the device memory"}
 

@@ -1,4 +1,4 @@
-"""Chai-1 on the colabfold backend: folds the host's job with ``cf-af3 --model=chai1``."""
+"""Chai-1 colabfold worker using ``cf-af3 --model=chai1``."""
 
 import json
 import sys
@@ -16,12 +16,11 @@ _MSA_ROWS = 1024
 
 
 def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
-    """Fold one job on the resident ``cf-af3`` server, with the host's Chai-1 settings as ``cf-af3`` flags.
+    """Fold a job on the resident ``cf-af3`` server with explicit Chai-1 settings.
 
-    Every setting is passed, never left to ``cf-af3``'s default, so each means what it means on the
-    reference backend. The sampler is chai-lab's own (two denoiser calls a step, Euler with Heun's
-    correction, on its Karras schedule), where ``cf-af3`` defaults to another. Recycles count trunk
-    passes for Chai-1 on both. Each seed is one trunk sample.
+    Passes every sampling flag explicitly—including chai-lab's second-order Euler/Heun sampler on
+    the Karras schedule—to match the reference backend. Recycles count trunk passes on both
+    backends, and each seed runs one trunk sample.
     """
     flags = [
         f"--seeds={','.join(str(seed) for seed in input_dict['seeds'])}",

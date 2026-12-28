@@ -45,59 +45,99 @@ Canonical reference is `pyproject.toml [tool.pytest.ini_options].markers`. Tool-
 
 ## GPU kinds
 
-A `uses_gpu` test runs on whichever GPU kind the machine has (cuda or mps), so it passes an explicit `device="gpu"`. Never leave the default: on a Mac it falls back to cpu and runs the real model there. A test about one kind (DeviceManager, multi-GPU, `CUDA_VISIBLE_DEVICES`, pinning, a `run_in_env` call, which resolves `gpu` among its backend's kinds) pins it with `uses_gpu(n, kind="cuda")`. `test_uses_gpu_device_kinds.py` refuses a cuda device argument in a test without a kind. `--skip-ci` hides every kind.
+A `uses_gpu` test runs on whichever GPU kind is available (`cuda` or `mps`), so pass an explicit
+`device="gpu"`. Never leave `device` unset: on a Mac it falls back to CPU and runs the full model
+there. Tests tied to a specific kind (DeviceManager, multi-GPU, `CUDA_VISIBLE_DEVICES`, pinning, or
+`run_in_env` calls) pin it via `uses_gpu(n, kind="cuda")`. `test_uses_gpu_device_kinds.py` rejects
+explicit `cuda` device arguments in tests without a pinned `kind`. `--skip-ci` hides all GPU kinds.
 
-A `uses_gpu` test without a kind skips when its setup or call raises a backend refusal (found with `find_backend_error`) that only says its kinds are not visible here, such as a cuda-only tool on a Mac. Any other refusal fails, including one on a visible kind. A pinned test never skips this way.
+Unpinned `uses_gpu` tests auto-skip when setup or execution raises a backend refusal (via
+`find_backend_error`) indicating only that the required device kinds aren't visible here (e.g. a
+CUDA-only tool on a Mac). Any other refusal fails, and pinned tests never skip for visibility.
 
-A `uses_env` or `uses_gpu` test, pinned or not, also skips when a backend's own hardware check refuses (`BackendHardwareError`), such as a driver too old for the backend. Each backend is judged on its own: the test skips when every backend refused for one of these reasons, so one refusing the hardware and another an invisible kind still skips. A call that leaves `device` unset retries on cpu when the GPU refuses it; when the backend has no cpu entry, that retry is judged by the GPU refusal it came from. A refusal of the config's settings (`IncompatibleConfigSettingError`) always fails.
+Both `uses_env` and `uses_gpu` tests (pinned or unpinned) also auto-skip on `BackendHardwareError`
+(e.g. an older GPU driver). For multi-backend refusals, the test skips only if every backend failed
+for a skippable reason (hardware or invisible kind). If an unset `device` retried on CPU and failed
+because the backend has no CPU build, skip eligibility is judged from the original GPU refusal.
+`IncompatibleConfigSettingError` always fails.
 
 ## Environment reports
 
-`--env-report` runs one smoke test per toolkit and backend with its own environment: `reference` for `standalone/`, and each backend with a `standalone_<backend>/` folder. Each test pins its backend and runs the example of a tool whose config lists it, the one needing the fewest GPUs. A backend this machine cannot run shows as a skipped row with the reason. The report has one row per tool and backend, and a `-k` run merges its rows into the existing report by both. Select with `-k` on the test ID, `{tool_key}-{backend}`, as in `-k mock-mps-tool` or `-k mock_metal`.
+`--env-report` runs one smoke test per toolkit and backend that has its own environment (`reference`
+for `standalone/`, plus each `standalone_<backend>/` folder). Each test pins its backend and runs
+the example input for the lowest-GPU tool supporting it. Unsupported backends on the current host
+appear as skipped rows with their refusal reason. Results are keyed by `(tool, backend)` and `-k`
+runs merge into the existing report; filter by `{tool_key}-{backend}` (e.g. `-k mock-mps-tool` or
+`-k mock_metal`).
 
 ## Selecting by tool
 
-Each test belongs to tools, a toolkit, or neither (`tested_tool_keys` and `toolkit_of` in `tests/_warm_workers.py`). A test belongs to the tools it tests, found in a `@pytest.mark.tests_tool(...)` marker, among its parameters (a `ToolSpec`, a tool key or a tool function), or in the tool functions its body calls, and to their toolkits. A test that calls several tools, such as a workflow that fetches from UniProt and then from the AlphaFold DB, belongs to each. A test whose tools cannot be found but whose toolkit can, such as an env check through `run_in_env("boltz2", ...)`, belongs to that toolkit only. Entity tests and device tests belong to neither. Mark a test `tests_tool` only where inference cannot find its tool; calling the tool directly, or parametrizing on its key, is better.
+Tests are mapped to tools and toolkits automatically (`tested_tool_keys` and `toolkit_of` in
+`tests/_warm_workers.py`) from `@pytest.mark.tests_tool(...)`, test parameters (`ToolSpec`, tool
+key, or tool function), or direct tool calls in the test body. Multi-tool tests belong to every
+tool they call; toolkit-only tests (like `run_in_env("boltz2", ...)`) belong only to their toolkit;
+entity and device tests belong to neither. Add `@pytest.mark.tests_tool` only when automatic
+inference cannot detect the tool.
 
-`--tool` and `--toolkit` select by them (`tests/_selection.py`). Both repeat, and together they keep a test of either:
+`--tool` and `--toolkit` (`tests/_selection.py`) are repeatable and unioned:
 
 | Option | What runs |
 |---|---|
-| `--tool KEY` | The tests of tool KEY (a registry key, such as `boltz2-prediction`). |
-| `--toolkit NAME` | The tests of NAME's tools, plus the tests that belong to NAME only. |
+| `--tool KEY` | Tests covering tool `KEY` (e.g. `boltz2-prediction`). |
+| `--toolkit NAME` | Tests covering any tool in `NAME`, plus toolkit-only tests for `NAME`. |
 
 ## Choosing a backend
 
-A run without `--backend` leaves each call's backend unset, so it resolves as it does for users: the backend preferred on this platform when the config's settings allow it, else `reference`. Every test runs once.
+Without `--backend`, tests leave `config.backend` unset and resolve normally (preferred platform
+backend if compatible, else `reference`), running each test once.
 
-`--backend` selects backends on purpose, and combines with `--tool` and `--toolkit`:
+`--backend` targets specific backends and combines with `--tool` and `--toolkit`:
 
 | Option | What runs |
 |---|---|
-| `--backend NAME` (an alias works) | Only env tests (`uses_env`, which every `uses_gpu` test is) of tools that implement NAME, plus tests marked `pins_backend(..., NAME, ...)`, each once on NAME. A test that belongs to a toolkit only counts when one of the toolkit's tools implements NAME. Everything else is deselected, CPU unit tests included. |
-| `--backend all` | The same selection. An unmarked env test runs once per backend its tools implement, as copies with the backend in the ID (`test_x[reference]`, `test_x[a-mock_metal]`), so `-k mock_metal` selects them. Pass `-k`, not a copy's full ID, which pytest reports not found because it resolves IDs before the copies exist. pytest's "N selected" count also leaves the copies out. A `pins_backend` test runs once. |
+| `--backend NAME` (aliases accepted) | `uses_env` (including `uses_gpu`) tests for tools implementing `NAME`, plus tests marked `pins_backend(..., NAME, ...)`, running once on `NAME`. Toolkit-only tests run if any tool in that toolkit implements `NAME`. Non-env unit tests are deselected. |
+| `--backend all` | Same selection, but unmarked env tests expand into one parametrized copy per supported backend (`test_x[reference]`, `test_x[a-mock_metal]`). Filter copies with `-k` (not full node IDs, which pytest checks before expansion); pytest's initial "N selected" count also excludes expanded copies. `pins_backend` tests run once. |
 
-A test that belongs to neither tools nor a toolkit counts as `reference`, which every tool has. Each selected test runs with `PROTO_BACKEND` set to its backend and `PROTO_BACKEND_STRICT=1`, so a call that leaves `backend` unset runs on it, and a refusal raises instead of resolving another backend. A hardware refusal then skips the test and a settings refusal fails it, as above. A tool that lacks the backend skips a test that belongs to its toolkit only. In a test of several tools it runs as usual, beside the tools that run the backend. Nested calls into toolkits the test does not test, such as the MSA search a structure predictor runs, resolve as usual, even when that toolkit implements the backend too. Warm workers are held per backend, and each backend's copies run back to back. `--backend` cannot be combined with `--use-modal`, since remote calls ignore `PROTO_BACKEND`.
+Tests belonging to neither a tool nor a toolkit default to `reference`. Selected tests run with
+`PROTO_BACKEND=<backend>` and `PROTO_BACKEND_STRICT=1`, so unset backends target that backend and
+refusals raise instead of falling back (hardware refusals skip; setting refusals fail). Toolkit-only
+tests skip when the tool lacks the backend, while nested calls to other toolkits (such as MSA
+searches) resolve normally. Warm workers are grouped per backend so copies run back to back.
+`--backend` cannot be combined with `--use-modal` since remote dispatch ignores `PROTO_BACKEND`.
 
 ```bash
 pytest --toolkit boltz2 --all --ext --backend colabfold   # boltz2's colabfold tests, on colabfold
-pytest --tool boltz2-prediction --all --ext --backend all  # boltz2-prediction's tests, on each of its backends
+pytest --tool boltz2-prediction --all --ext --backend all  # boltz2-prediction's tests, on each backend
 ```
 
-A test that pins a backend in its calls (`config.backend`, `ToolInstance(..., backend=...)`, `run_in_env(..., backend=...)`, whose default is `reference`) lists every backend it pins in `@pytest.mark.pins_backend(...)`. `--backend NAME` keeps it only when NAME is listed. A guard enforces the marker: under `--backend`, a resolved or requested backend the test does not allow fails it, and in a run without `--backend`, an explicit non-`reference` `config.backend` missing from the marker fails it. Both check only calls into the test's own toolkits. The failure names the marker to add.
+Any test that pins a backend (`config.backend`, `ToolInstance(..., backend=...)`, or
+`run_in_env(..., backend=...)`, which defaults to `reference`) must declare all pinned backends in
+`@pytest.mark.pins_backend(...)`. A guard fails the test if it uses an undeclared backend under
+`--backend`, or an undeclared non-`reference` `config.backend` without `--backend` (checked only
+for the test's own toolkits).
 
 ```python
 @pytest.mark.pins_backend("reference", "mock_metal")
 def test_reference_and_mock_metal_workers_run_side_by_side(): ...
 ```
 
-Benchmark mode (`--benchmark`, `--benchmark-report`, `--benchmark-app`) runs every backend by default, as `--backend all` does, and still runs the benchmarks that use no tool env, once each. `--backend NAME` narrows it. `--benchmark-report` writes one file per tool with a section per backend. A run replaces only the sections it measured, and a skip never replaces a section, so one machine's skip keeps another machine's numbers. Under `--use-modal` each benchmark runs once, on its deployment.
+Benchmark mode (`--benchmark`, `--benchmark-report`, `--benchmark-app`) runs across all backends by
+default (like `--backend all`), plus non-env benchmarks once each. `--backend NAME` narrows it.
+`--benchmark-report` writes one file per tool with a section per backend, updating only measured
+sections so skips never overwrite existing results. Under `--use-modal`, each benchmark runs once on
+its deployment.
 
-With `--env-report`, every backend is reported by default. `--backend NAME` narrows the report to NAME and counts as a filtered run, so only that backend's envs are deleted and its rows merge into the existing report. `--tool` and `--toolkit` do not apply to it; narrow it with `-k`.
+With `--env-report`, all backends are reported by default. `--backend NAME` narrows to that backend
+(deleting only that backend's envs and merging its rows into the report). `--tool` and `--toolkit`
+do not apply; use `-k` to filter.
 
 ## Unverified platforms
 
-The suite sets `PROTO_STRICT_PLATFORMS=1` for `uses_env` tests (every `uses_gpu` test is one), so a tool env on a platform its `platforms.yaml` does not list raises `UnverifiedPlatformWarning` before it builds (see "Verified platforms" in `notes/tool-environments.md`). Subprocess and CLI calls inherit it. Such a test skips with the warning's message. Other tests never build an env, so for them it stays a log line or a warning. `--try-unverified-platforms` (implied by `--env-report`) leaves the variable unset, so the message is logged and the build proceeds. Use it to verify a toolkit before adding the platform to its `platforms.yaml`.
+The suite sets `PROTO_STRICT_PLATFORMS=1` for `uses_env` (and `uses_gpu`) tests, turning unverified
+platforms in `platforms.yaml` into `UnverifiedPlatformWarning` skips before env creation (see
+`notes/tool-environments.md`). Subprocess and CLI calls inherit it; non-env tests never build envs.
+Pass `--try-unverified-platforms` (implied by `--env-report`) to unset it and allow builds while
+verifying a new platform.
 
 ## Upstream outages
 

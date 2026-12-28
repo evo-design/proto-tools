@@ -1,14 +1,16 @@
-"""The platforms each toolkit is verified on, per backend.
+"""Platform verification metadata for each toolkit backend.
 
-Each backend of a toolkit has its own ``platforms.yaml`` in that backend's folder, ``standalone/``
-for ``reference`` and ``standalone_<backend>/`` for another backend, even when the folder uses a
-shared environment. It maps each platform key
-(see :func:`proto_tools.backends.platform_key`) the toolkit is verified to build and run on to
-nothing, or to a ``build_note`` logged when the environment builds there. A platform the toolkit
-cannot run on maps to an ``incompatible`` reason instead. A missing file means ``linux-x86_64`` only.
-Building or launching an environment on an incompatible platform warns with
-:class:`UnverifiedPlatformWarning`, and on an untested one logs it at INFO. Under
-``PROTO_STRICT_PLATFORMS=1`` either raises it. See ``notes/tool-environments.md``.
+Each toolkit backend has its own ``platforms.yaml`` in ``standalone/`` (for ``reference``)
+or ``standalone_<backend>/`` (for other backends), even when it uses a shared environment.
+The file maps each platform key (see :func:`proto_tools.backends.platform_key`) to:
+
+- an empty value or ``build_note`` (logged during build) if the backend is verified there, or
+- an ``incompatible`` reason if the backend cannot run there.
+
+When ``platforms.yaml`` is absent, only ``linux-x86_64`` is treated as verified. Building or
+launching an environment on an incompatible platform emits :class:`UnverifiedPlatformWarning`,
+and on an unlisted platform logs at INFO; ``PROTO_STRICT_PLATFORMS=1`` turns either into an
+exception. See ``notes/tool-environments.md``.
 """
 
 from __future__ import annotations
@@ -33,16 +35,16 @@ DEFAULT_PLATFORMS = frozenset({"linux-x86_64"})
 
 
 class UnverifiedPlatformWarning(UserWarning):
-    """A toolkit's environment is built or launched on a platform its ``platforms.yaml`` does not list."""
+    """Warning emitted when a toolkit environment is built or launched on a platform not verified in ``platforms.yaml``."""
 
 
 @dataclass(frozen=True)
 class Platforms:
-    """What a ``platforms.yaml`` says about each platform.
+    """Parsed platform compatibility entries from ``platforms.yaml``.
 
     Attributes:
-        verified (dict[str, str | None]): The build note, or None, per platform the env is verified on.
-        incompatible (dict[str, str]): Why the toolkit cannot run, per platform it is incompatible with.
+        verified (dict[str, str | None]): Verified platform keys mapped to an optional build note.
+        incompatible (dict[str, str]): Incompatible platform keys mapped to the reason they are unsupported.
     """
 
     verified: dict[str, str | None]
@@ -50,17 +52,16 @@ class Platforms:
 
 
 def parse_platforms(content: str) -> Platforms:
-    """Parse a ``platforms.yaml``.
+    """Parse ``platforms.yaml`` content.
 
     Args:
-        content (str): The file's contents.
+        content (str): Raw YAML text.
 
     Returns:
-        Platforms: Its verified platforms with their build notes, and its incompatible platforms with their reasons.
+        Platforms: Verified platforms (with optional build notes) and incompatible platforms (with reasons).
 
     Raises:
-        ValueError: When the file is not a mapping of platform keys to nothing, a ``build_note`` or an ``incompatible``
-            reason.
+        ValueError: If the YAML is not a mapping of platform keys to null, ``build_note``, or ``incompatible``.
     """
     data = yaml.safe_load(content)
     data = {} if data is None else data
@@ -82,63 +83,63 @@ def parse_platforms(content: str) -> Platforms:
 
 
 def read_platforms(platforms_dir: Path) -> Platforms:
-    """Read the ``platforms.yaml`` in ``platforms_dir``.
+    """Read ``platforms.yaml`` from ``platforms_dir``.
 
     Args:
-        platforms_dir (Path): A toolkit backend's folder (see :func:`toolkit_platforms_dir`).
+        platforms_dir (Path): Toolkit backend directory (see :func:`toolkit_platforms_dir`).
 
     Returns:
-        Platforms: What the file says, or ``linux-x86_64`` alone verified without one.
+        Platforms: Parsed platform metadata, defaulting to ``linux-x86_64`` only if no file exists.
     """
     path = platforms_dir / PLATFORMS_FILE
     return parse_platforms(path.read_text()) if path.is_file() else Platforms(dict.fromkeys(DEFAULT_PLATFORMS))
 
 
 def verified_platforms(platforms_dir: Path) -> frozenset[str]:
-    """Return the platforms the ``platforms.yaml`` in ``platforms_dir`` verifies.
+    """Return the platform keys verified by ``platforms.yaml`` in ``platforms_dir``.
 
     Args:
-        platforms_dir (Path): A toolkit backend's folder (see :func:`toolkit_platforms_dir`).
+        platforms_dir (Path): Toolkit backend directory (see :func:`toolkit_platforms_dir`).
 
     Returns:
-        frozenset[str]: The keys its ``platforms.yaml`` verifies, or ``linux-x86_64`` alone without one.
+        frozenset[str]: Verified platform keys, defaulting to ``{"linux-x86_64"}`` if no file exists.
     """
     return frozenset(read_platforms(platforms_dir).verified)
 
 
 def build_note(platforms_dir: Path) -> str | None:
-    """Return the note on building the environment on this platform.
+    """Return the ``platforms.yaml`` build note for the current platform, if any.
 
     Args:
-        platforms_dir (Path): A toolkit backend's folder (see :func:`toolkit_platforms_dir`).
+        platforms_dir (Path): Toolkit backend directory (see :func:`toolkit_platforms_dir`).
 
     Returns:
-        str | None: The ``build_note`` its ``platforms.yaml`` gives this platform, or None.
+        str | None: The ``build_note`` string for this platform, or ``None``.
     """
     return read_platforms(platforms_dir).verified.get(platform_key())
 
 
 def incompatible_here(platforms_dir: Path) -> bool:
-    """Return whether the ``platforms.yaml`` in ``platforms_dir`` marks this machine's platform incompatible.
+    """Return whether ``platforms.yaml`` in ``platforms_dir`` marks the current platform incompatible.
 
     Args:
-        platforms_dir (Path): A toolkit backend's folder (see :func:`toolkit_platforms_dir`).
+        platforms_dir (Path): Toolkit backend directory (see :func:`toolkit_platforms_dir`).
 
     Returns:
-        bool: Whether this platform is marked incompatible.
+        bool: True if the current platform is listed as incompatible.
     """
     return platform_key() in read_platforms(platforms_dir).incompatible
 
 
 def unverified_platform_warning(name: str, platforms_dir: Path) -> UnverifiedPlatformWarning | None:
-    """Return the warning for building ``name``'s environment on this machine, or None when it is verified here.
+    """Return a warning if building ``name`` on this platform is not verified, or ``None`` if it is.
 
     Args:
-        name (str): The toolkit, for the message.
-        platforms_dir (Path): The toolkit backend's folder (see :func:`toolkit_platforms_dir`).
+        name (str): Toolkit name used in the warning message.
+        platforms_dir (Path): Toolkit backend directory (see :func:`toolkit_platforms_dir`).
 
     Returns:
-        UnverifiedPlatformWarning | None: The warning, or None.
+        UnverifiedPlatformWarning | None: Warning instance for an unverified or incompatible platform, or ``None``.
     """
     here = platform_key()
     platforms = read_platforms(platforms_dir)
@@ -154,7 +155,7 @@ def unverified_platform_warning(name: str, platforms_dir: Path) -> UnverifiedPla
 
 
 def strict_platforms() -> bool:
-    """Return whether an unverified platform raises rather than warns.
+    """Return whether unverified platforms should raise instead of warn.
 
     Returns:
         bool: True when ``PROTO_STRICT_PLATFORMS=1``.
@@ -163,18 +164,18 @@ def strict_platforms() -> bool:
 
 
 def toolkit_platforms_dir(toolkit: str, backend: str) -> Path | None:
-    """Return the folder holding ``toolkit``'s ``platforms.yaml`` for ``backend``, or None for an unknown toolkit.
+    """Return the directory holding ``platforms.yaml`` for ``toolkit`` and ``backend``.
 
-    That is the backend's folder, ``standalone_<backend>/``, or ``standalone/`` for ``reference`` and
-    for a backend without its own folder, which runs the reference worker. The backend's override
-    variable replaces the folder when set.
+    Resolves to ``standalone_<backend>/``, or ``standalone/`` for ``reference`` and any backend
+    without its own directory (which runs the reference worker). Uses the backend's standalone
+    override directory if its environment variable is set.
 
     Args:
-        toolkit (str): The toolkit's directory name.
+        toolkit (str): Toolkit directory name.
         backend (str): Backend name.
 
     Returns:
-        Path | None: The folder, or None when no toolkit has that name.
+        Path | None: Directory path, or ``None`` if no matching toolkit exists.
     """
     # Lazy import: tool_instance imports base_config, which imports this module.
     from proto_tools.utils.tool_instance import ToolInstance
@@ -187,16 +188,16 @@ def toolkit_platforms_dir(toolkit: str, backend: str) -> Path | None:
 
 
 def verified_here(tool_key: str | None, backend: str) -> bool:
-    """Return whether ``tool_key`` on ``backend`` is verified on this machine's platform.
+    """Return whether ``tool_key`` on ``backend`` is verified on the current platform.
 
-    A tool that runs in the main process is verified everywhere.
+    In-process tools (without a standalone environment) are treated as verified everywhere.
 
     Args:
-        tool_key (str | None): Registry key of the tool, or None for a config never registered.
+        tool_key (str | None): Tool registry key, or ``None`` for an unregistered config.
         backend (str): Backend name.
 
     Returns:
-        bool: Whether this platform is verified.
+        bool: True if this platform is verified.
     """
     # Lazy import: tool_registry imports base_config, which imports this module.
     from proto_tools.tools.tool_registry import ToolRegistry

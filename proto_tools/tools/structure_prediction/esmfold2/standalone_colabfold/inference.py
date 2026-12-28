@@ -1,4 +1,4 @@
-"""ESMFold2 on the colabfold backend: folds the host's job with ``cf-ef2``."""
+"""ESMFold2 colabfold worker using ``cf-ef2``."""
 
 import json
 import sys
@@ -22,17 +22,15 @@ MSA_COLUMN_MASK_RATE = 0.1
 
 
 def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
-    """Fold one job on the resident ``cf-ef2`` server, with the host's ESMFold2 settings as flags.
+    """Fold a job on the resident ``cf-ef2`` server with explicit ESMFold2 settings.
 
-    Every setting that moves the fold is passed, never left to ``cf-ef2``'s default, so each means
-    what it means on the reference backend. Unlike Boltz-2's, this sampler needs no correcting: the
-    port's own defaults already are Euler steps on the Karras schedule with churn, and its
-    ``--inputs-window`` already is Biohub's 128, so no ``--update``, ``--schedule``, ``--no-churn``
-    or ``--inputs-window`` is sent. ``--defaults`` is never sent either, since it would set the
-    trunk's passes behind ``num_loops``'s back.
+    Passes every fold-affecting setting explicitly so behavior matches the reference backend.
+    ``cf-ef2`` already defaults to Euler steps on the Karras schedule with churn and Biohub's
+    128-token input window, so those flags are omitted; ``--defaults`` is also omitted so it cannot
+    override the pass count derived from ``num_loops``.
 
-    The alignments go in files, one per protein chain in chain order: Metal's ``cf-ef2`` refuses a
-    job carrying its own, so the file route is the one that serves both builds.
+    Alignments are passed as separate A3M files in protein-chain order because the Metal build of
+    ``cf-ef2`` rejects inline alignments in the job JSON.
     """
     checkpoint = input_dict["model_checkpoint"]
     a3m: list[str] = input_dict["a3m"]

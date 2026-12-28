@@ -1,7 +1,7 @@
-"""The ``mock_metal`` backend, a stand-in for a native Metal engine such as colabfold_metal.
+"""The ``mock_metal`` backend, a stand-in for a native Metal engine such as ``colabfold_metal``.
 
-The mock tools import this before defining their configs, so the backend is registered before any
-table names it. Registering it again on a re-import does nothing.
+Mock tools import this module before defining their configs so the backend is registered before any
+device table references it. Re-registering on re-import is a no-op.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ _APPLE_SILICON = "darwin-arm64"
 
 
 def _apple_silicon_only(_device: str) -> str | None:
-    """Refuse any machine but an Apple silicon Mac."""
+    """Return None on Apple Silicon Macs, or a rejection reason on other platforms."""
     here = platform_key()
     return None if here == _APPLE_SILICON else f"it needs an Apple silicon Mac, and this is {here}"
 

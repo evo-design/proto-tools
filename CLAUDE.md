@@ -249,12 +249,10 @@ Generated reference pages come from Python docstrings, Pydantic field
 descriptions, toolkit READMEs, notebooks, and metadata files. Update those
 sources rather than generated docs.
 
-Never name a specific machine. Classes of hardware, platform and storage are
-fine, such as `linux-aarch64`, a unified-memory GPU, a DGX Spark or a parallel
-filesystem. The names of individual hosts and clusters, and the paths peculiar to
-them, are not. The same goes for the figures one run on one machine produced: a
-reader cannot act on where we happened to measure something, and the measurement
-belongs in the pull request or the findings that record it.
+Never name specific hosts or clusters, host-specific paths, or single-run
+benchmark figures in docs or comments. General hardware, platform, and storage
+classes (`linux-aarch64`, unified-memory GPU, DGX Spark, parallel filesystem)
+are fine; concrete measurements belong in pull requests or findings notes.
 
 To keep a developer-only region of a published Markdown source (toolkit
 `README.md`, `notes/storage.md`) off the docs site, wrap it in

@@ -17,13 +17,12 @@ extractors.
 
 Three surfaces:
 
-1. **README extraction** — ``get_readme`` / ``get_readme_sections`` /
-   ``get_readme_section`` / ``get_tool_docs`` return raw or structured
-   slices of a toolkit's README, with ``get_readme_sections`` and ``get_tool_docs``
-   adding the usage tips and toolkit notes from its ``AGENTS.md``. ``get_tool_docs`` also attaches the parsed
-   ``license.yaml`` by default (the human-facing License callout above
-   ``## Overview`` is not a parsed section; structured license metadata is
-   the agent-facing source of truth).
+1. **README extraction** — ``get_readme``, ``get_readme_sections``,
+   ``get_readme_section``, and ``get_tool_docs`` return raw or structured slices
+   of a toolkit's ``README.md``. ``get_readme_sections`` and ``get_tool_docs``
+   also merge usage tips and toolkit notes from ``AGENTS.md``; ``get_tool_docs``
+   attaches parsed ``license.yaml`` metadata by default (the human-facing License
+   callout above ``## Overview`` is not parsed).
 2. **Pydantic model docs** — ``get_model_doc`` returns a normalized view of
    a model's class docstring plus per-field name / type / default /
    description / required flag.
@@ -374,9 +373,8 @@ def _h2_body(md: str, heading: str) -> str:
     return ""
 
 
-# Background may carry an optional `### Learning Resources` subsection: external
-# explainers (blog posts, talks) aimed at human readers. It is excluded from
-# agent-facing Background pulls by default; opt in with include_learning_resources=True.
+# Optional `### Learning Resources` under Background is human-facing and excluded by default
+# unless include_learning_resources=True.
 _LEARNING_RESOURCES_HEADING = "Learning Resources"
 _LEARNING_RESOURCES_RE = re.compile(
     rf"^###\s+{re.escape(_LEARNING_RESOURCES_HEADING)}\s*$.*?(?=^###\s|\Z)",

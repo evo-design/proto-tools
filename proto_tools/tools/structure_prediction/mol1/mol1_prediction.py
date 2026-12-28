@@ -132,7 +132,7 @@ class Mol1Config(MSAStructurePredictionConfig):
     )
 
     def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
-        """Refuse any checkpoint but ``mol-1-base``, the one ``cf-af3`` ships a port of."""
+        """Reject checkpoints other than ``mol-1-base`` on ``colabfold``."""
         if backend == COLABFOLD and self.model_checkpoint != "mol-1-base":
             return (
                 f"model_checkpoint={self.model_checkpoint!r} is not implemented for backend 'colabfold', "
@@ -344,13 +344,13 @@ def run_mol1_prediction(inputs: Mol1Input, config: Mol1Config, instance: Any = N
 
 @dataclass(frozen=True)
 class Mol1ChainMSA:
-    """The alignment rows Mol-1 is given for one protein chain.
+    """Per-chain MSA rows prepared for Mol-1.
 
     Attributes:
-        index (int): The chain's index in the complex.
-        unpaired (MSA): Its unpaired rows.
-        paired (MSA | None): Its rows aligned by row across chains, or None when it has none.
-        sent (SentMSA): The rows sent, for the MSA report.
+        index (int): Chain index in the complex.
+        unpaired (MSA): Unpaired alignment rows.
+        paired (MSA | None): Row-aligned paired alignment, or None if unpaired.
+        sent (SentMSA): Conditioning summary for the rows sent.
     """
 
     index: int
@@ -360,20 +360,20 @@ class Mol1ChainMSA:
 
 
 def mol1_chain_msas(comp: Complex, complex_msas: ComplexMSAs) -> list[Mol1ChainMSA]:
-    """Return the rows of each protein chain that has an alignment, for Mol-1's unpaired and paired MSA slots.
+    """Select unpaired and paired MSAs for each aligned protein chain in ``comp``.
 
-    Mol-1 reads MSAs the way Protenix does. The unpaired slot gets the chain's deep unpaired MSA
-    when the bundle has one, else its primary MSA. A paired bundle also fills the paired slot, which
-    Mol-1 merges into the unpaired rows (``msa_pair_as_unpair``) and pairs across chains only for
-    two or more distinct protein sequences. Chains of four or fewer residues get no MSA. A chain
-    with no rows is left out and is predicted from its query alone.
+    Matches Protenix's MSA conventions: the unpaired slot uses the deep unpaired MSA if available
+    (otherwise the primary MSA), and paired bundles also fill the paired slot (which Mol-1 merges
+    into unpaired rows and pairs across chains only when two or more distinct protein sequences are
+    present). Chains of four or fewer residues do not receive MSAs; chains without alignments are
+    omitted.
 
     Args:
-        comp (Complex): The complex being predicted.
-        complex_msas (ComplexMSAs): The complex's MSA bundle.
+        comp (Complex): Target complex.
+        complex_msas (ComplexMSAs): Pre-computed MSA bundle.
 
     Returns:
-        list[Mol1ChainMSA]: One entry per protein chain with rows, in chain order.
+        list[Mol1ChainMSA]: One entry per aligned protein chain, in chain order.
     """
     chains = protein_chain_msas(comp.chains, complex_msas)
     is_paired = complex_msas.paired
@@ -404,16 +404,16 @@ def mol1_chain_msas(comp: Complex, complex_msas: ComplexMSAs) -> list[Mol1ChainM
 def colabfold_mol1_job(
     comp: Complex, complex_msas: ComplexMSAs | None, name: str, seed: int
 ) -> tuple[AF3JobJSON, dict[int, SentMSA]]:
-    """Build the ``cf-af3`` job for a complex, with the rows the reference is written inline.
+    """Build a ``cf-af3`` job with inline MSAs matching the reference Mol-1 backend.
 
     Args:
-        comp (Complex): The complex to fold.
-        complex_msas (ComplexMSAs | None): The complex's MSA bundle, if any.
-        name (str): The job's name.
-        seed (int): The job's seed.
+        comp (Complex): Target complex.
+        complex_msas (ComplexMSAs | None): Pre-computed MSA bundle, if any.
+        name (str): Job name.
+        seed (int): Random seed.
 
     Returns:
-        tuple[AF3JobJSON, dict[int, SentMSA]]: The job, and the rows sent per protein chain index.
+        tuple[AF3JobJSON, dict[int, SentMSA]]: Job dict and rows sent per protein chain index.
     """
     chains = mol1_chain_msas(comp, complex_msas) if complex_msas is not None else []
     msas = {
@@ -429,10 +429,7 @@ def colabfold_mol1_job(
 def _fold_on_colabfold(
     config: Mol1Config, comp: Complex, complex_msas: ComplexMSAs | None, seed: int, instance: Any
 ) -> tuple[str, dict[str, Any], dict[int, SentMSA]]:
-    """Fold one complex with ``cf-af3 --model=mol1``; returns the best sample's mmCIF, Mol-1's metrics and the rows sent.
-
-    The worker turns the settings sent here into ``cf-af3`` flags.
-    """
+    """Fold one complex via ``cf-af3 --model=mol1`` and return ``(cif, metrics, sent_msas)``."""
     job, sent = colabfold_mol1_job(comp, complex_msas, "mol1_job", seed)
     result = ToolInstance.dispatch(
         "mol1",
@@ -472,21 +469,20 @@ def _fold_on_colabfold(
 def _write_msas(
     job: dict[str, Any], comp: Complex, complex_msas: ComplexMSAs | None, scratch: Path
 ) -> dict[int, SentMSA]:
-    """Write each protein chain's alignments into the native job; return the rows sent per chain.
+    """Write per-chain A3M files and populate ``unpairedMsaPath`` / ``pairedMsaPath`` in ``job``.
 
-    The rows are those of :func:`mol1_chain_msas`, as ``unpairedMsaPath`` and ``pairedMsaPath``. The
-    worker calls ``infer_predict`` directly, which runs no MSA search, so a chain left without a
-    path is predicted from its query alone.
+    Uses the alignments selected by :func:`mol1_chain_msas`. Because the worker invokes
+    ``infer_predict`` directly without running MSA search, chains without paths fold from their
+    query sequence alone.
 
     Args:
-        job (dict[str, Any]): The native job from :func:`complex_to_mol1_json`, edited in place;
-            its ``sequences`` follow ``comp.chains`` one to one.
-        comp (Complex): The complex being predicted.
-        complex_msas (ComplexMSAs | None): The complex's MSA bundle, if any.
-        scratch (Path): Directory for the written A3M files.
+        job (dict[str, Any]): Native job dict from :func:`complex_to_mol1_json`, modified in place.
+        comp (Complex): Target complex.
+        complex_msas (ComplexMSAs | None): Pre-computed MSA bundle, if any.
+        scratch (Path): Scratch directory for generated A3M files.
 
     Returns:
-        dict[int, SentMSA]: Rows sent per protein chain index, for the MSA conditioning report.
+        dict[int, SentMSA]: Rows sent per protein chain index for the conditioning report.
     """
     sent: dict[int, SentMSA] = {}
     if complex_msas is None:

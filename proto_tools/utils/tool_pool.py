@@ -145,7 +145,7 @@ class WorkerSlot:
 
 
 def _devices_of_kind(devices: list[str], device: str) -> list[str]:
-    """Return the pool devices of the accelerator kind ``device`` resolved to; all of them for any other device."""
+    """Filter pool devices to the accelerator kind of ``device``, or return all of them for non-accelerators."""
     kind = parse_device_string(device).kind
     return [d for d in devices if parse_device_string(d).kind == kind] if kind in ACCELERATOR_KINDS else list(devices)
 
@@ -178,8 +178,8 @@ def _compute_worker_layout(
       scheduler (the default for every CPU tool unless it explicitly opts in).
 
     Args:
-        worker_prefix (str): Prefix of every worker name: the tool registry key, plus
-            ``__<backend>`` for a backend with its own folder.
+        worker_prefix (str): Prefix for worker names (the tool registry key, plus
+            ``__<backend>`` for backends with their own directory).
         config (Any): Tool config — read for ``gpus_per_instance`` and
             ``cpus_per_instance``.
         gpu_devices (list[str]): Resolved GPU device strings from the pool.
@@ -328,8 +328,8 @@ class ToolPool:
                   ``["cuda:0", "cuda:2"]`` or ``["mps:0"]``); validated against the visible set.
                 - ``0``: explicit CPU-only mode; no GPU detection runs.
 
-                A dispatch uses only the devices of the kind its config resolved to, so an Apple
-                silicon pool holds at most ``mps:0``.
+                Each dispatch uses only devices matching the accelerator kind its config resolved
+                to (e.g. at most ``mps:0`` on Apple silicon).
             cpus (int | None): Total CPU budget for CPU fan-out. ``None`` (default)
                 resolves to ``min(_detect_cpus(), 4)`` — a conservative cap that
                 won't blow up memory on many-core nodes. Pass an explicit integer
@@ -343,7 +343,7 @@ class ToolPool:
         self._token: contextvars.Token[ToolPool | None] | None = None
 
     def _resolve_gpus(self) -> list[str]:
-        """Resolve ``gpus_arg`` to a concrete list of device strings, from the visible devices of each kind."""
+        """Resolve ``self._gpus_arg`` into concrete device strings from the visible devices of each kind."""
         gpus = self._gpus_arg
         if isinstance(gpus, list):
             devices = [resolve_device(d, kinds=ACCELERATOR_KINDS) for d in gpus]
@@ -465,9 +465,8 @@ class ToolPool:
             finally:
                 _pool_executing.reset(token)
 
-        # Build the worker layout. Empty list = tool didn't opt in to fan-out
-        # (gpus_per_instance==0 and cpus_per_instance is None) → single direct call.
-        # A backend with its own folder runs its own workers, so its slots get their own names.
+        # Build worker layout (empty list = no fan-out, single direct call); separate backend
+        # folders get distinct slot names.
         backend = ToolInstance._env_backend(spec.toolkit_dir.name, config.backend or REFERENCE)
         worker_prefix = tool_key if backend == REFERENCE else f"{tool_key}__{backend}"
         slots = _compute_worker_layout(
@@ -515,18 +514,13 @@ class ToolPool:
             def _run_local_partition(assignment: WorkerAssignment) -> tuple[list[tuple[int, Any]], Any]:
                 """Run a single partition on a local worker."""
                 pool_token = _pool_executing.set(True)
-                # A ToolPool is inherently a persist context: partition workers are
-                # named per-slot and must be reusable across dispatch calls. Force
-                # _persist_mode on for this partition's execution so the
-                # named-instance kwarg passed to ``func`` auto-creates under its
-                # key (idempotent if the caller already entered ``with pool:``).
+                # Force _persist_mode inside partitions so named per-slot workers auto-create and
+                # stay reusable across dispatches.
                 persist_token = _persist_mode.set(True)
                 try:
                     slot = slot_by_device_id[assignment.device.device_id]
-                    # Pre-create the ToolInstance with this slot's env_overrides so
-                    # the worker subprocess inherits OMP/MKL pinning before its
-                    # first request. Idempotent: if the slot already created it
-                    # earlier, the cached instance is returned and env stays put.
+                    # Pre-create the slot's ToolInstance with its env_overrides so thread pinning
+                    # applies before the first request (idempotent if already cached).
                     if slot.env_overrides is not None:
                         ToolInstance.get(
                             tool_key,
@@ -540,9 +534,7 @@ class ToolPool:
                         update={f: [getattr(inputs, f)[idx] for idx in partition_indices] for f in active_iter_fields}
                     )
 
-                    # A stochastic tool seeds once per execution, so partitions sharing one seed
-                    # would draw identically at matching positions. Rebase on the partition's
-                    # first item, which is unique across partitions since they are disjoint.
+                    # Rebase seed per disjoint partition so stochastic tools don't repeat draws.
                     updates: dict[str, Any] = {"device": slot.device_override}
                     if spec.stochastic and config.seed is not None:
                         updates["seed"] = derive_chunk_seed(config.seed, partition_indices[0], RANDOM_SEED_UPPER_BOUND)

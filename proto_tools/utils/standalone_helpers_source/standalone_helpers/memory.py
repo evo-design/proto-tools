@@ -33,11 +33,11 @@ def get_pytorch_memory_stats(device: int | str = 0) -> dict[str, Any]:
             - allocated_bytes (int): Currently allocated GPU memory in bytes
             - reserved_bytes (int): Reserved GPU memory in bytes (PyTorch cache; for mps, what the
               Metal driver holds for this process)
-            - max_allocated_bytes (int): Peak allocated memory since program start (cuda only;
-              PyTorch keeps no peak for mps)
-            - scope (str): ``"process"`` for cpu. PyTorch tracks no CPU tensor allocations, so
-              ``allocated_bytes`` (Linux only) and ``max_allocated_bytes`` are the worker process's
-              current and peak resident memory, which includes more than tensors
+            - max_allocated_bytes (int): Peak allocated memory since program start (CUDA only;
+              PyTorch does not track peak memory on MPS)
+            - scope (str): ``"process"`` for CPU. PyTorch does not track CPU tensor allocations, so
+              ``allocated_bytes`` (Linux only) and ``max_allocated_bytes`` report the worker
+              process's current and peak resident memory, which includes more than tensors
 
     Example:
         >>> stats = get_pytorch_memory_stats(0)
@@ -74,7 +74,7 @@ def get_pytorch_memory_stats(device: int | str = 0) -> dict[str, Any]:
 
 
 def _process_memory_stats() -> dict[str, Any]:
-    """Report this process's resident memory: the peak everywhere, the current size where /proc has it."""
+    """Report this process's resident memory: peak RSS on all platforms, and current RSS where ``/proc`` is available."""
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     stats: dict[str, Any] = {
         "available": True,

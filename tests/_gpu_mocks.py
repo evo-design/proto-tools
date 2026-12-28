@@ -10,9 +10,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-# ``@fake_gpus(2)`` runs a test on a fake machine with 2 NVIDIA GPUs and no Apple GPU; ``mps=1`` adds one.
-# Keyword arguments are those of ``install_fake_gpus``. ``pytestmark = fake_gpus(8)`` covers a module.
-# Calling ``install_fake_gpus`` again changes it mid-test.
+# ``@fake_gpus(2)`` mocks 2 NVIDIA GPUs (add ``mps=1`` for Apple GPU); kwargs match
+# ``install_fake_gpus``, which can also be called mid-test. ``pytestmark = fake_gpus(8)`` scopes a module.
 fake_gpus = pytest.mark.fake_gpus
 
 

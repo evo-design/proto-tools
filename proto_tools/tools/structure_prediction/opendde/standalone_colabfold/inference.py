@@ -1,4 +1,4 @@
-"""OpenDDE on the colabfold backend: folds the host's job with ``cf-af3 --model=opendde``."""
+"""OpenDDE colabfold worker using ``cf-af3 --model=opendde``."""
 
 import json
 import sys
@@ -17,12 +17,11 @@ _SERVER_FLAGS = ("--msa-draw=pass",)
 
 
 def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
-    """Fold one job on the resident ``cf-af3`` server, with the host's OpenDDE settings as ``cf-af3`` flags.
+    """Fold a job on the resident ``cf-af3`` server with explicit OpenDDE settings.
 
-    Every setting is passed, never left to ``cf-af3``'s default, so each means what it means on the
-    reference backend. The sampler is OpenDDE's own (Euler steps on the Karras schedule, step scale
-    1.5), where ``cf-af3`` defaults to another. ``cf-af3`` counts recycles after the first trunk
-    pass, OpenDDE counts every pass.
+    Passes every sampling flag explicitly (Euler steps on the Karras schedule, step scale 1.5) to
+    match the reference backend. ``--recycles`` is ``num_cycles - 1`` because ``cf-af3`` counts
+    recycles after the first trunk pass whereas OpenDDE counts total passes.
     """
     flags = [
         f"--seed={input_dict['seed']}",

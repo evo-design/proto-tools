@@ -148,7 +148,7 @@ class ESM2GradientConfig(GPUToolConfig, RelaxationConfig):
         return cast("ESM2GradientConfig", super().minimal(**kwargs))
 
     def cpu_warning(self) -> str | None:
-        """Advise a smaller checkpoint or a GPU, or nothing for a checkpoint small enough for cpu."""
+        """Return a CPU slowdown warning for large checkpoints, or None for small ones."""
         return esm2_cpu_warning(self.model_checkpoint)
 
 

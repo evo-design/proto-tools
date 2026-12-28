@@ -6,16 +6,16 @@ These apply to every AlphaFold3 tool in this toolkit (`alphafold3-prediction`).
 
 - **Requires a GPU.** AlphaFold3 needs an NVIDIA GPU; CPU execution is not practical.
 - **Model weights download automatically.** `setup.sh` fetches the parameters DeepMind publishes at `https://storage.googleapis.com/alphafold3/af3.bin.zst` into the resolved weights directory on first env build (~1 GB, kept compressed, and AF3 reads `.bin.zst` directly). Point `PROTO_ALPHAFOLD3_WEIGHTS_DIR` at an existing copy to reuse shared storage and skip the download.
-- **Also runs on the `colabfold` backend.** It is a native port of AlphaFold 3, on NVIDIA GPUs and on Apple silicon (`mps`). A default call takes it on a Mac, where the reference does not run. On Linux the reference stays the default; set `backend="colabfold"` to use the port. Every setting means what it means on the reference: the worker passes each one to `cf-af3`, including AlphaFold 3's own sampler and MSA draw, and the chains get the same MSA rows. The port downloads its own copy of the parameters (about 350 MB) on first use, under the same terms, which the worker accepts on the user's behalf and logs. `sif_path` and `output_dir` are refused there.
+- **Also supports the `colabfold` backend** (`cf-af3`), a native CUDA/Metal port for NVIDIA GPUs and Apple silicon (`mps`). It is the default on Apple silicon; pass `backend="colabfold"` on Linux to opt in. On first use it downloads its own ~350 MB copy of the parameters under the same non-commercial terms (logged on acceptance). See **Backend Differences** below.
 - **Non-commercial weights license.** An unrestricted download is not an unrestricted license: DeepMind's [AlphaFold 3 Model Parameters Terms of Use](https://github.com/google-deepmind/alphafold3/blob/main/WEIGHTS_TERMS_OF_USE.md) limit the parameters to non-commercial use by non-commercial organizations, forbid redistributing them, and forbid using outputs to train other models. Check those terms before using this tool in a commercial setting.
 
 ## Backend Differences
 
-Known differences of the `colabfold` backend, tracked as they are found.
+Known differences when running on the `colabfold` backend:
 
-- **No Apptainer image or output folder.** `sif_path` and `output_dir` are refused.
-- **One MSA row can sit lower in the pool.** A paired row that is all gaps in one chain is moved below the other paired rows. Each pass draws its rows from the pool at random, so the order is not read.
-- **Its own copy of the parameters.** It does not read the reference's files. Its copy and its caches go in `colabfold/` under the toolkit's weights directory, which must be writable.
+- **No Apptainer image or output folder.** `sif_path` and `output_dir` are rejected.
+- **All-gap paired MSA rows are reordered.** Paired rows that are all gaps in one chain are moved below other paired rows; because MSA rows are sampled randomly each pass, this order does not affect results.
+- **Separate weight cache.** Stores its own weights and caches in `colabfold/` under the toolkit's weights directory (must be writable) rather than reading `reference` files.
 
 ## Tools
 

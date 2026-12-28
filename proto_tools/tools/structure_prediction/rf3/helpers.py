@@ -80,13 +80,13 @@ def build_chain_a3m_paths(
 
 @dataclass(frozen=True)
 class RF3ChainMSA:
-    """The alignment RF3 is given for one protein chain.
+    """Per-chain MSA prepared for RoseTTAFold3.
 
     Attributes:
-        chain_id (str): The chain's ID.
-        index (int): The chain's index in the complex.
-        sequence (str): The chain's sequence.
-        msa (MSA): Its rows.
+        chain_id (str): Chain ID in the input job.
+        index (int): Chain index in the complex.
+        sequence (str): Chain amino acid sequence.
+        msa (MSA): Alignment rows for this chain.
     """
 
     chain_id: str
@@ -96,18 +96,18 @@ class RF3ChainMSA:
 
 
 def rf3_chain_msas(sp_complex: Complex, complex_msas: ComplexMSAs) -> list[RF3ChainMSA]:
-    """Return the alignment of each protein chain that has one, as RF3 is given it.
+    """Select each aligned protein chain's MSA for RoseTTAFold3.
 
-    Each chain gets its deep unpaired MSA when the bundle has one, else its primary MSA, for full
-    per-chain depth. Chains with the same sequence share the first one's rows. A chain with no
-    alignment is left out and folds from its query alone.
+    Uses each chain's deep unpaired MSA when available (otherwise its primary MSA) for maximum
+    per-chain depth. Identical sequences share the first chain's alignment; chains without
+    alignments are omitted and fold from their query alone.
 
     Args:
-        sp_complex (Complex): The complex whose protein chains need MSAs.
-        complex_msas (ComplexMSAs): Per-chain MSAs keyed by chain index.
+        sp_complex (Complex): Target complex.
+        complex_msas (ComplexMSAs): Per-chain MSA bundle.
 
     Returns:
-        list[RF3ChainMSA]: One entry per protein chain with rows, in chain order.
+        list[RF3ChainMSA]: One entry per aligned protein chain, in chain order.
     """
     shared: dict[str, MSA] = {}
     result: list[RF3ChainMSA] = []

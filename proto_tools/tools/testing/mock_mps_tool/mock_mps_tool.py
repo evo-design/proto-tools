@@ -1,9 +1,9 @@
-"""Test backend and accelerator resolution with a small PyTorch model that also runs on the Apple GPU.
+"""Mock tool for testing backend and accelerator resolution with a Metal backend.
 
-The tool implements ``reference`` on cpu and cuda, and ``mock_metal`` on cpu and mps, so it stands
-in for a toolkit with a native Metal backend. ``mock_metal`` runs its own pure-Python worker in its
-own environment, from ``standalone_mock_metal/``. On an Apple silicon Mac a default call resolves to
-``mock_metal`` on mps. Elsewhere it resolves to ``reference`` on cuda, or falls back to cpu.
+Implements ``reference`` on CPU and CUDA, and ``mock_metal`` on CPU and MPS, standing in for a
+toolkit with a native Metal backend. The ``mock_metal`` backend runs a separate pure-Python worker
+in its own environment from ``standalone_mock_metal/``. Default calls resolve to ``mock_metal`` on
+MPS on Apple Silicon Macs, and to ``reference`` on CUDA (falling back to CPU) elsewhere.
 """
 
 from __future__ import annotations
@@ -49,15 +49,15 @@ class MockMPSToolConfig(GPUToolConfig):
     """Config for the mock MPS tool.
 
     Attributes:
-        precision (str): Compute precision. ``mock_metal`` does not implement ``"fp64"``.
+        precision (str): Compute precision. ``mock_metal`` does not support ``"fp64"``.
         hidden_size (int): Hidden layer size.
-        memory_mb (int): Accelerator memory to allocate via buffer.
+        memory_mb (int): Accelerator memory to allocate via a buffer (MB).
     """
 
     supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}, MOCK_METAL: {"cpu", "mps"}}
 
     def cpu_warning(self) -> str | None:
-        """A mock tool runs anywhere, so tests stay quiet."""
+        """Return None to suppress CPU warnings in tests."""
         return None
 
     precision: str = ConfigField(
@@ -164,5 +164,5 @@ def run_mock_mps_tool(
     config: MockMPSToolConfig,
     instance: Any = None,
 ) -> MockMPSToolOutput:
-    """Run the mock MPS tool (a tiny model on the resolved device)."""
+    """Run the mock MPS tool on the resolved device."""
     return dispatch_mock_mps(inputs, config, instance)

@@ -283,7 +283,7 @@ class RF3Config(MSAStructurePredictionConfig):
         return self
 
     def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
-        """Refuse cyclic chains and a single noise level, neither of which ``cf-af3`` runs."""
+        """Reject cyclic chains and ``num_steps < 2`` on ``colabfold``."""
         if backend == COLABFOLD and self.cyclic_chains:
             return (
                 f"cyclic_chains={self.cyclic_chains} is not implemented for backend 'colabfold', "
@@ -497,18 +497,18 @@ def run_rf3_prediction_on_complex(
 def colabfold_rf3_job(
     sp_complex: Any, complex_msas: Any, name: str, seed: int
 ) -> tuple[AF3JobJSON, dict[int, SentMSA]]:
-    """Build the ``cf-af3`` job for a complex, with the rows the reference is written inline.
+    """Build a ``cf-af3`` job with inline MSAs matching the reference RF3 backend.
 
-    Every row goes in the unpaired slot: ``cf-af3`` pairs no rows by ``TaxID=``, so none is paired.
+    All rows go in the unpaired slot because ``cf-af3`` does not pair rows by ``TaxID=``.
 
     Args:
-        sp_complex (Any): The complex to fold.
-        complex_msas (Any): The complex's ``ComplexMSAs``, if any.
-        name (str): The job's name.
-        seed (int): The job's seed.
+        sp_complex (Any): Target complex.
+        complex_msas (Any): Pre-computed ``ComplexMSAs``, if any.
+        name (str): Job name.
+        seed (int): Random seed.
 
     Returns:
-        tuple[AF3JobJSON, dict[int, SentMSA]]: The job, and the rows sent per protein chain index.
+        tuple[AF3JobJSON, dict[int, SentMSA]]: Job dict and rows sent per protein chain index.
     """
     chains = rf3_chain_msas(sp_complex, complex_msas) if complex_msas is not None else []
     msas = {chain.index: InlineMSA(unpaired=chain.msa.to_a3m_string().split("\n")[1::2]) for chain in chains}
@@ -517,10 +517,10 @@ def colabfold_rf3_job(
 
 
 def _chain_pair_error(error: np.ndarray, chains: np.ndarray, order: list[str], reduce: Any) -> list[list[float]]:
-    """Aggregate a token-pair error matrix over each pair of chains, as RF3 reports it.
+    """Aggregate a token-pair error matrix across each pair of chains in RF3's symmetric format.
 
-    A pair's value covers both directions (chain ``i`` to ``j`` and ``j`` to ``i``), so the matrix is
-    symmetric, with a zero diagonal; a single chain has none.
+    Combines both directions (chain ``i`` to ``j`` and ``j`` to ``i``) with a zero diagonal.
+    Returns an empty list for single-chain complexes.
     """
     if len(order) < 2:
         return []
@@ -535,11 +535,10 @@ def _chain_pair_error(error: np.ndarray, chains: np.ndarray, order: list[str], r
 
 
 def _colabfold_sample_metrics(sample: dict[str, Any]) -> dict[str, Any]:
-    """Read one ``cf-af3`` sample's confidences as RF3's metrics.
+    """Convert a ``cf-af3`` sample's confidence outputs into RF3's metric definitions.
 
-    RF3 defines them differently from what ``cf-af3`` writes in its summary, so they are rebuilt from
-    the PAE and PDE matrices: its ranking score has no disorder term and counts a single chain's ipTM
-    as 0; ``chain_ptm`` holds each chain's pLDDT; pLDDT is on 0 to 1; chains are in sorted order.
+    Recomputes RF3-specific aggregates from the PAE/PDE matrices: ranking score without a disorder
+    term (single-chain ipTM = 0), ``chain_ptm`` as per-chain pLDDT on 0-1, and chains sorted by ID.
     """
     confidences, summary = sample["confidences"], sample["summary"]
     fold = colabfold_metrics(confidences, summary)
@@ -570,11 +569,7 @@ def _colabfold_sample_metrics(sample: dict[str, Any]) -> dict[str, Any]:
 
 
 def _run_on_colabfold(config: RF3Config, sp_complex: Any, complex_msas: Any, instance: Any, seed: int) -> Structure:
-    """Fold one complex with ``cf-af3 --model=rosettafold3`` and report RF3's metrics.
-
-    The chains get the rows the reference is written, inline in the job. The worker turns the
-    settings sent here into ``cf-af3`` flags.
-    """
+    """Fold one complex via ``cf-af3 --model=rosettafold3`` and return the top-ranked :class:`Structure`."""
     job, msa_sent = colabfold_rf3_job(sp_complex, complex_msas, "complex", seed)
     result = ToolInstance.dispatch(
         "rf3",

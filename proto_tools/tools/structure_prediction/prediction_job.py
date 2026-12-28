@@ -1,20 +1,16 @@
 """proto_tools/tools/structure_prediction/prediction_job.py.
 
-Build the job file a structure predictor's worker reads from a :class:`Complex` and its MSAs, and
-read the worker's confidence output back into metrics.
+Helpers to build AlphaFold 3-format job JSON from a :class:`Complex` and its MSAs, and to parse
+confidence outputs back into metrics.
 
-Several predictors read one job format, AlphaFold 3's input JSON (the ``alphafold3`` dialect):
-AlphaFold 3 itself, and every predictor on the ``colabfold`` backend, whose worker folds on
-``cf-af3`` (see ``standalone_helpers/colabfold.py``). They share the chain entries
-(:func:`complex_to_af3_json`) and the choice of which rows go in each protein chain's unpaired and
-paired slots (:func:`af3_msa_slots`); each one then attaches those rows its own way. AlphaFold 3
-reads them from files. ``cf-af3`` takes them inline and never searches for an alignment itself, so
-:func:`colabfold_job` builds its job with the rows the predictor chose for each chain and ligands
-allowed by SMILES. :func:`colabfold_metrics` reads the worker's ``confidences`` and ``summary``
-into plain metrics, including the predicted-distance-error aggregates Boltz-2 and Protenix report.
-Each toolkit maps these onto its own ``Metrics`` class.
+AlphaFold 3 and every predictor on the ``colabfold`` backend (``cf-af3``) share this input
+dialect: :func:`complex_to_af3_json` builds the chain entries and :func:`af3_msa_slots` assigns
+each protein chain's unpaired and paired rows. AlphaFold 3 writes rows to files, while ``cf-af3``
+takes them inline via :func:`colabfold_job` (with optional SMILES ligands). :func:`colabfold_metrics`
+and :func:`colabfold_fold_metrics` parse ``confidences`` and ``summary`` JSON into plain metric
+dicts that each toolkit maps to its own ``Metrics`` model.
 
-The dialect is documented at https://github.com/google-deepmind/alphafold3/blob/main/docs/input.md.
+Dialect spec: https://github.com/google-deepmind/alphafold3/blob/main/docs/input.md.
 """
 
 from __future__ import annotations
@@ -40,21 +36,21 @@ def complex_to_af3_json(
     *,
     ligand_smiles: bool = False,
 ) -> AF3JobJSON:
-    """Build the AlphaFold 3 input JSON for a complex, without MSAs.
+    """Build AlphaFold 3 input JSON for ``sp_complex`` without MSAs.
 
-    Protein chains get empty ``unpairedMsa``, ``pairedMsa`` and ``templates`` (AlphaFold 3 with
-    ``--norun_data_pipeline`` requires them set), RNA chains an empty ``unpairedMsa``, and DNA
-    chains neither. Protein PTMs and nucleotide modifications carry over.
+    Protein chains receive empty ``unpairedMsa``, ``pairedMsa``, and ``templates`` (required by
+    AlphaFold 3 under ``--norun_data_pipeline``); RNA chains receive empty ``unpairedMsa``; DNA
+    chains receive neither. Protein PTMs and nucleotide modifications are preserved.
 
     Args:
         sp_complex (Complex): Complex to predict.
-        name (str): The job's name.
-        seeds (list[int]): ``modelSeeds``.
-        ligand_smiles (bool): Whether a ligand with no CCD code may be given by its SMILES. When
-            ``False``, every ligand needs a CCD code, as AlphaFold 3 requires.
+        name (str): Job name.
+        seeds (list[int]): ``modelSeeds`` values.
+        ligand_smiles (bool): Allow raw SMILES when a ligand has no CCD code. When ``False``,
+            every ligand must resolve to a CCD code.
 
     Returns:
-        AF3JobJSON: The job.
+        AF3JobJSON: AlphaFold 3 job dict.
 
     Raises:
         ValueError: If a ligand has no CCD code and ``ligand_smiles`` is ``False``.
@@ -97,15 +93,14 @@ def complex_to_af3_json(
 
 @dataclass(frozen=True)
 class AF3MSASlot:
-    """The rows one protein chain's AlphaFold 3 entry receives.
+    """Unpaired and paired MSA assignments for one protein chain in an AlphaFold 3 job.
 
     Attributes:
-        chain_index (int): The chain's position in ``Complex.chains``.
-        entry (dict[str, Any]): The chain's ``protein`` entry in the job, to attach the rows to.
-        unpaired (MSA): Rows for the ``unpairedMsa`` slot.
-        paired (MSA | None): Row-aligned rows for the ``pairedMsa`` slot, or None when the complex
-            does not pair.
-        sent (SentMSA): What the chain was sent, for MSA reporting.
+        chain_index (int): Index in ``Complex.chains``.
+        entry (dict[str, Any]): Mutable ``protein`` entry dict in the job JSON.
+        unpaired (MSA): Rows for ``unpairedMsa``.
+        paired (MSA | None): Row-aligned rows for ``pairedMsa``, or ``None`` if unpaired.
+        sent (SentMSA): Accounting record for MSA conditioning reports.
     """
 
     chain_index: int
@@ -123,26 +118,25 @@ def af3_msa_slots(
     is_paired: bool,
     backend_name: str | None,
 ) -> list[AF3MSASlot]:
-    """Choose each protein chain's unpaired and paired rows for an AlphaFold 3 job.
+    """Assign unpaired and paired MSA rows to each protein chain in an AlphaFold 3 job.
 
-    ``unpairedMsa`` gets each chain's deep unpaired MSA (``unpaired_per_chain`` when available,
-    else its primary MSA). ``pairedMsa`` gets the row-aligned paired MSA (``per_chain``) when the
-    complex pairs at all (``af3_style_pairing``: two or more distinct protein sequences, two or
-    more chains with paired rows). A chain with no rows gets no slot.
+    ``unpairedMsa`` receives each chain's deep unpaired MSA (from ``unpaired_per_chain`` if
+    present, else ``per_chain_msas``). ``pairedMsa`` receives ``per_chain_msas`` when
+    ``af3_style_pairing`` applies (at least two distinct protein sequences and two chains with
+    paired rows). Chains with no rows are omitted.
 
     Args:
-        job (AF3JobJSON): A job from :func:`complex_to_af3_json` for ``sp_complex``.
-        sp_complex (Complex): The complex.
-        per_chain_msas (dict[int, MSA]): Paired (row-aligned) MSAs when ``is_paired``, else the
-            unpaired MSAs, keyed by chain index.
-        unpaired_per_chain (dict[int, MSA] | None): Each chain's deep unpaired MSA, or None to use
-            ``per_chain_msas``.
+        job (AF3JobJSON): Job from :func:`complex_to_af3_json` for ``sp_complex``.
+        sp_complex (Complex): Complex being folded.
+        per_chain_msas (dict[int, MSA]): Paired MSAs when ``is_paired`` is True, else unpaired MSAs,
+            keyed by chain index.
+        unpaired_per_chain (dict[int, MSA] | None): Deep per-chain unpaired MSAs, or ``None``.
         is_paired (bool): Whether ``per_chain_msas`` are row-aligned across chains.
-        backend_name (str | None): The predictor's name, for the reason a short chain's rows
-            are unused, or None where the predictor featurises them.
+        backend_name (str | None): Predictor name used to annotate short-chain skip reasons, or
+            ``None`` if the predictor featurizes short chains.
 
     Returns:
-        list[AF3MSASlot]: One slot per protein chain with rows, in chain order.
+        list[AF3MSASlot]: One slot per protein chain that has rows, in chain order.
     """
     protein_chains = {
         i: chain
@@ -175,14 +169,13 @@ def af3_msa_slots(
 
 @dataclass(frozen=True)
 class InlineMSA:
-    """One protein chain's alignment rows for a ``cf-af3`` job, as aligned A3M rows with the query first.
+    """Inline A3M alignment rows for one protein chain in a ``cf-af3`` job (query row first).
 
     Attributes:
-        unpaired (Sequence[str]): Rows that never pair across chains.
-        paired (Sequence[str] | None): Rows ``cf-af3`` pairs across chains by position (row ``i``
-            with every other chain's row ``i``), or None when the chain does not pair.
-        header_prefix (str): Put before each row number in its header. Chai-1 reads a row whose
-            header starts with ``UniRef`` as from UniRef90.
+        unpaired (Sequence[str]): Unpaired alignment rows.
+        paired (Sequence[str] | None): Rows paired across chains by row index, or ``None``.
+        header_prefix (str): Optional prefix prepended to numeric row headers (e.g. ``"UniRef"``
+            for Chai-1's UniRef90 source detection).
     """
 
     unpaired: Sequence[str]
@@ -191,26 +184,24 @@ class InlineMSA:
 
 
 def a3m_text(rows: Sequence[str], prefix: str = "") -> str:
-    """Return rows as A3M text, for a job's inline slot or for an ``--a3m`` file.
-
-    Headers are row numbers, so a port pairs the chains by position, never by species.
+    """Format aligned rows as A3M text with numeric headers so ports pair by row position.
 
     Args:
-        rows (Sequence[str]): Aligned rows, the query first.
-        prefix (str): Put before each row number in its header.
+        rows (Sequence[str]): Aligned sequences, query row first.
+        prefix (str): Optional prefix prepended before each non-query row number.
 
     Returns:
-        str: The A3M text.
+        str: Formatted A3M string.
     """
     return "".join(f">{'query' if index == 0 else f'{prefix}{index}'}\n{row}\n" for index, row in enumerate(rows))
 
 
 def set_inline_msa(entry: dict[str, Any], msa: InlineMSA) -> None:
-    """Write a protein chain's rows inline into its entry of a ``cf-af3`` job.
+    """Populate ``unpairedMsa`` (and ``pairedMsa`` if present) on a ``cf-af3`` protein entry.
 
     Args:
-        entry (dict[str, Any]): The chain's ``protein`` entry.
-        msa (InlineMSA): The chain's rows.
+        entry (dict[str, Any]): Mutable ``protein`` entry dict.
+        msa (InlineMSA): Alignment rows to serialize inline.
     """
     entry["unpairedMsa"] = a3m_text(msa.unpaired, msa.header_prefix)
     if msa.paired is not None:
@@ -218,14 +209,14 @@ def set_inline_msa(entry: dict[str, Any], msa: InlineMSA) -> None:
 
 
 def inline_msa(unpaired: MSA, paired: MSA | None) -> InlineMSA:
-    """Return a chain's alignments as the rows of a ``cf-af3`` job.
+    """Convert ``MSA`` objects into an :class:`InlineMSA` for a ``cf-af3`` job.
 
     Args:
-        unpaired (MSA): The chain's unpaired alignment.
-        paired (MSA | None): Its alignment paired by row across chains, or None when it does not pair.
+        unpaired (MSA): Unpaired alignment.
+        paired (MSA | None): Row-aligned paired alignment, or ``None``.
 
     Returns:
-        InlineMSA: The unpaired rows as A3M rows, and the paired rows as aligned.
+        InlineMSA: Extracted unpaired A3M rows and paired sequences.
     """
     return InlineMSA(
         unpaired=unpaired.to_a3m_string().split("\n")[1::2],
@@ -241,19 +232,17 @@ def colabfold_job(
     *,
     ligand_smiles: bool = True,
 ) -> AF3JobJSON:
-    """Build the ``cf-af3`` job for a complex.
-
-    A protein chain absent from ``msas`` keeps empty alignments and folds from its sequence alone.
+    """Build a ``cf-af3`` job dict with inline MSAs (chains absent from ``msas`` stay empty).
 
     Args:
         sp_complex (Complex): Complex to predict.
-        name (str): The job's name.
-        seeds (list[int]): ``modelSeeds``.
-        msas (Mapping[int, InlineMSA]): Each protein chain's rows, keyed by chain index.
-        ligand_smiles (bool): Whether a ligand with no CCD code may be given by its SMILES.
+        name (str): Job name.
+        seeds (list[int]): ``modelSeeds`` values.
+        msas (Mapping[int, InlineMSA]): Per-chain alignments keyed by chain index.
+        ligand_smiles (bool): Allow raw SMILES for ligands without a CCD code.
 
     Returns:
-        AF3JobJSON: The job, with every alignment inline.
+        AF3JobJSON: Job dict with inline alignments.
     """
     job = complex_to_af3_json(sp_complex, name, seeds, ligand_smiles=ligand_smiles)
     for index, sequence in enumerate(job["sequences"]):
@@ -269,27 +258,22 @@ def _weighted_mean(values: np.ndarray, weights: np.ndarray) -> float | None:
 
 
 def colabfold_metrics(confidences: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any]:
-    """Read a ``cf-af3`` fold's confidences into metrics.
+    """Parse ``cf-af3`` confidence and summary JSON into plain metrics.
 
-    The PDE aggregates are present when the fold ran with ``--save-pde``. Each is a mean of the
-    predicted distance error over token pairs, weighted by ``cf-af3``'s contact probabilities:
-
-    - ``gpde`` over all pairs, as Protenix defines it.
-    - ``complex_pde`` over all pairs but a token with itself, and ``complex_ipde`` over pairs in
-      different chains (0.0 for a single chain), as Boltz-2 defines them.
-
-    ``gpde`` and ``complex_pde`` are None when no pair has any contact probability, as in a fold of
-    one residue, where both definitions divide zero by zero.
+    When ``--save-pde`` was passed, also computes contact-probability-weighted PDE aggregates:
+    ``gpde`` (all pairs, Protenix definition), ``complex_pde`` (off-diagonal pairs), and
+    ``complex_ipde`` (cross-chain pairs; 0.0 for monomers, Boltz-2 definitions). ``gpde`` and
+    ``complex_pde`` are ``None`` if total contact weight is zero (e.g. a 1-residue input).
 
     Args:
-        confidences (dict[str, Any]): The parsed ``<out>_confidences.json``.
-        summary (dict[str, Any]): The parsed ``<out>_summary_confidences.json``.
+        confidences (dict[str, Any]): Parsed ``<out>_confidences.json``.
+        summary (dict[str, Any]): Parsed ``<out>_summary_confidences.json``.
 
     Returns:
-        dict[str, Any]: ``ptm``, ``iptm`` (None for a single chain), ``ranking_score``,
-            ``plddt`` (0-100), ``fraction_disordered``, ``has_clash``, ``chains_ptm``,
-            ``chains_plddt``, ``pair_chains_iptm``, ``pae`` (token x token, Angstroms),
-            ``avg_pae``, and with PDE ``gpde``, ``complex_pde`` and ``complex_ipde``.
+        dict[str, Any]: ``ptm``, ``iptm`` (None for monomers), ``ranking_score``, ``plddt`` (0-100),
+            ``fraction_disordered``, ``has_clash``, ``chains_ptm``, ``chains_plddt``,
+            ``pair_chains_iptm``, ``pae`` (Angstroms), ``avg_pae``, plus ``gpde``, ``complex_pde``,
+            and ``complex_ipde`` when PDE is present.
     """
     pae = np.asarray(confidences["pae"], dtype=np.float64)
     metrics: dict[str, Any] = {
@@ -319,24 +303,19 @@ def colabfold_metrics(confidences: dict[str, Any], summary: dict[str, Any]) -> d
 
 
 def colabfold_fold_metrics(confidences: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any]:
-    """Read a ``cf-af2`` or ``cf-ef2`` fold's confidences into metrics.
+    """Parse ``cf-af2`` or ``cf-ef2`` confidence and summary JSON into plain metrics.
 
-    Both ports write AlphaFold 3's file layout with a shorter summary than ``cf-af3``'s: they rank
-    nothing, so there is no ``ranking_score``, ``fraction_disordered`` or ``has_clash``, which is why
-    :func:`colabfold_metrics` cannot read them.
+    These binaries emit a trimmed AlphaFold 3 summary without ``ranking_score``,
+    ``fraction_disordered``, or ``has_clash``. Per-chain summary fields are omitted because CUDA
+    and Metal builds populate them inconsistently and no toolkit on these binaries reports them.
 
     Args:
-        confidences (dict[str, Any]): The parsed ``<out>_confidences.json``.
-        summary (dict[str, Any]): The parsed ``<out>_summary_confidences.json``.
-
-    The chain-level fields are left out, unlike :func:`colabfold_metrics`. No tool on these two
-    binaries reports them, and the builds disagree about whether they are written at all:
-    ``cf-ef2`` writes no ``chain_plddt`` on Apple silicon, and writes it on CUDA only when its atom
-    and pLDDT arrays agree in length.
+        confidences (dict[str, Any]): Parsed ``<out>_confidences.json``.
+        summary (dict[str, Any]): Parsed ``<out>_summary_confidences.json``.
 
     Returns:
-        dict[str, Any]: ``ptm``, ``iptm`` (None for a single chain), ``plddt`` (0-1),
-            ``pae`` (token x token, Angstroms) and ``avg_pae``.
+        dict[str, Any]: ``ptm``, ``iptm`` (None for monomers), ``plddt`` (0-1), ``pae``
+            (Angstroms), and ``avg_pae``.
     """
     pae = np.asarray(confidences["pae"], dtype=np.float64)
     return {

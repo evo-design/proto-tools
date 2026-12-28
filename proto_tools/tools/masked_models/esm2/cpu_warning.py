@@ -1,16 +1,17 @@
-"""CPU run advice for ESM2 checkpoints."""
+"""CPU usage warnings for ESM2 checkpoints."""
 
 CPU_FRIENDLY_CHECKPOINTS = ("esm2_t6_8M_UR50D", "esm2_t12_35M_UR50D", "esm2_t30_150M_UR50D")
 
 
 def esm2_cpu_warning(model_checkpoint: str) -> str | None:
-    """Return the warning for running ``model_checkpoint`` on cpu, or None for a checkpoint small enough for cpu.
+    """Return a CPU slowdown warning for ``model_checkpoint``, or None for small checkpoints.
 
     Args:
-        model_checkpoint (str): The ESM2 weights variant.
+        model_checkpoint (str): ESM2 checkpoint name.
 
     Returns:
-        str | None: Advice naming the smaller checkpoints and ``device='gpu'``, or None.
+        str | None: Warning suggesting smaller checkpoints or ``device='gpu'``, or None if
+            the checkpoint is CPU-friendly.
     """
     if model_checkpoint in CPU_FRIENDLY_CHECKPOINTS:
         return None

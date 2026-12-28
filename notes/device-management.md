@@ -30,35 +30,35 @@ workers restart the next time they are used.
   `"cuda:0,cuda:1"`. DeviceManager honors the request and evicts whatever
   occupies the slot if it is taken.
 
-A GPU tool's config inherits `GPUToolConfig`, which defaults to `"gpu"`. See `backends.md` for how
-it resolves and when a GPU tool runs on cpu.
+A GPU tool's config inherits `GPUToolConfig` (default `device="gpu"`). See `notes/backends.md` for
+how `gpu` resolves and when a GPU tool falls back to CPU.
 
-A call without a config, such as `run_in_env`, a direct `ToolInstance` run or a device move,
-resolves `"gpu"` among the accelerator kinds its backend lists in any of the toolkit's tools'
-tables. So `run_in_env("mock_mps_tool", backend="mock_metal", device="gpu")` runs on `mps`, while
-the reference backend, which lists cuda, refuses on a Mac. A backend that lists no accelerator
-refuses `"gpu"`. DeviceManager itself takes any kind, since its callers hand it resolved devices.
+Calls without a config (`run_in_env`, direct `ToolInstance` runs, or device moves) resolve `"gpu"`
+against the accelerator kinds listed for that backend across the toolkit's configs. For example,
+`run_in_env("mock_mps_tool", backend="mock_metal", device="gpu")` resolves to `mps`, while
+`reference` (CUDA-only) fails on a Mac. A backend with no listed accelerator kinds rejects `"gpu"`.
+`DeviceManager` itself accepts any kind since callers pass already-resolved devices.
 
-Device indices are **virtual**: `cuda:N` is the N-th GPU `CUDA_VISIBLE_DEVICES` leaves visible,
-read as the CUDA driver reads it. A pinned worker sees only its GPUs, renumbered from `cuda:0`. An
-unpinned worker inherits the parent's `CUDA_VISIBLE_DEVICES`, so a PyTorch model can move between
-GPUs with `.to(device)` without a restart. The GPUs come from nvidia-smi, or from the CUDA driver
-where nvidia-smi is not installed. Tool environments then read the driver version from the kernel
-module, so they still get a CUDA build of torch and JAX.
+Device indices are **virtual**: `cuda:N` is the N-th GPU left visible by `CUDA_VISIBLE_DEVICES`,
+matching CUDA's own numbering. Pinned workers see only their assigned GPUs renumbered from `cuda:0`;
+unpinned workers inherit the parent's `CUDA_VISIBLE_DEVICES` so PyTorch models can move between GPUs
+via `.to(device)` without restarting. GPU discovery queries `nvidia-smi`, falling back to the CUDA
+driver when `nvidia-smi` is absent (and reading the driver version from the kernel module so tool
+environments still install CUDA builds of PyTorch and JAX).
 
-Each accelerator kind in `ACCELERATOR_KINDS` (`cuda`, `mps`) has a probe, `accelerator_probe(kind)`.
-`visible_gpus(kind=None)` lists the visible devices as `GPUDevice(kind, index)`, cuda first. An
-Apple silicon Mac shows one `mps:0`. `PROTO_HIDDEN_ACCELERATORS` (e.g. `mps` or `cuda,mps`) hides
-the kinds it names, so they report no device.
+Each accelerator kind in `ACCELERATOR_KINDS` (`cuda`, `mps`) provides an `accelerator_probe(kind)`.
+`visible_gpus(kind=None)` returns visible `GPUDevice(kind, index)` entries (CUDA first; Apple
+silicon Macs report `mps:0`). Setting `PROTO_HIDDEN_ACCELERATORS` (e.g. `mps` or `cuda,mps`) hides
+those kinds from discovery.
 
-DeviceManager allocates every kind the same way, from `visible_gpus(kind)`. `mps:0` is leased like a
-cuda device: one worker at a time unless workers share devices (see
+`DeviceManager` allocates all kinds uniformly from `visible_gpus(kind)`, leasing `mps:0` one worker
+at a time unless `allow_multiple_per_device` is enabled (see
 [Multiple workers per device](#multiple-workers-per-device)).
 
 The memory display helpers (`get_gpu_memory_info`, `get_gpu_process_memory`,
-`display_gpu_memory_usage`) are the exception: they show every accelerator on the machine by its
-physical index and ignore `CUDA_VISIBLE_DEVICES` and `PROTO_HIDDEN_ACCELERATORS`, so the display
-matches nvidia-smi and Activity Monitor. Allocation never reads them.
+`display_gpu_memory_usage`) are intentionally excluded from virtual filtering: they report every
+physical accelerator on the machine (matching `nvidia-smi` and Activity Monitor) and ignore
+`CUDA_VISIBLE_DEVICES` and `PROTO_HIDDEN_ACCELERATORS`. Allocation logic never reads them.
 
 <img src="../guides/assets/device-management/general-specific.svg" alt="A general request lands on any free managed GPU, while a specific request pins to the named device." width="560">
 
@@ -216,12 +216,11 @@ independent examples and in tests).
   `CUDA_VISIBLE_DEVICES` restricted to its assigned physical GPU(s), which it
   addresses as local `cuda:0..N-1`, and it **respawns** on a device change
   instead of moving in-process. Such tools do not implement `to_device()`. The
-  user-facing `device=` selection is unchanged. The logical-to-physical mapping is
-  internal. Pinning applies the kind's `pin_env`. mps has none, so an mps worker is
-  never pinned. A pinned cpu worker gets every kind's `hide_env`, which for mps sets
-  `PROTO_HIDDEN_ACCELERATORS`. No environment variable hides the Apple GPU from torch,
-  so torch in that worker still reports mps as available; the hiding reaches only
-  proto-tools' own queries.
+  user-facing `device=` selection is unchanged and logical-to-physical mapping stays internal.
+  Pinning applies each kind's `pin_env`; `mps` has none, so MPS workers are never pinned. A pinned
+  CPU worker receives every kind's `hide_env` (setting `PROTO_HIDDEN_ACCELERATORS` for `mps`).
+  Because no environment variable hides Apple GPUs from PyTorch itself, PyTorch inside that worker
+  still sees MPS as available—the hide only affects proto-tools' own queries.
 - On an **Exclusive_Process** host, every GPU tool's worker is pinned
   (`DeviceManager.pins_gpu_workers`), whatever its registration says. A CUDA
   context lives until its process exits, so a worker that moved between GPUs

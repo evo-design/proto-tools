@@ -1,4 +1,4 @@
-"""RoseTTAFold3 on the colabfold backend: folds the host's job with ``cf-af3 --model=rosettafold3``."""
+"""RoseTTAFold3 colabfold worker using ``cf-af3 --model=rosettafold3``."""
 
 import json
 import sys
@@ -17,13 +17,12 @@ _SERVER_FLAGS = ("--msa-draw=pass",)
 
 
 def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
-    """Fold one job on the resident ``cf-af3`` server, with the host's RF3 settings as ``cf-af3`` flags.
+    """Fold a job on the resident ``cf-af3`` server with explicit RoseTTAFold3 settings.
 
-    Every setting is passed, never left to ``cf-af3``'s default, so each means what it means on the
-    reference backend. The sampler is RF3's own (Euler steps on the Karras schedule, step scale 1.5),
-    where ``cf-af3`` defaults to another. Both counts are one lower as flags: ``cf-af3`` counts
-    recycles after the first trunk pass where RF3 counts every pass, and counts denoising steps
-    where RF3's ``num_steps`` counts noise levels, one more than the steps between them.
+    Passes every sampling flag explicitly (Euler steps on the Karras schedule, step scale 1.5) to
+    match the reference backend. Both ``--recycles`` and ``--steps`` are decremented by 1:
+    ``cf-af3`` counts recycles after the first trunk pass (RF3 counts total passes) and counts
+    denoising steps (RF3's ``num_steps`` counts noise levels).
     """
     flags = [
         f"--seed={input_dict['seed']}",

@@ -460,11 +460,8 @@ def _per_term_gradients(af_model: Any, term_names: list[str]) -> Any:
 # unpaired rows are block-diagonal, and ColabDesign uses 21 for gaps.
 _AA_GAP = 21
 
-# Stock AlphaFold2 masks its MSA BERT-style at inference, not only in training: input_pipeline.py
-# applies make_masked_msa under eval_cfg, at config.py's masked_msa_replace_fraction of 0.15 over
-# the three replacement probabilities below, leaving 0.7 for the MASK column. ColabDesign turns it
-# off by default for design work, so prediction sets it explicitly rather than inheriting either
-# default. The four values are ColabDesign's opt["mlm"] and are read per call.
+# Match stock AlphaFold2's eval-time BERT MSA masking (0.15 replace fraction, 0.7 MASK);
+# ColabDesign disables it by default for design, so prediction sets opt["mlm"] explicitly per call.
 _MSA_MASK_OPTIONS = {"replace_fraction": 0.15, "uniform_prob": 0.1, "profile_prob": 0.1, "same_prob": 0.1}
 
 
@@ -655,8 +652,8 @@ class AlphaFold2Model:
     ) -> Any:
         """Return a cached ColabDesign model, creating one if needed.
 
-        ``use_mlm`` is read inside the jitted model, so it is baked in at trace time and belongs in
-        the key: prediction and the hallucination gradient otherwise share one cached model.
+        ``use_mlm`` is traced into the jitted graph, so it is part of the cache key to keep
+        prediction and hallucination-gradient models separate.
         """
         key = (protocol, use_multimer, use_msa, recycle_mode, use_mlm)
         model = self._models.get(key)
@@ -776,12 +773,11 @@ class AlphaFold2Model:
         verbose: bool = False,
         include_pae_matrix: bool = False,
     ) -> dict[str, Any]:
-        """Fold one complex on every parameter set in ``active_models``, one candidate each.
+        """Fold one complex for each parameter set in ``active_models`` and return one candidate per set.
 
-        ``active_models`` holds 1-based AlphaFold2 parameter set numbers, and ColabDesign keeps the
-        order it is given, so candidate ``k`` is ``active_models[k]``. Each candidate carries that
-        set's own structure and its own confidences; nothing is averaged and nothing is ranked here,
-        which the host does for both backends.
+        ``active_models`` uses 1-based AlphaFold2 parameter set indices; candidates are returned in
+        the same order with per-model coordinates and confidence metrics. Ranking is performed on
+        the host so both backends share one ranking rule.
         """
         self._ensure_loaded(device, verbose=verbose)
 

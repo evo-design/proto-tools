@@ -54,7 +54,7 @@ PROGEN2_MODEL_CHECKPOINTS = Literal[
 
 
 def _cached_snapshot(repo_id: str) -> str | None:
-    """Return the local snapshot of ``repo_id`` if it is already downloaded, else ``None``."""
+    """Return the local snapshot path for ``repo_id`` if already cached, or ``None`` otherwise."""
     from huggingface_hub import snapshot_download
     from huggingface_hub.utils import LocalEntryNotFoundError
 
@@ -385,9 +385,7 @@ class ProGen2Model:
                 outputs = self.model(input_ids)
                 logits = outputs.logits  # [batch, seq_len, vocab_size]
 
-                # Shift for autoregressive scoring: predict position i from positions 0..i-1
-                # logits[:, :-1] predicts tokens at positions 1, 2, ..., n-1
-                # targets[:, 1:] are the actual tokens at positions 1, 2, ..., n-1
+                # Shift for autoregressive scoring: logits[:, :-1] predicts targets[:, 1:].
                 shifted_logits = logits[:, :-1, :].float()  # [batch, seq_len - 1, vocab_size]
                 shifted_targets = input_ids[:, 1:]  # [batch, seq_len - 1]
 

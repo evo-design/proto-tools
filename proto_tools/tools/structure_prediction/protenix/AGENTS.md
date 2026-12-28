@@ -6,19 +6,19 @@ These apply to every Protenix tool in this toolkit (`protenix-prediction`).
 
 - **Requires a GPU.** Protenix runs through a PyTorch backend and needs an NVIDIA GPU; base models are memory-intensive and slower, while mini and tiny variants run on more modest hardware. CPU execution is not practical.
 - **Predictions are stochastic.** Structures come from a diffusion process, so repeated runs vary unless sampling is seeded.
-- **CCD reference data is provisioned by setup, not at run time.** `components.cif`, its RDKit pickle, the PDB cluster list and the obsolete-release table live in `common/` under the toolkit's weights directory. Upstream fetches them mid-prediction without verifying a digest (`runner.inference.download_inference_cache`), and the RDKit pickle is unpickled when it loads, so `setup.sh` downloads all four against pinned checksums at the paths `configs_data.py` derives from `PROTENIX_ROOT_DIR`; the runner then finds them present and fetches nothing. `ccd.COMPONENTS_FILE` and `ccd.RKDIT_MOL_PKL` resolve correctly on their own, since `ccd` binds them at import from the same config, so what breaks without provisioning is the file being absent, not the path being wrong. Code that builds a featuriser without a runner, such as the MSA parity check, sets both explicitly anyway, because upstream sets them only inside `RequestParser` and an import that beat the environment export would otherwise leave them pointing at `$HOME`.
+- **CCD reference data is provisioned at setup time.** `setup.sh` downloads `components.cif`, its RDKit pickle, the PDB cluster list, and the obsolete-release table with pinned checksums into `common/` under the toolkit's weights directory (avoiding upstream's unverified mid-run download and pickle load). Direct featurizer scripts outside a runner should still export `ccd.COMPONENTS_FILE` and `ccd.RKDIT_MOL_PKL` explicitly so upstream doesn't fall back to `$HOME`.
 - **First-use model downloads can be flaky.** Checkpoints (base/mini/tiny variants and the ESM weights used by the `esm`/`ism` models) are fetched on first use from a ByteDance-hosted CDN (`*.tos-cn-beijing.volces.com`). That host is often slow or unreliable from outside China: a first download may stall or drop mid-transfer with an SSL/EOF error. It is transient. Re-run the tool to resume/retry the download (each variant is cached after the first successful fetch). For large base checkpoints on a slow link, allow extra time or pre-fetch the file before running.
-- **Also runs on the `colabfold` backend.** It is a native port of Protenix-v2, on NVIDIA GPUs and on Apple silicon (`mps`). A default call takes it on a Mac, where the reference does not run. On Linux the reference stays the default; set `backend="colabfold"` to use the port. Every setting means what it means on the reference: the worker passes each one to `cf-af3`, including Protenix's own sampler and MSA draw, and the chains get the same MSA rows. The port downloads its own copy of the weights on first use. It runs only `protenix-v2`, which is its default model.
+- **Also supports the `colabfold` backend** (`cf-af3`), a native CUDA/Metal port of Protenix-v2 for NVIDIA GPUs and Apple silicon (`mps`). It is the default on Apple silicon; pass `backend="colabfold"` on Linux to opt in. On first use it downloads its own copy of the `protenix-v2` weights. See **Backend Differences** below.
 
 ## Backend Differences
 
-Known differences of the `colabfold` backend, tracked as they are found.
+Known differences when running on the `colabfold` backend:
 
-- **`model_name` defaults to `protenix-v2`.** It is the one model the port runs, and the reference's default is refused there. A `model_name` you set is never replaced.
-- **`protenix-v2` takes at most 2,560 tokens per complex.** Its upstream runner raises above that; the other models adjust precision for a large input instead. An explicit `model_name="protenix-v2"` is refused in `ProtenixConfig.invalid_input_reason` before backend resolution, and an unset `model_name` resolved to `protenix-v2` on `colabfold` is refused in `ProtenixConfig.incompatible_input_reason` — either way before the batch's MSA search rather than after it.
-- **`chain_ptm` and `chain_pair_iptm` are AlphaFold 3's definitions.** `ptm`, `iptm` and `confidence_score` follow Protenix's.
-- **Confidences come rounded.** The port writes its PAE, pTM and ipTM to two decimals, so the metrics built from them agree to about 0.005.
-- **Its own copy of the weights.** It does not read the reference's files. Its copy and its caches go in `colabfold/` under the toolkit's weights directory, which must be writable.
+- **`model_name` defaults to `protenix-v2`.** This is the only model `colabfold` supports (`reference` defaults are rejected, while explicit caller values are never silently replaced).
+- **`protenix-v2` 2,560-token cap.** Complexes over 2,560 tokens are rejected before MSA search—universally via `invalid_input_reason` when `model_name="protenix-v2"` is explicit, or via `incompatible_input_reason` when `colabfold` selects it as the `PerBackend` default.
+- **AlphaFold 3 chain metrics.** `chain_ptm` and `chain_pair_iptm` follow AlphaFold 3's definitions (`ptm`, `iptm`, and `confidence_score` match Protenix).
+- **Rounded confidences.** PAE, pTM, and ipTM are written to two decimal places (~0.005 metric agreement).
+- **Separate weight cache.** Stores its own weights and caches in `colabfold/` under the toolkit's weights directory (must be writable).
 
 ## Tools
 

@@ -5,7 +5,7 @@
 These apply to every ESMFold2 tool in this toolkit (`esmfold2-prediction`, `esmfold2-inversion-gradient`, `esmfold2-inversion-binder-gradient`).
 
 - **Requires a GPU.** The reference backend runs ESMFold2 in PyTorch and needs an NVIDIA GPU; CPU execution is not practical. It is the only backend `esmfold2-inversion-gradient` and `esmfold2-inversion-binder-gradient` have.
-- **`esmfold2-prediction` also runs on the `colabfold` backend.** It is a native port of ESMFold2, on NVIDIA GPUs and on Apple silicon (`mps`). A default call takes it on a Mac, where the reference does not run. On Linux the reference stays the default; set `backend="colabfold"` to use the port. Every setting means what it means on the reference: the worker passes each one to `cf-ef2`, and the chains get the same MSA rows, apart from the differences listed below. It folds at most 64 samples at once, so it refuses a `diffusion_samples` above that, and it refuses `step_scale`, `noise_scale`, `max_inference_sigma` and `early_exit`, which no flag carries. The gradient tools run on the reference backend only.
+- **`esmfold2-prediction` also supports the `colabfold` backend** (`cf-ef2`), a native CUDA/Metal port for NVIDIA GPUs and Apple silicon (`mps`). It is the default on Apple silicon; pass `backend="colabfold"` on Linux to opt in. The gradient tools are `reference`-only. See **Backend Differences** below.
 - **Shared `biohub_esm` environment.** ESMFold2 is part of the consolidated [Biohub/esm](https://github.com/Biohub/esm) package and shares its standalone environment with the ESM3 and ESM C toolkits, so installing any one of them provisions the others.
 - **AlphaFold3-style diffusion with optional MSAs.** Predictions are stochastic, so set `seed` for reproducibility across runs. MSAs are only consumed by the `esmfold2` checkpoint; the `esmfold2-fast` checkpoint is single-sequence by construction.
 - **One checkpoint serves folding and gradients.** All three tools share one worker and one loaded copy of the weights, so a prediction and a gradient call at the same `model_checkpoint` do not reload the model. Use `ToolInstance.persist_tool` across the steps of an optimization to keep it loaded.
@@ -33,15 +33,14 @@ so the inversion configs keep working if Biohub withdraws the experimental relea
 
 ## Backend Differences
 
-Known differences of the `colabfold` backend, tracked as they are found.
+Known differences when running on the `colabfold` backend:
 
-- **PDB, not mmCIF.** Neither build of `cf-ef2` has an mmCIF writer on Apple silicon, so both write PDB where the reference returns mmCIF. PDB cannot carry a chain ID past one character, more than 62 chains, or more than 99,999 atoms.
-- **A residue outside the twenty canonical amino acids is refused on `mps`.** The Metal build maps an unrecognised protein residue to ESM token 3 where CUDA and the reference use 24, and 24 is correct. The port has one code for all of them, so the rule covers every such residue; in practice that means X, since `ESMFold2Input` refuses the rest whatever the backend. This is not a disagreement between the builds: the Metal port's `cpp/` pin is an ancestor of the CUDA port's and predates the commit that fixed it, so the refusal can be deleted once that pin moves. It is `ESMFold2Config.incompatible_input_reason`, so the whole call is refused before any complex is folded and before the batch's MSA search; with no backend named on Apple silicon it arrives as "no backend can run this call", naming the port's refusal and the reference's need for CUDA.
-- **A modification code of MSE is refused on `mps`.** The Metal build's job reader rejects it, treating it as methionine rather than as a modified residue, where CUDA accepts it. Same cause as the non-canonical residue refusal. The port's own message is clear, so this one is not pre-refused.
-- **No automatic retry at a shorter schedule.** The reference halves `num_sampling_steps` on GPU OOM; the port does not.
-- **Sampler scales and early exit refused.** `step_scale`, `noise_scale`, `max_inference_sigma` and `early_exit` are refused, since no flag carries them and the port takes the scales from the checkpoint. Leaving them at their defaults is accepted.
-- **At most 64 samples.** `diffusion_samples` above 64 is refused.
-- **No per-chain confidences.** The two builds disagree about the chain-level summary fields: on Apple silicon `cf-ef2` writes no `chain_plddt` at all, and `chain_iptm` only for a complex, where CUDA writes `chain_plddt` only when its atom and pLDDT arrays agree in length. No tool here reports them, so the shared reader takes neither and the output carries the same whole-complex metrics on both builds.
+- **PDB output only.** `cf-ef2` does not write mmCIF on Apple silicon, so both CUDA and Metal builds output PDB (limited to 1-character chain IDs, ≤62 chains, and ≤99,999 atoms).
+- **Non-canonical protein residues refused on `mps`.** The Metal build's older `cpp/` pin maps unrecognized amino acids to ESM token 3 instead of 24 (the token used by CUDA and `reference`). `ESMFold2Config.incompatible_input_reason` rejects any non-canonical residue (in practice `X`, since `ESMFold2Input` rejects the rest) on `colabfold:mps` before folding or MSA search; with no backend specified on Apple silicon, the call fails with `NoCompatibleBackendError`. This rule can be removed once the Metal build's pin is updated.
+- **`MSE` modification refused on `mps`.** From the same older pin, the Metal job reader rejects `MSE` (treating it as methionine) whereas CUDA accepts it. Left to the port's own error message.
+- **No OOM step-halving retry.** Unlike `reference`, `cf-ef2` does not automatically halve `num_sampling_steps` on GPU OOM.
+- **Unsupported settings.** `step_scale`, `noise_scale`, `max_inference_sigma`, `early_exit=True`, and `diffusion_samples > 64` are rejected.
+- **Whole-complex metrics only.** CUDA and Metal builds emit different per-chain summary fields, so the shared parser drops them and reports consistent whole-complex metrics across builds.
 
 ## Tools
 

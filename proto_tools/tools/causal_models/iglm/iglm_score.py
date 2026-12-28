@@ -94,7 +94,7 @@ class IgLMScoringConfig(CausalModelScoringConfig):
         return cast("IgLMScoringConfig", super().minimal(**kwargs))
 
     def cpu_warning(self) -> str | None:
-        """IgLM checkpoints are small enough to run on cpu."""
+        """Return None because IgLM checkpoints are small enough to run on CPU."""
         return None
 
 

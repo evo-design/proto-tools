@@ -1,60 +1,54 @@
 # Execution Backends
 
-A backend is an engine a tool runs on. Every tool runs on `reference`, its upstream
-implementation. A toolkit can implement others, such as a faster native engine for the same model.
-This note covers how a config names its backends, says what each one supports, how a call picks
-one, and where each backend's worker and environment live.
+A backend is an execution engine for a tool. Every tool supports `reference` (its upstream
+implementation), and toolkits can also ship alternative backends—such as a faster native engine
+for the same model. This note explains how configs declare backends and compatibility rules, how
+calls resolve a backend and device, and how backend-specific workers and environments are laid out.
 
-Code: `proto_tools/backends/` (registry, errors), `proto_tools/utils/base_config.py` (config
+Code: `proto_tools/backends/` (registry and errors), `proto_tools/utils/base_config.py` (config
 layer), the backend step in `ToolRegistry`'s wrapper, and `ToolInstance` (folders, envs, workers).
 
-## The registry
+## Registry
 
-`BackendSpec` describes one backend:
+`BackendSpec` describes a backend:
 
 | Field | Meaning |
 |---|---|
-| `name` | Identifier used in `config.backend` and `PROTO_BACKEND`. A lowercase identifier without `__`, other than `helpers`. |
-| `hardware_reason(device)` | Why this machine cannot run it on `device`, or None. Checks the machine itself, such as a driver or GPU architecture. Device kind is checked separately. |
-| `preferred_on` | Platform keys (`platform_key()`, e.g. `darwin-arm64`) where an unset backend tries this one before `reference`. |
-| `aliases` | Other names accepted for it wherever a backend is named, e.g. `colabfold-metal` for `colabfold_metal`. Lowercase, hyphens allowed. |
+| `name` | Identifier used in `config.backend` and `PROTO_BACKEND`. Lowercase identifier without `__`, and not `helpers`. |
+| `hardware_reason(device)` | Returns why this machine cannot run the backend on `device`, or `None`. Checks host capabilities (driver, GPU architecture, OS); device kind is checked separately. |
+| `preferred_on` | Platform keys (`platform_key()`, e.g. `darwin-arm64`) where automatic resolution tries this backend before `reference`. |
+| `aliases` | Alternative names accepted wherever a backend is named (e.g. `colabfold-metal` for `colabfold_metal`). Lowercase, hyphens allowed. |
 
-`register_backend(spec)` adds one and `get_backend(name)` returns it. Registering the same spec
-again is a no-op, and a different spec under a taken name raises. `reference` is registered with no
-hardware requirement. Which devices a backend runs on is a property of each tool, so it lives on
-the config.
+`register_backend(spec)` registers a backend and `get_backend(name)` looks it up. Re-registering an
+identical spec is a no-op; registering a conflicting spec under an existing name raises. `reference`
+is pre-registered with no hardware checks. Supported device kinds vary per tool, so they live on
+each tool's config.
 
-A backend that several toolkits implement is defined once in `proto_tools/backends/<name>.py`, and
-a backend only one toolkit implements in that toolkit's `_backend.py`. Either way its aliases sit on
-its spec, so every toolkit that implements it accepts them. An alias names one backend everywhere:
-`register_backend` refuses an alias that is already a backend's name or alias, and a name that is
-already an alias.
+Define shared backends in `proto_tools/backends/<name>.py` and single-toolkit backends in that
+toolkit's `_backend.py`. Aliases are global and unique—`register_backend` rejects any collision with
+an existing backend name or alias, and an alias always maps to the same backend across platforms.
 
-A backend name is valid for a tool only when the tool implements it, by name or alias. An alias is
-stored as the backend's name, in `config.backend` and wherever an instance records its backend.
-Anything else fails: `"<tool>: invalid backend 'mock_metla'; valid backends: reference, mock_metal
-(aliases: mock-metal)"`. That holds for `config.backend` and for the toolkit entry points
-`ToolInstance`, `get`, `persist_tool`, `run_in_env` and `eject-standalone --backend`, which accept
-the backends any of the toolkit's tools implements. The schema's `backend` choices list the aliases
-after the names.
+A backend name (or alias) is valid for a tool only if that tool implements it. Aliases are
+normalized to the canonical backend name in `config.backend` and on `ToolInstance`. Unknown names
+fail with `"<tool>: invalid backend 'mock_metla'; valid backends: reference, mock_metal (aliases:
+mock-metal)"`. The same validation applies to toolkit entry points (`ToolInstance`, `get`,
+`persist_tool`, `run_in_env`, `eject-standalone --backend`), which accept any backend implemented by
+at least one tool in the toolkit. JSON schemas list aliases after canonical names.
 
-`PROTO_BACKEND` is looser, since it applies to every tool in the process. A name that is neither a
-backend nor an alias raises. A tool that does not implement the named backend logs a warning and
-resolves its backend automatically (step 2 of resolution below). So `PROTO_BACKEND=mock-metal`
-runs `mock_metal` in every tool that implements it and leaves the others on their own choice.
-`PROTO_BACKEND_STRICT=1` makes a refused `PROTO_BACKEND` raise its refusal instead of resolving
-another backend; `pytest --backend` sets both.
-Since an alias names one backend, one alias cannot stand for different backends on different
-platforms.
+`PROTO_BACKEND` applies process-wide, so its handling is softer:
+- An unregistered backend name raises immediately.
+- If a tool doesn't implement that backend (or can't run the call on it), proto-tools logs a warning
+  and falls back to automatic resolution.
+- Set `PROTO_BACKEND_STRICT=1` to raise the refusal instead of falling back (`pytest --backend` sets
+  both).
 
 ## Configs
 
-Every config has backends; nothing opts in.
+Every config supports backends by default:
 
-- `supported_backend_devices` maps each backend the tool implements to the concrete device kinds
-  it runs on there. `gpu` is a request, never listed. `BaseConfig` has `{"reference": {"cpu"}}`
-  and `GPUToolConfig` has `{"reference": {"cpu", "cuda"}}`. A toolkit with another backend
-  declares the whole table:
+- `supported_backend_devices` maps each supported backend to its concrete device kinds (`gpu` is a
+  request, never listed). `BaseConfig` defaults to `{"reference": {"cpu"}}` and `GPUToolConfig` to
+  `{"reference": {"cpu", "cuda"}}`. Toolkits with additional backends declare the full table:
 
   ```python
   supported_backend_devices: ClassVar[BackendDevices] = {
@@ -63,26 +57,24 @@ Every config has backends; nothing opts in.
   }
   ```
 
-  The class freezes it when it is defined, and raises `TypeError` for a table without
-  `reference`, an unregistered backend, an empty set, or an unknown kind. Register the backend
-  before the class that lists it. Registration also refuses a table that lists an accelerator
-  kind on a config that does not inherit `GPUToolConfig`. The JSON schema exports the table
-  sorted, and the deployment fingerprint ignores it.
-- `backend: str | None` is a field on `BaseConfig`. `None` resolves per call. It is part of the
-  cache key, so results from different backends never share an entry. A backend that lists more
-  than one accelerator kind also keys the resolved device kind, so its cuda and mps builds never
-  share one either. The JSON schema lists the
-  table's keys as its choices.
-- Every output records the backend that produced it in `BaseToolOutput.backend`. Error outputs
-  and iterable cache hits record it too.
+  The table is frozen at class definition and rejects missing `reference`, unregistered backends,
+  empty device sets, or unknown device kinds. Register the backend before defining configs that
+  reference it. Tool registration also requires configs listing accelerator kinds to inherit
+  `GPUToolConfig`. The JSON schema exports the table sorted, and deployment fingerprints ignore it.
+- `backend: str | None` lives on `BaseConfig` (`None` = auto-resolve per call). It is part of the
+  cache key so results from different backends never collide. Backends with multiple accelerator
+  kinds also include the resolved device kind in the cache key so CUDA and MPS builds don't share
+  cached results.
+- Every `BaseToolOutput` records the resolved `backend`, including error outputs and iterable cache
+  hits.
 
-### What a backend supports
+### Declaring backend support
 
-The table says which devices each backend takes. Three hooks refine it, from most to least
+Three hooks refine what a backend supports beyond `supported_backend_devices`, from most to least
 declarative:
 
-1. **Field marker.** `ConfigField(backend_incompatible_values=...)` maps each backend with a
-   conflict to the values of the field it does not implement:
+1. **Field marker (`backend_incompatible_values`):** maps backend keys to unsupported values of a
+   single field:
 
    ```python
    use_templates: bool = ConfigField(False, ..., backend_incompatible_values={"colabfold": (True,)})
@@ -90,12 +82,11 @@ declarative:
    flow: bool = ConfigField(False, ..., backend_incompatible_values={"colabfold:cuda": (True,)})
    ```
 
-   A key is a backend name, or `"<backend>:<device kind>"` for a value only one build lacks (the
-   device kind identifies the build, e.g. `mps` is colabfold's Metal build). A backend name
-   applies to every build, so list a gap all builds share once, under the plain name. It is
-   copied into the field's JSON schema, so UIs and docs can show per-backend support.
-2. **Combinations.** `backend_incompatible_combinations` lists field values a backend does not
-   implement together. One matches when every listed field holds one of its listed values:
+   Use a plain backend name when the gap applies to all builds, or `"<backend>:<device kind>"` when
+   it only affects one build (e.g. `colabfold:mps` for the Metal build). Markers are exported into
+   the field's JSON schema.
+2. **Combinations (`backend_incompatible_combinations`):** lists multi-field combinations a backend
+   does not support together (matches when every listed field has one of its listed values):
 
    ```python
    from proto_tools.backends import IncompatibleCombination
@@ -106,70 +97,48 @@ declarative:
    )
    ```
 
-   It takes two or more fields (one field takes the marker), keys like the marker, and is copied
-   into the config's JSON schema. A misspelled field is rejected when the class is defined.
-3. **`incompatible_backend_reason(backend, device)`.** The base reads the markers and
-   combinations and returns, for the first conflict, a reason naming the settings and backend:
-   `"templates=True is not implemented for backend 'colabfold'"`, with `" on mps"` for a
-   build-specific key. Override it only for a rule the declarative forms cannot list, such as a
-   range (`num_recycles > 3`). Phrase the reason the same way, naming the backend, and fall back to
-   `super()`.
+   Requires two or more fields, uses the same key syntax, validates field names at class definition,
+   and exports into the config's JSON schema.
+3. **`incompatible_backend_reason(backend, device)`:** the base implementation checks markers and
+   combinations and returns a formatted reason (e.g. `"templates=True is not implemented for backend
+   'colabfold'"`, or `"... on mps"` for build-specific keys). Override it only for rules the
+   declarative forms cannot express, such as numeric ranges (`num_recycles > 3`). Always name the
+   backend in the returned reason and delegate to `super()`.
 
-A setting controls the same thing on every backend. A backend's worker passes each setting to its
-engine explicitly and never leaves it to the engine's own default, which may differ from the
-reference's. A setting the backend cannot give the reference's meaning is refused with a marker,
-never ignored.
-
-The one exception is a setting that cannot change the result, such as a worker count. A backend
-with nothing for it to control lists itself in the field's `ConfigField(ignored_by=(...))`, and a
-call that sets the field and runs on that backend logs a debug message. Never use it for a setting that
-affects the output.
-
-Every backend implementation proves three things with tests, and records what is left:
-
-- **Each setting is set.** A CPU test asserts what the worker hands its engine for each config value.
-- **Each setting is used.** A GPU test changes one setting at a time and asserts the output changes.
-  An engine may ignore a flag it does not know without an error.
-- **The inputs match.** Where the engine builds its own model inputs (MSA rows, tokens), a test
-  compares them with the reference's for the same call.
-
-A difference from the reference that we cannot remove is a known discrepancy. List it in the
-toolkit's `AGENTS.md` under `## Backend Differences`, one line each, with how it was seen.
-We check that our side is wired correctly. We do not investigate why the engine's own numerics
-differ.
-
-Neither a marker nor a combination may refuse the defaults
-(`test_backend_markers_never_list_a_default`): a default config runs on every backend in
-the table, so a backend that cannot run the defaults is left out of the table instead.
-
-A default is the same on every backend. The rare exception is a field where no one value runs
-everywhere, such as a checkpoint one backend does not have. Give it
-`ConfigField(default=PerBackend({...}))`. An unset field takes the default of the backend the
-call resolves to, and a value the caller sets is never replaced. The defaults are exported in the
-field's JSON schema, and the toolkit's `## Backend Differences` must name the field (`test_per_backend_defaults_are_listed_as_differences`). The marker test judges each
-backend by its own default.
+**Parity rules:**
+- Every setting must mean the same thing across backends. Workers pass each setting explicitly to
+  their engine rather than relying on engine defaults. Refuse unsupported settings instead of
+  silently ignoring them.
+- Only settings that cannot affect outputs (e.g. worker thread count) may use
+  `ConfigField(ignored_by=(...))`, which logs a debug message when set on that backend.
+- Every backend implementation should prove via tests that: (1) each setting is forwarded to the
+  engine (CPU unit test), (2) changing each setting affects outputs (GPU test), and (3) model inputs
+  (MSA rows, tokens) match `reference`.
+- Document irreducible discrepancies from `reference` in the toolkit's `AGENTS.md` under
+  `## Backend Differences` (one line per difference). We verify our wiring, not upstream numerics.
+- Defaults must work on every listed backend (`test_backend_markers_never_list_a_default`). When no
+  single default works everywhere (e.g. a checkpoint only one backend ships), use
+  `ConfigField(default=PerBackend({...}))`. Unset fields pick up the resolved backend's default
+  without overriding explicit caller values. `PerBackend` defaults appear in the JSON schema and
+  must be noted in `## Backend Differences` (`test_per_backend_defaults_are_listed_as_differences`).
 
 ### `GPUToolConfig`
 
-Every `@tool(uses_gpu=True)` config inherits `GPUToolConfig`, and every CPU tool's config does
-not; registration refuses either mismatch.
-It defaults `device` to `"gpu"`, a request for any GPU. At construction it refuses an explicit
-device of a kind no backend of the tool runs on (only the chosen backend when `backend` is set), so
-`device="cpu"` with a backend that has no CPU build fails before dispatch. Construction never probes
-the GPUs, so a config builds on any machine; the GPUs are checked when the call runs. A tool that
-defaults to another device (MMseqs2's `"cpu"`) keeps its own `device` field. A tool whose `device_count`
-needs more than one device declares a default of that many (`"gpux2"`), so its own default can
-run; one that only can use several (`"1-2"`) keeps the one-device default.
+Every `@tool(uses_gpu=True)` config must inherit `GPUToolConfig`, and CPU tools must not (enforced
+at registration). `GPUToolConfig` defaults `device` to `"gpu"` (any visible accelerator).
 
-A class that inherits `GPUToolConfig` through a second base must list that base first or keep its
-own `device` field: pydantic takes an inherited field from the first base that has it, and every
-config inherits `BaseConfig`'s `"cpu"` default (see `ParadeStabilityGradientConfig`).
+At construction, it rejects explicit device kinds unsupported by the tool's backends (or by the
+chosen `backend` if set) without probing host GPUs, so configs can be constructed anywhere; actual
+GPU availability is checked at dispatch. Tools that default to another device (e.g. MMseqs2's
+`"cpu"`) or require multiple devices (`device_count` -> `"gpux2"`) declare their own `device`
+default. If a config inherits `GPUToolConfig` via a mixin/second base, list that base first so
+Pydantic picks up `"gpu"` instead of `BaseConfig`'s `"cpu"` (see `ParadeStabilityGradientConfig`).
 
-### Settings that never touch the device
+### Modes that don't use a device
 
-`GPUToolConfig.ignores_device()` returns True for a mode that never uses the local accelerator,
-such as MMseqs2's remote search. Such a call resolves for cpu, leases no GPU, skips the device
-checks, and logs no cpu notice:
+Override `GPUToolConfig.ignores_device()` to return `True` for config modes that never touch a local
+accelerator (such as MMseqs2's remote API search). Those calls resolve to `cpu`, skip GPU leasing
+and device checks, and omit CPU notices:
 
 ```python
 def ignores_device(self) -> bool:
@@ -178,155 +147,127 @@ def ignores_device(self) -> bool:
 
 ## Resolution
 
-`config.resolve_execution(device, *, cpu_fallback)` returns an `Execution(backend, device,
-fell_back)`. The wrapper calls it once per call,
-before any cache key, and stamps the result on its copy of the config, so the caller's config keeps
-`backend=None`. A tool without a GPU resolves for `cpu` whatever its device says.
+`config.resolve_execution(device, *, cpu_fallback, inputs=None)` returns `Execution(backend, device,
+fell_back)`. The `@tool` wrapper runs it once per call before cache lookup and stamps the result on
+an internal copy of the config, leaving the caller's config untouched. CPU-only tools always resolve
+for `cpu`.
 
-1. A remote device (`"modal"`) runs the explicit `backend`, or `reference` when it is unset.
-2. An explicit `backend` is the only candidate. An unset `backend` takes `PROTO_BACKEND` when the
-   tool has that backend, as if it were set (an unregistered name raises). If the tool lacks it, or
-   it cannot run the call, a warning says why and resolution continues as if it were unset (with
-   `PROTO_BACKEND_STRICT=1`, a call it cannot run raises its refusal instead): the
-   candidates are backends in the table whose `preferred_on` holds this platform, then `reference`,
-   with those verified on this platform first. `PROTO_BACKEND` is read per call and never written
-   to the config.
-3. Each candidate places the device against its own table row and the devices visible here. A
-   `gpu` form takes the first listed kind with a visible device, in `ACCELERATOR_KINDS` order
-   (`gpu:1` becomes `cuda:1`). A concrete kind must be listed and have enough visible devices.
-4. The first candidate whose settings pass `incompatible_backend_reason`, whose device places,
-   whose `hardware_reason` is None, and whose `incompatible_input_reason` accepts the call's inputs
-   wins. The returned device is the placed one.
+1. **Remote devices** (`"modal"`) use the explicit `backend`, or `reference` if unset.
+2. **Candidate order:** an explicit `backend` is the sole candidate. Otherwise, if `PROTO_BACKEND`
+   is set and implemented by the tool, it is tried first (falling back to automatic candidates on
+   failure unless `PROTO_BACKEND_STRICT=1`). Automatic candidates are backends whose `preferred_on`
+   includes this platform followed by `reference`, with platforms verified here prioritized ahead of
+   unverified ones.
+3. **Device placement:** each candidate resolves `device` against its `supported_backend_devices`
+   row and visible host devices. `"gpu"` picks the first listed kind with visible devices (in
+   `ACCELERATOR_KINDS` order, e.g. `gpu:1` → `cuda:1`); concrete kinds must be listed and visible in
+   sufficient count.
+4. **Acceptance:** the first candidate passing `incompatible_backend_reason`, device placement,
+   `hardware_reason`, and `incompatible_input_reason` wins.
 
-With `cpu_fallback=True` and no candidate placing the device, the candidates run again on `cpu`
-and the result has `fell_back=True` — unless the GPU attempt failed due to an
-`IncompatibleInputError` (a candidate placed a GPU and refused the inputs), which is never
-retried on `cpu`. The wrapper sets `cpu_fallback=True` for a GPU tool left on its default
-device. If cpu fails too, the cpu refusal is raised from the original one.
+When `cpu_fallback=True` (set by the wrapper for non-`gpu_only` GPU tools whose `device` was left
+at its default) and no candidate can run on GPU, resolution retries the same candidates on `cpu`
+with `fell_back=True`—**except** when the GPU attempt failed due to `IncompatibleInputError` (a
+candidate placed a GPU and rejected the inputs), which never falls back to CPU. If the CPU retry
+also fails, the CPU refusal is raised with the GPU refusal as its `__cause__`.
 
 ### Validating inputs against config (`invalid_input_reason` vs `incompatible_input_reason`)
 
-Two symmetric hooks validate `(inputs, config)` before any of the batch is dispatched or
-preprocessed, depending on whether the rule depends on the backend/device:
+Two symmetric hooks validate `(inputs, config)` before any batch dispatch or `preprocess`:
 
-1. **`invalid_input_reason(inputs)`** — universal call-level rules that depend only on `(inputs,
-   config)` regardless of backend or device (such as an explicit `model_name="protenix-v2"`
-   exceeding its 2,560-token cap). Every entry point (`@tool` wrapper and MCP `run_tool`) calls it
-   once via `refuse_invalid_inputs` before backend resolution, remote dispatch, or `preprocess`,
-   and raises a plain `ValueError` (never wrapped in `NoCompatibleBackendError`, never triggering
-   `cpu_fallback`, and never carrying `not_supported_on` in MCP).
-2. **`incompatible_input_reason(inputs, backend, device)`** — backend- or device-specific rules
-   whose subject is in the inputs rather than the settings (such as a residue one build tokenises
-   wrongly, or a `PerBackend` default checkpoint's token cap). On a local call resolution asks it
-   as step 4 above, which means a refusal only passes that candidate over: a call with no explicit
-   backend falls through to a sister backend that can run it, and reaches `NoCompatibleBackendError`
-   only when every candidate refuses. An explicit backend raises `IncompatibleInputError`. Neither
-   triggers `cpu_fallback`.
+1. **`invalid_input_reason(inputs)`** — universal rules depending only on `(inputs, config)`
+   regardless of backend or device (e.g. an explicit `model_name="protenix-v2"` exceeding its
+   2,560-token cap). Every entry point (`@tool` wrapper and MCP `run_tool`) runs it once via
+   `refuse_invalid_inputs` before backend resolution, remote dispatch, or `preprocess`, raising a
+   plain `ValueError` (never wrapped in `NoCompatibleBackendError`, never triggering `cpu_fallback`,
+   and never setting `not_supported_on` in MCP).
+2. **`incompatible_input_reason(inputs, backend, device)`** — backend- or device-specific input
+   rules (e.g. ESMFold2's non-canonical residue refusal on `colabfold:mps`, or `ProtenixConfig`'s
+   2,560-token cap when `PerBackend` defaults an unset `model_name` to `protenix-v2`). Resolution
+   runs it per candidate in step 4: when no backend is named, a refusing candidate is skipped so a
+   compatible backend can still serve the call (`NoCompatibleBackendError` only if all candidates
+   refuse); an explicit backend raises `IncompatibleInputError`. Neither triggers `cpu_fallback`.
 
-Both return a reason or None, and an override chains to `super()` when it has no objection.
+Both hooks return a reason string or `None` and chain to `super()`.
 
-A remote device short-circuits resolution at step 1, so the two remote entry points (the wrapper's
-remote branch and the MCP's `run_tool`) call `refuse_incompatible_inputs(config, inputs, backend,
-device)` themselves, with `container_device(tool_key, device)` as the device, since that is the
-device the container will really bind. A worker does not repeat either check: it runs inside
-`entry_checks_skipped`, as it does for declared outages, because a deterministic refusal raised
-there would come back as an opaque exception and be retried.
+Because remote devices short-circuit resolution at step 1, both remote entry points (the `@tool`
+wrapper's remote branch and MCP `run_tool`) call `refuse_incompatible_inputs(config, inputs,
+backend, container_device(tool_key, device))` directly so the check sees the device the container
+will actually bind. Workers skip both hooks inside `entry_checks_skipped()` (just like outages) so
+a deterministic refusal isn't re-raised inside a container and retried.
 
-### Running a GPU tool on cpu
+### Running GPU tools on CPU
 
-A GPU tool runs on cpu when asked (`device="cpu"`), except a `gpu_only` tool, which raises
-`GpuOnlyError`. A call left on the default falls back to cpu as above, while an explicit device
-fails before any work starts. A `gpu_only` tool never falls back: its default device raises the
-backends' own refusal.
-
-`GPUToolConfig.cpu_warning()` returns the advice logged for a cpu run, or None where cpu is
-reasonable (IgLM, Cherimoya, small ESM2 checkpoints). Each message is logged once per process.
+A GPU tool runs on `cpu` when requested (`device="cpu"`), unless marked `gpu_only=True` (which
+raises `GpuOnlyError` and disables `cpu_fallback`). Override `GPUToolConfig.cpu_warning()` to
+customize the once-per-process CPU notice, or return `None` when CPU performance is acceptable
+(e.g. IgLM, Cherimoya, small ESM2 checkpoints).
 
 ## Folders and environments
 
-Each backend of a toolkit runs from a folder in the toolkit directory. `reference` runs from
-`standalone/`. Another backend runs from `standalone_<backend>/` when the toolkit has one, and from
-`standalone/` otherwise, with the reference worker and env. Every folder works the same way. It holds the backend's worker script (`inference.py` or `run.py`) and its own
-`platforms.yaml`. It either defines its own environment (`setup.sh`, `python_version.txt`,
-`requirements.txt`, `env_vars.txt`, ...) or holds `shared_env.txt` naming a shared env. See
-`notes/tool-environments.md` for the contract.
+Each backend runs from a directory inside the toolkit: `standalone/` for `reference`, and
+`standalone_<backend>/` for any backend needing its own worker or environment. A backend without a
+`standalone_<backend>/` directory uses `standalone/`. Every backend folder follows the same layout:
+a worker script (`inference.py` or `run.py`), an optional `platforms.yaml`, and either its own env
+files (`setup.sh`, `python_version.txt`, `requirements.txt`, `env_vars.txt`, …) or a
+`shared_env.txt`. See `notes/tool-environments.md`.
 
-Names follow the folder:
-
-| Folder | Instance key and own env | Override variable |
+| Folder | Instance key & env name | Override env var |
 |---|---|---|
 | `standalone/` | `<toolkit>` (`<toolkit>_env`) | `PROTO_<TOOLKIT>_STANDALONE_DIR` |
 | `standalone_<backend>/` | `<toolkit>__<backend>` (`<toolkit>__<backend>_env`) | `PROTO_<TOOLKIT>__<BACKEND>_STANDALONE_DIR` |
 
-A shared env keeps the shared env's own name, whichever folder names it. An override builds as
-`<name>__override_<digest>`, and an out-of-tree toolkit appends `__ext_<digest>`, so
-`<toolkit>__<backend>__ext_<digest>`. The double underscore cannot collide with an underscore in a
-toolkit or backend name, because backend names never contain `__`.
+Shared envs keep their own name regardless of folder. Override dirs append `__override_<digest>` and
+out-of-tree toolkits append `__ext_<digest>` (backend names cannot contain `__`, so double
+underscores never collide).
 
-`ToolInstance` takes the backend (`ToolInstance(toolkit, backend=...)`, also on `get`,
-`persist_tool` and `run_in_env`). A backend without its own folder gives the reference instance,
-under the same key. So a toolkit with a `standalone_<backend>/` keeps one worker per folder alive at
-once, and switching backends is a config change. `dispatch` reads the backend from
-`config.backend`, which the wrapper resolves before the tool runs. The pool names its workers per
-folder, and DeviceManager records each worker under its instance's key. An instance passed with
-`instance=`, or cached under the name given to `get(instance_name=...)`, must run the call's
-backend, or the call raises.
+`ToolInstance` accepts `backend=` (also on `get`, `persist_tool`, `run_in_env`, and
+`eject-standalone --backend`). Toolkits with a `standalone_<backend>/` folder keep independent
+workers per backend folder, and passing a cached or explicit `instance=` for the wrong backend
+raises. All backends share `{PROTO_MODEL_CACHE}/{toolkit}/weights/`; backends with incompatible
+weight formats store theirs in a named subfolder (e.g. `{toolkit}/weights/colabfold/`).
 
-`eject-standalone <toolkit> --backend <backend>` copies a backend's folder for an override.
+## The `colabfold` backend
 
-Every backend of a toolkit keeps its weights in the toolkit's folder,
-`{PROTO_MODEL_CACHE}/{toolkit}/weights/`. A backend that cannot read the reference's files keeps
-its own copy in a subfolder named after it, such as `{toolkit}/weights/colabfold/`.
+`colabfold` wraps Sergey Ovchinnikov's native ports: `colabfold-cuda` on NVIDIA GPUs (`cuda`) and
+`colabfold-metal` on Apple silicon (`mps`). Both come from pinned `colabfold-binaries` release
+tarballs installed by the shared `colabfold` env (`release.json` holds checksums; `setup.sh` picks
+`metal` on macOS arm64, `cu128` on `linux-aarch64` and Blackwell GPUs, and `cu126` on other NVIDIA
+GPUs). `hardware_reason` rejects GPUs or drivers below the build's floor.
 
-## The colabfold backend
-
-`colabfold` runs Sergey Ovchinnikov's native ports: colabfold-cuda on NVIDIA GPUs (`cuda`) and
-colabfold-metal on Apple silicon (`mps`). It is one backend with two builds. Both come from pinned
-release tarballs of colabfold-binaries, which the shared `colabfold` env installs. Its `release.json`
-names the release and each tarball's checksum, and `setup.sh` picks the build for the machine: Metal
-on a Mac, `cu128` on `linux-aarch64` and on Blackwell GPUs, and `cu126` on other NVIDIA GPUs.
-`hardware_reason` refuses a GPU below its platform's compute capability floor, or a driver below its
-build's floor.
-
-A toolkit's `standalone_colabfold/` worker folds through `standalone_helpers.colabfold`. The helper
-keeps one `cf-*` server resident a worker, with the model loaded. It keeps every file the ports
-write in `{toolkit}/weights/colabfold/`: the weights, the CCD components (`ccd/`), Metal's kernel
-cache (`cache/`) and the CUDA driver's JIT cache (`cuda-cache/`). Nothing goes under `$HOME`.
+`standalone_colabfold/` workers fold via `standalone_helpers.colabfold`, which keeps one `cf-*`
+server process resident per worker and stores all port files under `{toolkit}/weights/colabfold/`
+(weights, `ccd/`, Metal's `cache/`, and CUDA's `cuda-cache/`), never under `$HOME`.
 
 ## Refusals
 
-Every refusal is a typed `ValueError` from `proto_tools.backends`:
+All backend refusals are picklable `ValueError` subclasses in `proto_tools.backends` carrying
+`tool`, `backend`, and `reason` (formatted as `"<tool>: <reason>"`, with every `reason` naming the
+backend):
 
 | Error | When |
 |---|---|
-| `BackendUnavailableError` | Base class. The tool does not implement the backend, or a remote call names a non-reference one. |
-| `IncompatibleConfigSettingError` | Settings the backend does not implement. `settings` holds the refused field values (one for a marker, several for a combination, none for an override). |
-| `IncompatibleInputError` | The call's inputs carry something the backend does not implement on this device, per `incompatible_input_reason`. |
-| `IncompatibleDeviceError` | The backend does not run on the device's kind. Carries `device`. |
-| `BackendHardwareError` | `hardware_reason` refused this machine. |
-| `NoVisibleDeviceError` | The backend lists the device's kind, but too few of those devices are visible here. Carries `device` and `kinds`. |
-| `GpuOnlyError` | A `gpu_only` tool was asked for cpu. |
-| `NoCompatibleBackendError` | Auto resolution ran out of candidates. `errors` maps each candidate to its refusal. |
+| `BackendUnavailableError` | Base class. Tool doesn't implement the backend, or a remote call requests a non-reference backend. |
+| `IncompatibleConfigSettingError` | Unsupported config setting(s). `settings` holds the offending values (empty for imperative overrides). |
+| `IncompatibleInputError` | Inputs fail `incompatible_input_reason` on this backend/device. |
+| `IncompatibleDeviceError` | Backend doesn't support the requested device kind. Carries `device`. |
+| `BackendHardwareError` | Host failed `hardware_reason`. |
+| `NoVisibleDeviceError` | Backend supports the device kind, but too few devices are visible. Carries `device` and `kinds`. |
+| `GpuOnlyError` | A `gpu_only` tool was asked to run on CPU. |
+| `NoCompatibleBackendError` | Auto resolution exhausted all candidates. `errors` maps each candidate to its refusal. |
 
-All of them carry `tool`, `backend` and `reason`, and survive pickling. Every `reason` names its
-backend, and the message is `"<tool>: <reason>"`. A refusal raised while a
-config is built arrives wrapped in a pydantic `ValidationError`; `find_backend_error(exc)` finds it
-either way, and also along `__cause__`. A test suite run over each backend can turn a hit into a
-skip.
+Refusals raised during config validation arrive wrapped in Pydantic's `ValidationError`. Use
+`find_backend_error(exc)` to unwrap them (it also walks `__cause__`).
 
 ## Adding a backend
 
-1. Register a `BackendSpec`, with a `hardware_reason` for any machine requirement beyond the
-   device kind and any `aliases`, in a module the config imports: `proto_tools/backends/<name>.py`
-   for a backend several toolkits share, or the toolkit's `_backend.py`.
-2. Add it, with the device kinds it runs on, to the `supported_backend_devices` of each config
-   that implements it.
-3. Mark the values it does not implement with `backend_incompatible_values`, and list values it
-   does not implement together in `backend_incompatible_combinations`. A backend- or device-specific
-   rule about the inputs rather than the settings goes in `incompatible_input_reason` (and a
-   universal `(inputs, config)` rule goes in `invalid_input_reason`), never in the tool body, so
-   the whole call is refused before any of the batch is dispatched.
-4. Give each toolkit that implements it a `standalone_<backend>/` folder with its worker, its
-   `platforms.yaml`, and its own env or a `shared_env.txt`. A toolkit that leaves the folder out runs
-   the backend from `standalone/`. `test_backend_folders.py` refuses a folder named for no
-   registered backend. The mock MPS toolkit's `standalone_mock_metal/` is a small example.
+1. Register a `BackendSpec` (with `hardware_reason` and `aliases`) in `proto_tools/backends/<name>.py`
+   for shared backends or `<toolkit>/_backend.py` for single-toolkit ones, imported by the config.
+2. Add the backend and its device kinds to `supported_backend_devices` on each supporting config.
+3. Declare unsupported settings with `backend_incompatible_values` and
+   `backend_incompatible_combinations`. Put backend/device-specific input rules in
+   `incompatible_input_reason` and universal `(inputs, config)` rules in `invalid_input_reason`—never
+   inside the tool body.
+4. Add `standalone_<backend>/` with the worker, `platforms.yaml`, and either env files or
+   `shared_env.txt` (`test_backend_folders.py` rejects folders for unregistered backends). See
+   `tools/testing/mock_mps_tool/standalone_mock_metal/` for a minimal example.

@@ -28,16 +28,12 @@ LOAD_BACKOFF_BASE_S = 2.0
 
 @functools.cache
 def _cuequivariance_available() -> bool:
-    """Check if cuequivariance kernels are installed and loadable, once per worker.
+    """Check once per worker whether ``cuequivariance`` CUDA kernels are installed and loadable.
 
-    ``libcue_ops.so`` needs ``libcublas``, which it finds only through torch: setup.sh's
-    ``sitecustomize.py`` adds ``cuda_env/lib`` to ``os.environ`` after the process has started,
-    where the dynamic loader no longer reads it, and the wheel carries no path to it. So torch is
-    imported first, to load its own ``libcublas``, on a host that has none of its own.
-
-    A missing package means the torch kernel, silently. An installed one that fails to load
-    means a broken env, so it warns, once per worker since the result is cached, and still runs
-    on the torch kernel.
+    Imports ``torch`` first so its bundled ``libcublas`` is already loaded when ``libcue_ops.so``
+    initializes (``sitecustomize.py`` updates ``LD_LIBRARY_PATH`` too late for the dynamic loader).
+    Silently returns False if the package is absent; logs a warning once and falls back to the
+    PyTorch kernel if installed but broken.
     """
     # The cu12 and cu13 distributions both install cuequivariance_ops_torch.
     if importlib.util.find_spec("cuequivariance_ops_torch") is None:
@@ -55,7 +51,7 @@ def _cuequivariance_available() -> bool:
 
 
 def _select_kernel(device: str) -> str:
-    """Return the triangle kernel for ``device``: cuequivariance's CUDA-only one where installed, else torch."""
+    """Select the triangle attention kernel: ``"cuequivariance"`` on CUDA when available, else ``"torch"``."""
     return "cuequivariance" if device.startswith("cuda") and _cuequivariance_available() else "torch"
 
 
@@ -78,9 +74,7 @@ def validate_checkpoint(checkpoint_path: Path) -> bool:
     try:
         import torch
 
-        # Try to load the checkpoint with PyTorch's ZIP reader (PytorchStreamReader)
-        # This catches "failed finding central directory" and other ZIP corruption
-        # that zipfile.testzip() misses
+        # Load via PyTorch's ZIP reader to catch corruption that zipfile.testzip() misses.
         logger.info(f"Validating checkpoint integrity (may take 10-30s): {checkpoint_path.name}")
         torch.load(checkpoint_path, map_location="cpu", weights_only=False)
         logger.info(f"Checkpoint validation passed: {checkpoint_path.name}")
@@ -160,13 +154,13 @@ def cleanup_corrupted_checkpoints(checkpoint_dir: Path) -> None:
 
 @contextmanager
 def checkpoints_ready(checkpoint_dir: Path) -> Iterator[None]:
-    """Lock the checkpoint folder, remove corrupted checkpoints, and hold the lock for the caller's load.
+    """Lock ``checkpoint_dir``, remove corrupted checkpoints, and hold the lock while loading.
 
-    Workers sharing one folder take turns, so cleanup never judges a file another worker is still
-    downloading. Waiters keep waiting while the holder's download grows the folder.
+    Serializes concurrent workers sharing one directory so cleanup never deletes a checkpoint that
+    another worker is still downloading. Waiters stay blocked while the directory grows.
 
     Args:
-        checkpoint_dir: Directory containing checkpoint files
+        checkpoint_dir (Path): Directory containing checkpoint files.
     """
     with file_lock(checkpoint_dir / ".checkpoints.lock", progress=checkpoint_dir):
         cleanup_corrupted_checkpoints(checkpoint_dir)
@@ -327,9 +321,8 @@ class ProtenixModel:
         try:
             self._msa_rows_sent = _msa_rows_sent_by_job(input_json_path, chain_ids) if use_msa else {}
             self._msa_chain_ids = chain_ids or {}
-            # proto-tools writes every chain's MSA path; use_msa=False here only stops Protenix
-            # from searching its own server (which would overwrite them). The runner, built with
-            # use_msa above, still featurizes the supplied MSAs.
+            # use_msa=False here only disables Protenix's online MSA search; the runner still
+            # featurizes the local MSA paths we wrote.
             processed_json = preprocess_input(
                 input_json=input_json_path,
                 out_dir=output_dir,

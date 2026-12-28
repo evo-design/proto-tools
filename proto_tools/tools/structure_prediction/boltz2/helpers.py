@@ -51,15 +51,16 @@ def write_msa_csv(aligned_sequences: list[Any], csv_path: str, keys: list[int]) 
 
 @dataclass(frozen=True)
 class Boltz2ChainRows:
-    """The MSA rows Boltz-2 is given for one protein chain, whichever backend folds it.
+    """Per-chain MSA rows prepared for Boltz-2, shared across both backends.
 
     Attributes:
-        chain (ChainMSAs): The chain and its alignments.
-        base (list[str]): The chain's base rows, query first: row-aligned across chains when ``pairs``.
-            An all-gap row holds the place of a paired row this chain has no partner in. Boltz-2 is
-            not given it, so that row pairs only the chains that have it.
-        depth (list[str]): Unpaired homolog rows beneath the base: no query, no row already in ``base``.
-        pairs (bool): Whether row ``i`` of ``base`` pairs with row ``i`` of the other chains' bases.
+        chain (ChainMSAs): Chain metadata and input alignments.
+        base (list[str]): Primary alignment rows starting with the query (row-aligned across chains
+            when ``pairs`` is True). All-gap placeholders mark paired rows where this chain has no
+            partner and are omitted when writing CSVs.
+        depth (list[str]): Additional unpaired homolog rows appended below ``base`` (excluding the
+            query and any rows already in ``base``).
+        pairs (bool): Whether rows of ``base`` pair positionally across chains.
     """
 
     chain: ChainMSAs
@@ -69,25 +70,24 @@ class Boltz2ChainRows:
 
     @property
     def sent(self) -> SentMSA:
-        """What the chain is sent, for the conditioning report."""
+        """Summarize the rows sent for this chain for the MSA conditioning report."""
         rows = sum(1 for row in self.base if row.strip("-"))
         return SentMSA(rows=rows, unpaired_rows=len(self.depth), paired=self.pairs)
 
 
 def boltz2_chain_rows(sp_complex: Complex, complex_msas: "ComplexMSAs | None") -> list[Boltz2ChainRows]:
-    """Choose each protein chain's MSA rows for Boltz-2.
+    """Select base and depth MSA rows for each protein chain in ``sp_complex``.
 
-    Rows follow the bundle. A paired bundle's row-aligned rows pair by position, and an unpaired
-    bundle's rows never pair. The deep per-chain unpaired MSA, when present, is added as depth
-    beneath them. A chain with only unpaired rows has them as its base, so it never pairs. A chain
-    without any alignment is left out and folds from its query alone.
+    Paired bundles pair positionally; unpaired bundles and chains with only unpaired alignments
+    never pair. Deep per-chain unpaired MSAs are appended as depth rows below the base alignment.
+    Chains without alignments are omitted and fold from their query alone.
 
     Args:
-        sp_complex (Complex): The complex.
-        complex_msas (ComplexMSAs | None): Its MSAs, or None for single-sequence folding.
+        sp_complex (Complex): Target complex.
+        complex_msas (ComplexMSAs | None): Pre-computed MSAs, or None for single-sequence folding.
 
     Returns:
-        list[Boltz2ChainRows]: One entry per protein chain with rows, in chain order.
+        list[Boltz2ChainRows]: One entry per protein chain that has an alignment, in chain order.
     """
     if complex_msas is None:
         return []
@@ -113,18 +113,16 @@ def build_chain_msa_paths(
     temp_dir: str,
     verbose: int = 0,
 ) -> tuple[dict[str, str], dict[int, SentMSA]]:
-    """Map each protein chain ID to its MSA CSV, one sha256-named file per unique sequence.
+    """Write per-chain Boltz-2 MSA CSVs (one SHA-256-named file per unique sequence).
 
-    boltz requires identical chains to share a single MSA file. Boltz reads the CSV ``key``
-    column as taxonomy and pairs rows sharing a key across chains, so keys follow
-    :func:`boltz2_chain_rows`: paired base rows get ``key=<row_idx>``, which pairs them by
-    position, and every other row gets ``key=-1``. The query gets ``-1`` in both cases: boltz
-    always places it first, and a key would only add a duplicate query row. A chain's all-gap base
-    rows are left out, as Boltz-2's own MSA step leaves them out.
+    Boltz requires identical chains to share one CSV and pairs rows sharing a ``key`` value across
+    chains. Paired base rows from :func:`boltz2_chain_rows` receive ``key=<row_idx>``, while the
+    query row and all unpaired/depth rows receive ``key=-1`` (Boltz always prepends the query).
+    All-gap placeholder rows are dropped.
 
     Returns:
-        tuple[dict[str, str], dict[int, SentMSA]]: Chain ID to CSV path, and the rows written
-            per protein chain index. Chains without any alignment get no CSV.
+        tuple[dict[str, str], dict[int, SentMSA]]: Mapping of chain ID to CSV path, and
+            :class:`SentMSA` records per protein chain index. Chains without alignments are omitted.
     """
     chain_msa_paths: dict[str, str] = {}
     sent: dict[int, SentMSA] = {}

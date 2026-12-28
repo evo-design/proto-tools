@@ -1,4 +1,4 @@
-"""Mol-1 on the colabfold backend: folds the host's job with ``cf-af3 --model=mol1``."""
+"""Mol-1 colabfold worker using ``cf-af3 --model=mol1``."""
 
 import json
 import sys
@@ -16,12 +16,11 @@ _MSA_ROWS = 1024
 
 
 def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
-    """Fold one job on the resident ``cf-af3`` server, with the host's Mol-1 settings as ``cf-af3`` flags.
+    """Fold a job on the resident ``cf-af3`` server with explicit Mol-1 settings.
 
-    Every setting is passed, never left to ``cf-af3``'s default, so each means what it means on the
-    reference backend. The sampler is Mol-1's own (Euler steps on the Karras schedule, step scale
-    1.5), where ``cf-af3`` defaults to another. ``cf-af3`` counts recycles after the first trunk
-    pass, Mol-1 counts every pass. Each pass draws a random number of MSA rows, as Mol-1 does.
+    Passes every sampling flag explicitly (Euler steps on the Karras schedule, step scale 1.5) to
+    match the reference Mol-1 backend. ``--recycles`` is ``num_cycles - 1`` because ``cf-af3``
+    counts recycles after the first trunk pass whereas Mol-1 counts total passes.
     """
     flags = [
         f"--seed={input_dict['seed']}",

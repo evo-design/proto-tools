@@ -271,7 +271,7 @@ class Chai1Config(MSAStructurePredictionConfig):
     )
 
     def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
-        """Refuse a per-recycle MSA subsample, which ``cf-af3`` never draws for Chai-1."""
+        """Reject ``recycle_msa_subsample > 0`` on ``colabfold``, which does not subsample MSAs per recycle."""
         if backend == COLABFOLD and self.recycle_msa_subsample > 0:
             return (
                 f"recycle_msa_subsample={self.recycle_msa_subsample} is not implemented for backend "
@@ -525,14 +525,15 @@ def run_chai1_on_complex(
 
 @dataclass(frozen=True)
 class Chai1ChainMSA:
-    """The MSA rows one protein chain is given, as chai-lab's ``.aligned.pqt`` holds them.
+    """Per-chain MSA rows prepared for Chai-1 (matching chai-lab's ``.aligned.pqt`` layout).
 
     Attributes:
-        sequence_hash (str): The chain's sequence hash, which names its ``.aligned.pqt``.
-        rows (list[str]): The rows, query first: the base alignment, then the unpaired depth.
-        ids (list[str]): Each row's identifier.
-        paired_rows (int): Leading rows that pair across chains by index; 0 when none pair.
-        sent (SentMSA): What the chain was sent.
+        sequence_hash (str): Hash of the chain sequence used to name its ``.aligned.pqt`` file.
+        rows (list[str]): Alignment rows starting with the query (base alignment followed by
+            unpaired depth rows).
+        ids (list[str]): Row identifiers parallel to ``rows``.
+        paired_rows (int): Number of leading rows paired positionally across chains (0 if unpaired).
+        sent (SentMSA): Conditioning summary for the rows sent.
     """
 
     sequence_hash: str
@@ -543,17 +544,17 @@ class Chai1ChainMSA:
 
 
 def chai1_chain_msas(comp: Complex, complex_msas: Any) -> dict[int, Chai1ChainMSA]:
-    """Return the rows each protein chain is given, keyed by chain index. Both backends send these.
+    """Build per-chain Chai-1 MSAs shared across both backends, keyed by chain index.
 
-    Chai-1 reads one alignment per distinct sequence, so identical chains share the last such
-    chain's rows. A chain with no rows and no identical chain that has them is left out.
+    Chai-1 keys alignments by sequence hash, so identical chains share one entry. Chains with no
+    alignment (and no identical partner carrying one) are omitted.
 
     Args:
-        comp (Complex): The complex to fold.
+        comp (Complex): Target complex.
         complex_msas (Any): Pre-computed ``ComplexMSAs`` for this complex, or None.
 
     Returns:
-        dict[int, Chai1ChainMSA]: Each protein chain's rows that has any.
+        dict[int, Chai1ChainMSA]: Per-chain alignments for chains that have rows.
     """
     bundle_paired = complex_msas is not None and complex_msas.paired
     by_hash: dict[str, Chai1ChainMSA] = {}
@@ -577,12 +578,10 @@ def chai1_chain_msas(comp: Complex, complex_msas: Any) -> dict[int, Chai1ChainMS
 
 
 def _report_unpaired_blocks(comp: Complex, chain_msas: dict[int, Chai1ChainMSA]) -> dict[int, Chai1ChainMSA]:
-    """Mark every chain unpaired when one with homologs has no paired rows, and warn which chains lost pairing.
+    """Mark all chains unpaired (and warn) if any chain with homologs lacks pairing keys.
 
-    chai-lab pairs a key only when every chain with an MSA has it, so a chain sent rows without
-    pairing keys leaves its key step pairing nothing. The keyed chains' rows still sit in file
-    order, so they may line up by position anyway; the report calls them unpaired because no row
-    is matched across chains.
+    chai-lab only pairs rows when every chain carrying an MSA has pairing keys; if one chain has
+    only unpaired homologs, key-based pairing is disabled for the whole complex.
     """
     sent = {index: msa.sent for index, msa in chain_msas.items()}
     unpaired_only = [index for index, record in sent.items() if has_homolog_rows(record) and not record.paired]
@@ -609,21 +608,20 @@ def _report_unpaired_blocks(comp: Complex, chain_msas: dict[int, Chai1ChainMSA])
 def colabfold_chai1_job(
     comp: Complex, complex_msas: Any, name: str, seeds: list[int]
 ) -> tuple[AF3JobJSON, dict[int, SentMSA]]:
-    """Build the ``cf-af3`` job for one complex, with the rows the reference's ``.aligned.pqt`` files hold.
+    """Build a ``cf-af3`` job matching the inputs sent to the reference Chai-1 backend.
 
-    A chain that pairs sends its keyed rows as paired and its depth beneath the query as unpaired;
-    ``cf-af3`` then keys the paired rows by index, as the reference does. Every other row is tagged
-    UniRef90, as the reference tags it. Ligands go by SMILES, as chai-lab builds every ligand, and a
-    glycan becomes a ligand of its sugars bonded as chai-lab bonds them.
+    Paired chains send their keyed rows in the paired slot and unpaired depth rows beneath the
+    query, tagged with ``UniRef`` headers. Ligands are emitted as SMILES and glycans are expanded
+    into CCD sugar lists with explicit glycosidic bonds.
 
     Args:
-        comp (Complex): The complex to fold.
+        comp (Complex): Target complex.
         complex_msas (Any): Pre-computed ``ComplexMSAs`` for this complex, or None.
-        name (str): The job's name.
+        name (str): Job name.
         seeds (list[int]): ``modelSeeds``, one per trunk sample.
 
     Returns:
-        tuple[AF3JobJSON, dict[int, SentMSA]]: The job, and what each protein chain was sent.
+        tuple[AF3JobJSON, dict[int, SentMSA]]: The job dict and rows sent per protein chain index.
     """
     chain_msas = chai1_chain_msas(comp, complex_msas)
     inline = {
@@ -661,11 +659,11 @@ _MAX_CLASH_RATIO = 0.5
 
 
 def _chai1_structure_scores(cif: str) -> tuple[float, bool]:
-    """Return chai-lab's pLDDT (0 to 1) and inter-chain clash flag for a predicted structure.
+    """Compute chai-lab's token-level mean pLDDT (0-1) and inter-chain clash flag from an mmCIF string.
 
-    The pLDDT is a mean over tokens of each token's atom mean, where an amino acid is one token and
-    every other atom its own. The clash flag is chai-lab's: two polymer chains clash with 100 or more
-    atom pairs closer than 1.1 Angstrom, or as many as half of either chain's atoms.
+    Each amino acid residue counts as one token (mean of its atom B-factors) and every other atom
+    is its own token. Two polymer chains clash if at least 100 atom pairs are closer than 1.1 Å,
+    or if clashing pairs reach half of either chain's atoms.
     """
     import gemmi
 
@@ -705,7 +703,7 @@ def _chai1_structure_scores(cif: str) -> tuple[float, bool]:
 
 
 def _colabfold_sample_metrics(sample: dict[str, Any], include_pae_matrix: bool) -> dict[str, Any]:
-    """Return Chai-1's metrics for one ``cf-af3`` sample, with chai-lab's pLDDT, clash test and score."""
+    """Compute Chai-1 metrics (pLDDT, clash flag, and ranking score) for one ``cf-af3`` sample."""
     summary, pae = sample["summary"], sample["confidences"]["pae"]
     avg_plddt, clash = _chai1_structure_scores(sample["structure"])
     ptm, iptm = float(summary["ptm"]), float(summary.get("iptm") or 0.0)  # chai-lab's ipTM is 0 for one chain
@@ -722,10 +720,9 @@ def _colabfold_sample_metrics(sample: dict[str, Any], include_pae_matrix: bool) 
 
 
 def _run_on_colabfold(config: Chai1Config, comp: Complex, complex_msas: Any, instance: Any, seed: int) -> Structure:
-    """Fold one complex with ``cf-af3 --model=chai1`` and report Chai-1's metrics.
+    """Fold one complex via ``cf-af3 --model=chai1`` and return the top-ranked :class:`Structure`.
 
-    Each trunk sample is a seed, ``seed + i``, as chai-lab seeds its trunk samples. The worker
-    turns the settings sent here into ``cf-af3`` flags.
+    Assigns sequential seeds ``seed + i`` across ``num_trunk_samples`` to match chai-lab.
     """
     seeds = [seed + index for index in range(config.num_trunk_samples)]
     job, msa_sent = colabfold_chai1_job(comp, complex_msas, "complex", seeds)

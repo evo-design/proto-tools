@@ -1,7 +1,6 @@
-"""proto_tools/tools/structure_prediction/opendde/helpers.py.
+"""Shared helpers for OpenDDE structure prediction.
 
-Shared helpers for OpenDDE structure prediction: build the OpenDDE inference
-JSON job dict from a complex's chains, choose each chain's MSA rows, and fold on the colabfold backend.
+Builds OpenDDE inference JSON jobs, selects per-chain MSAs, and dispatches folds on ``colabfold``.
 """
 
 import os
@@ -43,15 +42,15 @@ def _ccd_code(code: str) -> str:
 
 @dataclass(frozen=True)
 class OpenDDEChainMSA:
-    """The alignment rows OpenDDE is given for one protein chain.
+    """Per-chain MSA rows prepared for OpenDDE.
 
     Attributes:
-        chain_id (str): The chain's ID in the job.
-        index (int): The chain's index in the complex.
-        sequence (str): The chain's sequence.
-        unpaired (MSA | None): Its unpaired rows, or None when it has none and gets its query alone.
-        paired (MSA | None): Its rows aligned by row across chains, or None when the MSAs are not paired.
-        sent (SentMSA): The rows sent, for the MSA report.
+        chain_id (str): Chain ID in the inference job.
+        index (int): Chain index in the complex.
+        sequence (str): Chain amino acid sequence.
+        unpaired (MSA | None): Unpaired alignment rows, or None for query-only folding.
+        paired (MSA | None): Row-aligned paired alignment, or None when unpaired.
+        sent (SentMSA): Conditioning summary for the rows sent.
     """
 
     chain_id: str
@@ -63,18 +62,17 @@ class OpenDDEChainMSA:
 
 
 def opendde_chain_msas(sp_complex: Complex, complex_msas: ComplexMSAs) -> list[OpenDDEChainMSA]:
-    """Return each protein chain's rows for OpenDDE's unpaired and paired MSA slots.
+    """Select unpaired and paired MSAs for each protein chain in ``sp_complex``.
 
-    - Unpaired: the chain's deep unpaired MSA, else its primary one. Chains with the same sequence
-      share the first one's rows. A chain with no rows gets its query alone.
-    - Paired: when the supplied MSAs are paired, the chain's primary MSA, which is aligned by row
-      across chains. OpenDDE also merges these rows into the unpaired ones (``msa_pair_as_unpair``,
-      on by default), so they are always sent; they pair across chains only as
-      ``af3_style_pairing`` says.
+    - Unpaired: uses the chain's deep unpaired MSA if available, otherwise its primary MSA
+      (identical sequences share the first chain's rows; chains without alignments stay query-only).
+    - Paired: for paired bundles, sends each chain's primary MSA. OpenDDE also merges paired rows
+      into the unpaired stack (``msa_pair_as_unpair``), and pairs across chains according to
+      ``af3_style_pairing``.
 
     Args:
-        sp_complex (Complex): Complex whose protein chains are being aligned.
-        complex_msas (ComplexMSAs): Per-chain MSAs keyed by chain index.
+        sp_complex (Complex): Target complex.
+        complex_msas (ComplexMSAs): Per-chain MSA bundle.
 
     Returns:
         list[OpenDDEChainMSA]: One entry per protein chain, in chain order.
@@ -174,16 +172,16 @@ def build_chain_msa_paths(
 def colabfold_opendde_job(
     sp_complex: Complex, complex_msas: "ComplexMSAs | None", name: str, seed: int
 ) -> tuple[AF3JobJSON, dict[int, SentMSA]]:
-    """Build the ``cf-af3`` job for a complex, with the rows the reference is written inline.
+    """Build a ``cf-af3`` job with inline MSAs matching the reference OpenDDE backend.
 
     Args:
-        sp_complex (Complex): The complex to fold.
-        complex_msas (ComplexMSAs | None): Per-chain MSAs for this complex.
-        name (str): The job's name.
-        seed (int): The job's seed.
+        sp_complex (Complex): Target complex.
+        complex_msas (ComplexMSAs | None): Per-chain MSAs, if any.
+        name (str): Job name.
+        seed (int): Random seed.
 
     Returns:
-        tuple[AF3JobJSON, dict[int, SentMSA]]: The job, and the rows sent per protein chain index.
+        tuple[AF3JobJSON, dict[int, SentMSA]]: Job dict and rows sent per protein chain index.
     """
     chains = opendde_chain_msas(sp_complex, complex_msas) if complex_msas is not None else []
     msas = {
@@ -204,21 +202,21 @@ def fold_on_colabfold(
     seed: int,
     instance: Any,
 ) -> tuple[str, dict[str, Any], dict[int, SentMSA]]:
-    """Fold one complex on the ``colabfold`` backend and read back OpenDDE's metrics.
+    """Fold one complex on ``colabfold`` and return ``(cif, metrics, sent_msas)``.
 
-    The chains get the rows the reference is written (:func:`opendde_chain_msas`), inline in the
-    job. The toolkit's worker turns the settings sent here into ``cf-af3`` flags.
+    Sends the same per-chain MSAs as the reference backend (:func:`opendde_chain_msas`), inlined in
+    the job JSON.
 
     Args:
-        toolkit (str): The toolkit whose ``colabfold`` worker folds the job.
-        config (Any): The toolkit's config.
-        sp_complex (Complex): The complex to fold.
-        complex_msas (ComplexMSAs | None): Per-chain MSAs for this complex.
-        seed (int): The complex's seed.
+        toolkit (str): Toolkit name (``"opendde"`` or ``"opendde_v2"``).
+        config (Any): Toolkit config.
+        sp_complex (Complex): Target complex.
+        complex_msas (ComplexMSAs | None): Per-chain MSAs, if any.
+        seed (int): Random seed.
         instance (Any): Optional ToolInstance for persistent execution.
 
     Returns:
-        tuple[str, dict[str, Any], dict[int, SentMSA]]: The best sample's mmCIF, its metrics, and the
+        tuple[str, dict[str, Any], dict[int, SentMSA]]: Best sample's mmCIF, metrics dict, and
             rows sent per protein chain index.
     """
     job, sent = colabfold_opendde_job(sp_complex, complex_msas, toolkit, seed)

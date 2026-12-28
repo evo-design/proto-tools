@@ -152,10 +152,9 @@ class AlphaFold2Config(MSAStructurePredictionConfig):
             Higher values can improve accuracy at the cost of computation time.
             Range: 0 or greater. Default: 3.
 
-        active_models (list[int]): Which of AlphaFold2's 5 independently trained
-            parameter sets to fold, each 1 to 5 and each named at most once.
-            Every listed set is folded and the best-ranked fold is returned,
-            ranked as ColabFold ranks its own five. Default: ``[1]``.
+        active_models (list[int]): AlphaFold2 parameter sets to fold (distinct
+            integers in 1..5). Every listed set is folded and the highest-ranked
+            structure is returned, using ColabFold's ranking rule. Default: ``[1]``.
 
         use_msa (bool): Whether to generate and use Multiple Sequence Alignments (MSAs)
             for protein chains using MMseqs2 homology search. Supplied MSAs are always
@@ -196,7 +195,7 @@ class AlphaFold2Config(MSAStructurePredictionConfig):
     @field_validator("active_models")
     @classmethod
     def _validate_active_models(cls, value: list[int]) -> list[int]:
-        """Require a non-empty set of distinct parameter sets, each one of AlphaFold2's five."""
+        """Ensure ``active_models`` is a non-empty list of unique indices in 1..5."""
         if not value:
             raise ValueError("active_models needs at least one parameter set, e.g. [1].")
         if len(set(value)) != len(value):
@@ -210,20 +209,20 @@ class AlphaFold2Config(MSAStructurePredictionConfig):
 # Tool Implementation
 # ============================================================================
 def ranking_score(plddt: float, ptm: float, iptm: float | None, num_chains: int) -> float:
-    """Return ColabFold's ``rank_by="auto"`` score, which decides which parameter set's fold is kept.
+    """Compute ColabFold's ``rank_by="auto"`` ranking score for selecting the best model.
 
-    ColabFold folds every parameter set and keeps the best rather than averaging across them
-    (``colabfold/batch.py``, and its ``alphafold/common/confidence.py`` ``ranking_confidence``):
-    ``0.8 * ipTM + 0.2 * pTM`` for a complex, mean pLDDT for a single chain.
+    Returns ``0.8 * ipTM + 0.2 * pTM`` for multi-chain complexes (when ``iptm`` is present) and
+    mean pLDDT for monomers, matching ``colabfold/batch.py`` and AlphaFold's
+    ``ranking_confidence``.
 
     Args:
-        plddt (float): The fold's mean pLDDT.
-        ptm (float): Its pTM.
-        iptm (float | None): Its ipTM, which only a complex has.
-        num_chains (int): Chains in the complex, which picks the metric as ``is_complex`` does.
+        plddt (float): Mean pLDDT of the predicted fold.
+        ptm (float): Predicted TM-score.
+        iptm (float | None): Interface pTM (present for multi-chain complexes).
+        num_chains (int): Number of chains in the target complex.
 
     Returns:
-        float: The score, comparable only against other folds of the same complex.
+        float: Scalar ranking score comparable across folds of the same complex.
     """
     if num_chains > 1 and iptm is not None:
         return 0.8 * float(iptm) + 0.2 * float(ptm)
@@ -475,7 +474,7 @@ def run_alphafold2(
 
 
 def _colabfold_slots(job: dict[str, Any], sp_complex: Complex, complex_msas: ComplexMSAs | None) -> list[AF3MSASlot]:
-    """The unpaired and paired rows each protein chain of ``job`` receives."""
+    """Build per-chain MSA slots (unpaired and paired rows) for ``job``."""
     return af3_msa_slots(
         job,
         sp_complex,
@@ -490,20 +489,19 @@ def _colabfold_slots(job: dict[str, Any], sp_complex: Complex, complex_msas: Com
 def _colabfold_chain_a3ms(
     slots: list[AF3MSASlot], sp_complex: Complex
 ) -> tuple[list[str], list[str], dict[int, SentMSA]]:
-    """Each chain copy's unpaired and paired A3M text, for ``cf-af2``'s ``--a3m`` and ``--paired-a3m``.
+    """Build per-chain unpaired and paired A3M strings for ``cf-af2``'s ``--a3m`` and ``--paired-a3m``.
 
-    ``cf-af2`` wants one path per chain copy, so a chain the bundle gives no rows takes its own query
-    alone, and a homo-oligomer's copies repeat chain 0's alignment as ColabDesign tiles it. The rows'
-    headers are row numbers, so the port pairs the chains by position rather than by species.
+    ``cf-af2`` expects one file per chain copy: chains without MSAs receive only their query
+    sequence, and homo-oligomer copies repeat chain 0's alignment (matching ColabDesign tiling).
+    Row headers are numeric indices so pairing is positional rather than species-based.
 
     Args:
-        slots (list[AF3MSASlot]): The rows each protein chain receives.
-        sp_complex (Complex): The complex being folded.
+        slots (list[AF3MSASlot]): Per-chain MSA slots.
+        sp_complex (Complex): Complex being folded.
 
     Returns:
-        tuple[list[str], list[str], dict[int, SentMSA]]: The unpaired and the paired text per
-            chain, in chain order, and the rows each chain was written, keyed by chain index. The
-            paired list is empty when nothing in the complex pairs.
+        tuple[list[str], list[str], dict[int, SentMSA]]: ``(unpaired_a3ms, paired_a3ms, sent_by_chain)``
+            in chain order. ``paired_a3ms`` is empty when no chains are paired.
     """
     by_index = {slot.chain_index: slot for slot in slots}
     # AlphaFold2Input supports protein chains alone, so every chain carries a sequence.
@@ -537,12 +535,10 @@ def _run_on_colabfold(
     instance: Any,
     seed: int,
 ) -> Structure:
-    """Fold one complex with ``cf-af2`` and report AlphaFold2's metrics.
+    """Fold one complex via ``cf-af2`` and convert its best-ranked model to a :class:`Structure`.
 
-    The chains get the same rows the reference is written, in files rather than in the job, since
-    ``cf-af2`` refuses a job carrying its own alignments. The port then stacks them as
-    AlphaFold-Multimer does, where the reference hand-builds a block-diagonal stack: the same rows
-    in, a different layout.
+    Passes the same MSA rows as the reference backend via separate A3M files because ``cf-af2``
+    rejects inline alignments in the job JSON.
     """
     job = colabfold_job(sp_complex, "alphafold2", [seed], {})
     slots = _colabfold_slots(job, sp_complex, complex_msas)

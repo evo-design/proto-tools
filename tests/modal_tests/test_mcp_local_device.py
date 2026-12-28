@@ -109,8 +109,7 @@ def test_an_undeployed_in_process_tool_is_flagged_as_running_here() -> None:
 
 
 # ── Which device a call answered here gets (#342) ──────────────────────────────
-# run_tool hands the registry the caller's device or the tool's default; the registry resolves
-# "gpu", so a direct call and an MCP call share one rule (see test_backend_config).
+# run_tool delegates device resolution to the registry so MCP and direct calls share one rule.
 
 _GPU_TOOL = "progen3-score"  # GPU-only in practice; its config defaults to gpu
 _LOCAL_ONLY_GPU_TOOL = "deeppbs-specificity"

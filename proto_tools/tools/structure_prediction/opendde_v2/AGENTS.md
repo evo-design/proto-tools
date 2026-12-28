@@ -9,14 +9,14 @@ These apply to every OpenDDE-v2 tool in this toolkit (`opendde-v2-prediction`).
 - **The model stays loaded between predictions.** The worker builds OpenDDE's inference runner once and reuses it for every complex and call; it reloads only when the checkpoint, a sampling setting (`num_samples`, `num_steps`, `num_cycles`) or the device changes.
 - **Triangle kernels use cuEquivariance; OpenDDE-Kernel is not installed.** On Linux x86_64 the environment installs cuEquivariance 0.13 CUDA 12 builds, which OpenDDE's triangle attention and multiplication pick up automatically. The optional [OpenDDE-Kernel](https://github.com/aurekaresearch/OpenDDE-Kernel) acceleration targets CUDA 13 and is not included, so inference runs the standard OpenDDE path.
 - **Predictions are stochastic.** Structures come from a diffusion process, so repeated runs vary unless sampling is seeded.
-- **Also runs on the `colabfold` backend.** It is a native port of OpenDDE-v2, on NVIDIA GPUs and on Apple silicon (`mps`). A default call takes it on a Mac, where the reference does not run. On Linux the reference stays the default; set `backend="colabfold"` to use the port. Every setting means what it means on the reference: the worker passes each one to `cf-af3`, including OpenDDE's own sampler and MSA draw, and the chains get the same MSA rows. The port downloads its own copy of the weights on first use. It runs the `opendde_v2` weights only.
+- **Also supports the `colabfold` backend** (`cf-af3`), a native CUDA/Metal port for NVIDIA GPUs and Apple silicon (`mps`). It is the default on Apple silicon; pass `backend="colabfold"` on Linux to opt in. On first use it downloads its own copy of the `opendde_v2` weights. See **Backend Differences** below.
 
 ## Backend Differences
 
-Known differences of the `colabfold` backend, tracked as they are found.
+Known differences when running on the `colabfold` backend:
 
-- **One checkpoint.** Only `opendde_v2` runs; `opendde_v2_co` and a custom checkpoint path are refused.
-- **Its own copy of the weights.** It does not read the reference's files. Its copy and its caches go in `colabfold/` under the toolkit's weights directory, which must be writable.
+- **Single checkpoint.** Only `opendde_v2` is supported; `opendde_v2_co` and custom checkpoint paths are rejected.
+- **Separate weight cache.** Stores its own weights and caches in `colabfold/` under the toolkit's weights directory (must be writable).
 
 ## Tools
 

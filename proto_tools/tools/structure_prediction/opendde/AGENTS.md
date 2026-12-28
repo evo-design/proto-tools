@@ -9,16 +9,15 @@ These apply to every OpenDDE tool in this toolkit (`opendde-prediction`).
 - **Open AlphaFold3-style co-folding model.** OpenDDE releases both code and weights under Apache-2.0 for academic and commercial use, and follows the AlphaFold3 diffusion architecture like Boltz-2 and Protenix. Its `opendde_abag` checkpoint additionally specializes in antibody-antigen complexes.
 - **Predictions are stochastic.** Structures come from a diffusion process, so repeated runs vary unless sampling is seeded.
 - **Early preview upstream.** Checkpoints and interfaces may change, so pin the version you validate against.
-- **Also runs on the `colabfold` backend.** It is a native port of OpenDDE, on NVIDIA GPUs and on Apple silicon (`mps`). A default call takes it on a Mac, where the reference does not run. On Linux the reference stays the default; set `backend="colabfold"` to use the port. Every setting means what it means on the reference: the worker passes each one to `cf-af3`, including OpenDDE's own sampler and MSA draw, and the chains get the same MSA rows. The port downloads its own copy of the weights on first use. It runs the `opendde_v1` weights only, and refuses `use_template`, `use_rna_msa` and `atom_confidence=False`.
+- **Also supports the `colabfold` backend** (`cf-af3`), a native CUDA/Metal port for NVIDIA GPUs and Apple silicon (`mps`). It is the default on Apple silicon; pass `backend="colabfold"` on Linux to opt in. On first use it downloads its own copy of the `opendde_v1` weights. See **Backend Differences** below.
 
 ## Backend Differences
 
-Known differences of the `colabfold` backend, tracked as they are found.
+Known differences when running on the `colabfold` backend:
 
-- **One checkpoint.** Only `opendde_v1` runs; `opendde_abag` and a custom checkpoint path are refused.
-- **No template or RNA MSA pipeline.** `use_template=True` and `use_rna_msa=True` are refused.
-- **Per-atom confidence is always written.** `atom_confidence=False` is refused.
-- **Its own copy of the weights.** It does not read the reference's files. Its copy and its caches go in `colabfold/` under the toolkit's weights directory, which must be writable.
+- **Single checkpoint.** Only `opendde_v1` is supported; `opendde_abag` and custom checkpoint paths are rejected.
+- **Unsupported settings.** `use_template=True`, `use_rna_msa=True`, and `atom_confidence=False` are rejected.
+- **Separate weight cache.** Stores its own weights and caches in `colabfold/` under the toolkit's weights directory (must be writable).
 
 ## Tools
 

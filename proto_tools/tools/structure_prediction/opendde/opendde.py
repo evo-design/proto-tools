@@ -261,7 +261,7 @@ class OpenDDEConfig(MSAStructurePredictionConfig):
     )
 
     def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
-        """Refuse any checkpoint but ``opendde_v1``, the one ``cf-af3`` ships a port of."""
+        """Reject checkpoints other than ``opendde_v1`` on ``colabfold``."""
         if backend == COLABFOLD and self.model_checkpoint != "opendde_v1":
             return (
                 f"model_checkpoint={self.model_checkpoint!r} is not implemented for backend 'colabfold', "
@@ -391,7 +391,7 @@ def _fold_on_reference(
     seed: int,
     dispatch_idx: int,
 ) -> tuple[str, dict[str, Any], dict[int, SentMSA]]:
-    """Fold one complex with OpenDDE's own package; returns the best sample's mmCIF, its metrics and the rows sent."""
+    """Fold one complex on the reference OpenDDE backend and return ``(cif, metrics, sent_msas)``."""
     if config.verbose:
         logger.info("Using local GPU for OpenDDE structure prediction...")
 

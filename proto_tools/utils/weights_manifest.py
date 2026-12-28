@@ -11,8 +11,8 @@ overrides), together with the settings that located them. ``weights_problem`` co
 record with the files on disk. If any are missing, ``ToolInstance`` rebuilds
 the environment, running ``setup.sh`` again to download them.
 
-A setup that resolves no weights folder records none, and is never run again for its weights: its
-workers fetch their own, wherever the settings point at the time.
+If ``setup.sh`` does not resolve any weights folder, no manifest entry is recorded and setup is not
+re-run for missing weights; workers fetch their own weights dynamically using the active settings.
 
 Only setup's folders are recorded. Workers fetch runtime downloads
 again if needed, including Hugging Face and torch caches and files fetched by

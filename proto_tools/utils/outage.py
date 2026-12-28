@@ -1,12 +1,11 @@
 """proto_tools/utils/outage.py.
 
-Declare when a tool, or one of its modes, is unavailable because an upstream
-service is down or has restricted access. A matching call is refused
-before dispatch with :class:`OutageError`, raised the way a validation error is.
+Declare upstream service outages for a tool or a specific mode of it. Matching calls fail before
+dispatch with :class:`OutageError`.
 
-The check belongs to the entry point (the caller's wrapper, the MCP, the hosted API). A Modal
-container skips it (:func:`~proto_tools.utils.entry_checks.entry_checks_skipped`): it cannot see the
-caller's override, and an exception raised there would hide the outage details and trigger retries.
+Checks run at entry points (the ``@tool`` wrapper, MCP, hosted API) and are skipped inside Modal
+workers via :func:`~proto_tools.utils.entry_checks.entry_checks_skipped` so containers don't drop
+caller overrides or trigger retries on deterministic refusals.
 """
 
 from __future__ import annotations
@@ -115,20 +114,19 @@ def _reaches(tool_key: str, outage: Outage, inputs: Any, config: Any) -> bool:
 
 
 def active_outage(tool_key: str, outages: Iterable[Outage], inputs: Any, config: Any) -> Outage | None:
-    """Return the first outage this call matches, or ``None``.
+    """Return the first declared outage matching this call, or ``None``.
 
-    With ``PROTO_IGNORE_OUTAGES=1`` a matching outage is logged and ignored, so a caller can
-    check whether the upstream has recovered before the declaration is lifted. Inside
-    :func:`~proto_tools.utils.entry_checks.entry_checks_skipped` nothing is checked.
+    Skipped inside :func:`~proto_tools.utils.entry_checks.entry_checks_skipped`. Setting
+    ``PROTO_IGNORE_OUTAGES=1`` logs a warning and returns ``None`` so callers can probe recovery.
 
     Args:
-        tool_key (str): Registry key, for the log message.
-        outages (Iterable[Outage]): The tool's declared outages.
-        inputs (Any): The call's inputs.
-        config (Any): The call's config.
+        tool_key (str): Registry key used in warning logs.
+        outages (Iterable[Outage]): Declared outages for the tool.
+        inputs (Any): Call inputs.
+        config (Any): Call config.
 
     Returns:
-        Outage | None: The matching outage, or ``None`` when none matches or outages are ignored.
+        Outage | None: The first matching outage, or ``None`` if none matches or outages are ignored.
     """
     if entry_checks_are_skipped():
         return None

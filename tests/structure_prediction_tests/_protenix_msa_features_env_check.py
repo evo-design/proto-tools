@@ -28,9 +28,8 @@ from protenix.data.inference.json_to_feature import SampleDictToFeatures  # noqa
 from protenix.data.msa.msa_featurizer import InferenceMSAFeaturizer  # noqa: E402
 from protenix.data.utils import make_dummy_feature  # noqa: E402
 
-# ccd binds these at import from the data config, and upstream resets them only inside
-# RequestParser, which builds the featuriser for its web path. This check builds one directly, so it
-# names the managed files itself rather than inheriting whatever the import happened to choose.
+# ccd binds these paths at import and upstream only resets them in RequestParser; set managed
+# files explicitly since this check instantiates the featurizer directly.
 _COMMON = pathlib.Path(_ROOT) / "common"
 ccd.COMPONENTS_FILE = str(_COMMON / "components.cif")
 ccd.RKDIT_MOL_PKL = _COMMON / "components.cif.rdkit_mol.pkl"

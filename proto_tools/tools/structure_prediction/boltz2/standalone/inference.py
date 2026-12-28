@@ -86,12 +86,11 @@ _warned_no_forked_workers = False
 
 
 def _dataloader_workers(requested: int) -> int:
-    """Return how many DataLoader workers this host can fork safely.
+    """Return a safe PyTorch DataLoader worker count for this host.
 
-    On linux-aarch64 torch's CPU matmul runs through the Arm Compute Library, which opens its own
-    libgomp parallel region. A DataLoader worker forked from this already-threaded process inherits
-    libgomp's pool without its threads, so its first featurization matmul (``torch.cdist``) waits on
-    them forever. There featurization runs in this process instead, with a warning once per worker.
+    On linux-aarch64, PyTorch CPU matmuls invoke Arm Compute Library's libgomp thread pool, which
+    deadlocks across ``fork()`` during featurization (``torch.cdist``). Returns 0 there and logs a
+    warning once per worker so featurization runs in-process instead.
     """
     global _warned_no_forked_workers
     if requested and sys.platform == "linux" and platform.machine() == "aarch64":

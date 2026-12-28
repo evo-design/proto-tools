@@ -1,6 +1,7 @@
-"""Test that a request for two Apple GPUs is refused, since a Mac has one.
+"""Mock two-device MPS tool for testing multi-GPU requests on Apple Silicon.
 
-The pair tool needs two devices and shares the mock MPS tool's backends and environment.
+Requires two devices and shares the mock MPS tool's backends and environment, allowing tests to
+verify that requesting two Apple GPUs is rejected on a single-GPU Mac.
 """
 
 from __future__ import annotations
@@ -19,12 +20,12 @@ from proto_tools.utils import ConfigField
 
 
 class MockMPSToolPairConfig(MockMPSToolConfig):
-    """Config for the mock MPS pair tool, which needs two devices.
+    """Config for the mock MPS pair tool, which requires two devices.
 
     Attributes:
-        precision (str): Compute precision. ``mock_metal`` does not implement ``"fp64"``.
+        precision (str): Compute precision. ``mock_metal`` does not support ``"fp64"``.
         hidden_size (int): Hidden layer size.
-        memory_mb (int): Accelerator memory to allocate via buffer.
+        memory_mb (int): Accelerator memory to allocate via a buffer (MB).
         device (str): Device specification for two devices.
     """
 

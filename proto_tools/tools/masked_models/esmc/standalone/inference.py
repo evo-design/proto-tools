@@ -340,7 +340,7 @@ class ESMCModel:
             logger.info("ESM C model loaded successfully")
 
     def _cast(self, dtype: torch.dtype | None) -> None:
-        """Cast the weights to ``dtype``; bf16 weights pass through float32 and back unchanged."""
+        """Cast model weights to ``dtype`` if needed; bf16 round-trips through float32 losslessly."""
         if next(self.model.parameters()).dtype != dtype:
             self.model = self.model.to(dtype)
 
@@ -459,9 +459,7 @@ class ESMCSAEModel:
             with torch.inference_mode():
                 outputs = self.model(**inputs, return_dict=True)
 
-            # The SAE stack emits one row per *unpadded* token, concatenated
-            # across the batch, so rows must be split by each sequence's real
-            # token count rather than reshaped to (batch, padded_len, codebook).
+            # SAE emits concatenated unpadded tokens; split by real length instead of reshaping.
             token_counts = inputs["attention_mask"].sum(dim=1).tolist()
             features.extend(self._split_batch(outputs.sae_outputs, token_counts))
 

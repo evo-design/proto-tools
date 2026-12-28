@@ -277,8 +277,7 @@ def test_cuda_pin_rejects_an_index_not_visible(monkeypatch, cvd, index, match):
 
 
 # ── CUDA_VISIBLE_DEVICES as the CUDA runtime reads it ────────────────────────
-# Expected values are what libcuda's cuDeviceGetCount reported: _ONE_GPU on an H100 host (driver
-# 560), _EIGHT_GPUS on an 8x H100 host (driver 535), each value in a fresh process.
+# Expected values match libcuda cuDeviceGetCount on 1-GPU and 8-GPU hosts in fresh processes.
 
 _UUID = "GPU-1234abcd-0000-1111-2222-333344445555"
 _ONE_GPU = [(0, _UUID)]

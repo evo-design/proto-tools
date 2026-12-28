@@ -26,10 +26,8 @@ logger = get_logger(__name__)
 logging.getLogger("esm").setLevel(logging.ERROR)
 logging.getLogger("transformers").setLevel(logging.ERROR)
 
-# HF repos for the exposed checkpoints. Name an experimental head from the inversion configs
-# only: it loads through a different model class, and the folding tool's confidence outputs are
-# untested on it. The experimental heads load from byte-identical mirrors of Biohub's repos
-# (biohub/ESMFold2-Experimental*), which are published for reproducibility and may be withdrawn.
+# HF repos for exposed checkpoints; experimental heads (mirrored from Biohub) are only used by
+# inversion configs and load via a different model class.
 _CHECKPOINT_REPOS = {
     "esmfold2": "biohub/ESMFold2",
     "esmfold2-fast": "biohub/ESMFold2-Fast",
@@ -100,9 +98,8 @@ def _build_upstream_input(
                     FastaEntry(header=header_fmt.format(row=row_idx), sequence=seq)
                     for row_idx, seq in enumerate(chain_msa_rows)
                 ]
-                # Append the deep unpaired rows with non-`key=` headers: upstream reads
-                # taxonomy -1 for these and stacks them as unpaired depth after the
-                # paired rows, never key-paired (skip the query and any paired duplicate).
+                # Append unpaired depth with non-`key=` headers (taxonomy -1) after paired rows,
+                # skipping the query and paired duplicates.
                 if unpaired_rows:
                     seen = set(chain_msa_rows)
                     for u_seq in unpaired_rows[1:]:
@@ -162,10 +159,8 @@ class ESMFold2Model:
         try:
             from esm.models.hub import resolve_model_dir
 
-            # from_pretrained memory-maps the safetensors, so on a slow filesystem the bytes
-            # arrive as page faults and the load can stall for far longer than a sequential read
-            # of the same files. Resolve the snapshot first so it can be pre-read; warm_weights
-            # decides whether that is worth doing and leaves cached files alone.
+            # Resolve snapshot first so warm_weights can sequentially pre-read mmap'd safetensors
+            # on slow filesystems (no-op when already cached).
             local_dir = resolve_model_dir(repo)
             warm_started = time.monotonic()
             warmed = warm_weights(local_dir, name=repo)
@@ -173,9 +168,7 @@ class ESMFold2Model:
             if self.model_checkpoint in EXPERIMENTAL_CHECKPOINTS:
                 from esm.models.esmfold2.experimental import EsmFold2ExperimentalModel
 
-                # These load their ESM C encoder from a separate repo, kept in the esmc toolkit's
-                # cache so the 6B backbone is stored once. They also carry a pair-representation
-                # dropout that can be held on during inference; 0.0 keeps a fold deterministic.
+                # Share the 6B ESM C encoder with the esmc cache; pair dropout 0.0 keeps folds deterministic.
                 model = EsmFold2ExperimentalModel.from_pretrained(local_dir, load_esmc=False)
                 if model.esmc is None:
                     esmc_dir = resolve_model_dir(model.config.esmc_id, cache_dir=self.esmc_cache_dir)
@@ -194,9 +187,8 @@ class ESMFold2Model:
             f"{warm_seconds:.1f}s of it pre-reading {warmed / 2**30:.1f} GB into the page cache"
         )
 
-        # The folding path's input builder is only exercised on the production heads; the
-        # experimental ones are reached solely through the inversion tools, which featurize
-        # with `prepare_esmfold2_input` directly.
+        # Folding input builder only supports production heads; inversion tools call
+        # prepare_esmfold2_input directly for experimental heads.
         self.builder = None if self.model_checkpoint in EXPERIMENTAL_CHECKPOINTS else ESMFold2InputBuilder()
         if self.builder is not None:
             self._log_loaded_msa_rows(self.builder)
@@ -686,9 +678,8 @@ def complex_gradient(data: dict[str, Any]) -> dict[str, Any]:
     for position, (entry, value) in enumerate(values):
         gradient = None
         if data["compute_gradient"]:
-            # One backward per quantity over the shared forward graph, retained until the last.
-            # Chains a quantity does not touch get a zero block rather than being dropped, so
-            # every gradient covers the same rows and the terms stay composable.
+            # Run one backward per term over the shared graph, zero-filling untouched chains so
+            # gradients stay aligned and composable.
             parts = torch.autograd.grad(
                 value,
                 prepared.sources,
@@ -707,9 +698,8 @@ def complex_gradient(data: dict[str, Any]) -> dict[str, Any]:
 # ============================================================================
 # Dispatch
 # ============================================================================
-#: The folding checkpoint, shared by the prediction and the gradient operations so one set of
-#: weights serves both. reload_on_change on model_checkpoint restarts the worker when the
-#: caller asks for the other variant, but the swap here is defensive.
+#: Shared folding checkpoint across prediction and gradient ops (defensive swap alongside
+#: reload_on_change on model_checkpoint).
 _model: ESMFold2Model | None = None
 #: Loaded only when the pseudo-perplexity term is requested, with the device it sits on.
 _language_model: Any = None

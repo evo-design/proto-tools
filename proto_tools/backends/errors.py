@@ -1,10 +1,10 @@
-"""Typed refusals of a call that a backend cannot run.
+"""Typed exceptions raised when a backend cannot run a call.
 
-Each one is a ``ValueError``, so callers and pydantic validators that expect one keep working.
-A refusal raised while a config is built arrives wrapped in a pydantic ``ValidationError``, and
-one raised while a call resolves its backend arrives as is. :func:`find_backend_error` finds it
-either way, which lets a test suite run over each backend and skip what that backend does not
-implement.
+All exceptions inherit from ``ValueError`` so callers and Pydantic validators expecting one
+continue to work. Errors raised during config construction arrive wrapped in a Pydantic
+``ValidationError``, while errors raised during backend resolution arrive directly.
+:func:`find_backend_error` unwraps either form, allowing callers and tests to inspect or skip
+unsupported backend cases uniformly.
 """
 
 from __future__ import annotations
@@ -15,12 +15,12 @@ from pydantic import ValidationError
 
 
 class BackendUnavailableError(ValueError):
-    """A call cannot run on a backend.
+    """Raised when a call cannot run on a backend.
 
     Attributes:
-        tool (str | None): The tool's registry key, or None for a config not yet registered.
-        backend (str): The backend that refused.
-        reason (str): Why, in a sentence that names the backend.
+        tool (str | None): Registry key of the tool, or ``None`` if the config is not registered.
+        backend (str): Name of the backend that refused the call.
+        reason (str): Explanation of why the call was refused, naming the backend.
     """
 
     def __init__(self, tool: str | None, backend: str, reason: str) -> None:
@@ -31,14 +31,14 @@ class BackendUnavailableError(ValueError):
         super().__init__(f"{tool or 'This config'}: {reason}")
 
     def __reduce__(self) -> tuple[Any, ...]:
-        """Pickle with the attributes, so a refusal survives a trip back from a worker process."""
+        """Preserve custom attributes across pickling when returning errors from worker processes."""
         return _restore, (type(self), self.args, self.__dict__)
 
 
 def _restore(
     cls: type[BackendUnavailableError], args: tuple[Any, ...], state: dict[str, Any]
 ) -> BackendUnavailableError:
-    """Rebuild a pickled refusal without calling its ``__init__``."""
+    """Reconstruct a pickled ``BackendUnavailableError`` without calling ``__init__``."""
     error = cls.__new__(cls)
     Exception.__init__(error, *args)
     error.__dict__.update(state)
@@ -46,11 +46,12 @@ def _restore(
 
 
 class IncompatibleConfigSettingError(BackendUnavailableError):
-    """A config sets a value, or a combination of values, the backend does not implement.
+    """Raised when a config uses a setting or combination of settings unsupported by a backend.
 
     Attributes:
-        settings (dict[str, Any]): The refused field values, one for a field marker and several for
-            a combination. Empty when an ``incompatible_backend_reason`` override refused.
+        settings (dict[str, Any]): Incompatible field values (one entry for a field marker, multiple
+            for a combination). Empty when raised from a custom ``incompatible_backend_reason``
+            override.
     """
 
     def __init__(self, tool: str | None, backend: str, reason: str, settings: dict[str, Any] | None = None) -> None:
@@ -60,19 +61,19 @@ class IncompatibleConfigSettingError(BackendUnavailableError):
 
 
 class IncompatibleInputError(BackendUnavailableError):
-    """A call's inputs carry something the backend does not implement on this device.
+    """Raised when a call's inputs are unsupported by the backend on the target device.
 
-    A rule the config's settings cannot express, because what it refuses is in the inputs: a residue
-    a build tokenises wrongly, a complex over a checkpoint's token cap. Raised before any of the
-    batch is dispatched, by whichever entry point took the call.
+    Covers input-dependent constraints that cannot be expressed in config fields alone (for example,
+    an unsupported residue or a complex exceeding a checkpoint's token cap). Raised by the entry
+    point before any part of the batch is dispatched.
     """
 
 
 class IncompatibleDeviceError(BackendUnavailableError):
-    """The backend does not run on the requested kind of device.
+    """Raised when the backend does not support the requested device kind.
 
     Attributes:
-        device (str): The requested device.
+        device (str): Requested device string.
     """
 
     def __init__(self, tool: str | None, backend: str, reason: str, device: str) -> None:
@@ -82,11 +83,11 @@ class IncompatibleDeviceError(BackendUnavailableError):
 
 
 class NoVisibleDeviceError(BackendUnavailableError):
-    """The backend runs on the requested kind of device, but this machine shows too few of them.
+    """Raised when the backend supports the requested device kind, but too few matching devices are visible.
 
     Attributes:
-        device (str): The requested device.
-        kinds (tuple[str, ...]): The accelerator kinds that were checked.
+        device (str): Requested device string.
+        kinds (tuple[str, ...]): Accelerator kinds that were probed.
     """
 
     def __init__(self, tool: str | None, backend: str, reason: str, device: str, kinds: tuple[str, ...]) -> None:
@@ -97,19 +98,19 @@ class NoVisibleDeviceError(BackendUnavailableError):
 
 
 class BackendHardwareError(BackendUnavailableError):
-    """This machine cannot run the backend on the requested device."""
+    """Raised when this machine's hardware cannot run the backend on the requested device."""
 
 
 class GpuOnlyError(BackendUnavailableError):
-    """A ``gpu_only`` tool was asked to run on cpu."""
+    """Raised when a ``gpu_only`` tool is asked to run on CPU."""
 
 
 class NoCompatibleBackendError(BackendUnavailableError):
-    """No backend a call could resolve to can run it.
+    """Raised when no candidate backend can run the call.
 
     Attributes:
-        errors (dict[str, BackendUnavailableError]): Each candidate backend's refusal, in the order
-            they were tried. ``backend`` is the first of them.
+        errors (dict[str, BackendUnavailableError]): Mapping from each candidate backend to its
+            refusal error, in the order tried. ``backend`` is set to the first candidate.
     """
 
     def __init__(self, tool: str | None, errors: dict[str, BackendUnavailableError]) -> None:
@@ -120,16 +121,16 @@ class NoCompatibleBackendError(BackendUnavailableError):
 
 
 def find_backend_error(exc: BaseException) -> BackendUnavailableError | None:
-    """Return the backend refusal behind ``exc``, or None if it is not one.
+    """Extract the underlying ``BackendUnavailableError`` from ``exc``, if present.
 
-    Looks at ``exc`` itself, inside a pydantic ``ValidationError``, and along the exceptions it was
-    raised from or during.
+    Checks ``exc`` directly, inspects errors wrapped inside a Pydantic ``ValidationError``, and
+    walks the ``__cause__`` / ``__context__`` chain.
 
     Args:
-        exc (BaseException): The exception to inspect.
+        exc (BaseException): Exception to inspect.
 
     Returns:
-        BackendUnavailableError | None: The refusal, or None.
+        BackendUnavailableError | None: The underlying backend error, or ``None`` if not found.
     """
     seen: set[int] = set()
     current: BaseException | None = exc

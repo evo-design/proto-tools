@@ -26,16 +26,16 @@ class GpuOutOfMemoryError(RuntimeError):
 
 
 def is_gpu_oom(exc: BaseException | str) -> bool:
-    """Whether ``exc`` (an exception or a stderr/text blob) signals a CUDA, MPS or JAX OOM."""
+    """Return whether ``exc`` (an exception or stderr/text string) indicates a CUDA, MPS, or JAX OOM."""
     text = str(exc).lower()
     return any(marker in text for marker in _OOM_MARKERS)
 
 
 def release_gpu_memory() -> None:
-    """Best-effort free of cached GPU memory: ``gc.collect``, then ``empty_cache`` for each GPU kind in use.
+    """Best-effort release of cached GPU memory via ``gc.collect`` and ``empty_cache`` for active GPU kinds.
 
-    Only kinds this process uses are emptied: CUDA once torch has initialized it, mps when it is
-    available. Safe to call after an OOM and in torch-free (e.g. JAX-only) environments.
+    Empties only kinds in use by this process: CUDA if already initialized, and MPS if available.
+    Safe to call after an OOM and in torch-free (e.g. JAX-only) environments.
     """
     import gc
 

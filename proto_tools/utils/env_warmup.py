@@ -2,13 +2,12 @@
 
 Pre-read a tool environment's shared libraries when page faults on its filesystem are slow.
 
-``import torch`` memory-maps the environment's ``.so`` files, so on a filesystem with slow page
-faults a 4 GB environment takes minutes to import. The measurements and the decision of when a
-pre-read pays off live in the shared ``page_cache`` helper, which workers also use to warm model
-checkpoints. This module chooses which files to read: the env's large shared libraries, listed
-once per build and kept in the environment, so a process that does not need to warm pays for one
-small file read and the probe. The caller warms under the environment's build lock, so processes
-starting together on a node warm it once and the rest find it cached.
+``import torch`` memory-maps the environment's ``.so`` files, which can take minutes on a
+filesystem with slow page faults. The residency probe and warm-up logic live in the shared
+``page_cache`` helper (also used by workers to warm model checkpoints). This module selects the
+environment's large shared libraries and caches that list per build inside the environment, so
+processes that skip warm-up only pay for one small file read and the probe. Callers warm under
+the environment's build lock so concurrent startups warm the cache once.
 """
 
 from __future__ import annotations
@@ -91,18 +90,16 @@ def warm_environment(
 ) -> int:
     """Pre-read large shared libraries into the page cache and return the bytes read.
 
-    Does nothing, and returns ``0``, when the libraries are already mostly in the page cache or
-    page faults are fast; see ``page_cache.warm_files``. Warm-up failures are caught and leave
-    the environment unchanged.
+    Skips warm-up and returns ``0`` when the libraries are already mostly resident or page faults
+    are fast (see ``page_cache.warm_files``). Failures are caught so warm-up never breaks a run.
 
     Args:
-        env_path (Path): The tool environment to warm.
-        fingerprint (str): Identifies this build of the environment, so a rebuilt environment's
-            libraries are listed again rather than taken from its predecessor's list.
-        budget_seconds (float): Stop listing and reading libraries after this long.
+        env_path (Path): Tool environment directory to warm.
+        fingerprint (str): Build identifier used to invalidate the cached library list on rebuilds.
+        budget_seconds (float): Maximum time in seconds to spend listing and reading libraries.
 
     Returns:
-        int: Bytes read into the page cache, or ``0`` when warm-up was skipped or failed.
+        int: Bytes read into the page cache, or ``0`` if warm-up was skipped or failed.
     """
     try:
         deadline = time.monotonic() + budget_seconds

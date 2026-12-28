@@ -1,7 +1,7 @@
 """Standalone inference script for the mock MPS tools.
 
-Runs a tiny PyTorch model on each device the call names (cpu, cuda or mps), so the tests see where
-a resolved device actually lands. It loads in well under a second.
+Runs a tiny PyTorch model on each requested device (CPU, CUDA, or MPS) so tests can verify where
+a resolved device executes.
 """
 
 import json
@@ -18,7 +18,7 @@ logger = get_logger(__name__)
 
 
 class TinyModel(nn.Module):  # type: ignore[misc]
-    """Minimal PyTorch model holding a buffer of ``memory_mb`` megabytes."""
+    """Minimal PyTorch model with a ``memory_mb`` MB buffer."""
 
     def __init__(self, hidden_size: int = 128, memory_mb: int = 64):
         """Initialize TinyModel."""
@@ -34,12 +34,12 @@ class TinyModel(nn.Module):  # type: ignore[misc]
 
 
 def _torch_devices(device: str) -> list[torch.device]:
-    """Return the torch devices a resolved device string names, e.g. ``"cuda:0,cuda:1"``."""
+    """Parse a comma-separated device string (e.g. ``"cuda:0,cuda:1"``) into ``torch.device`` objects."""
     return [torch.device(part.strip()) for part in device.split(",")]
 
 
 class MockMPSToolModel:
-    """One tiny model per device the call names."""
+    """Manages one ``TinyModel`` instance per requested device."""
 
     def __init__(self, hidden_size: int, memory_mb: int, device: str):
         """Initialize MockMPSToolModel."""
@@ -56,7 +56,7 @@ class MockMPSToolModel:
         return {"result": outputs[0].tolist(), "device_used": ",".join(str(target) for target in self.devices)}
 
     def to_device(self, device: str) -> None:
-        """Move each model to the matching device the new device string names, or all of them to a single one."""
+        """Move models to the devices in ``device``, or move all models to a single target device."""
         targets = _torch_devices(device)
         if len(targets) == 1:
             targets *= len(self.models)

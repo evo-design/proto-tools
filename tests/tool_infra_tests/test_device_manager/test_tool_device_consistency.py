@@ -11,9 +11,8 @@ from proto_tools.tools import ToolRegistry
 
 _all_gpu_specs = [spec for spec in ToolRegistry.list_all() if spec.uses_gpu]
 
-# Tools that can use a GPU but should not default to one, so they are exempt from the
-# generic-gpu default check. Both search locally on GPU only when asked; the mmseqs2
-# default is a remote (network) search that claims no device at all.
+# GPU-capable tools exempt from defaulting to "gpu" (mmseqs2 defaults to remote HTTP search and
+# only uses local GPU when explicitly configured).
 _CPU_DEFAULT_GPU_TOOLS = frozenset({"mmseqs2-homology-search", "mmseqs2-search-proteins"})
 
 

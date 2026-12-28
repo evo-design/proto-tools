@@ -299,7 +299,7 @@ class Boltz2Config(MSAStructurePredictionConfig):
     )
 
     def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
-        """Refuse a ``max_msa_seqs`` above the rows ``cf-af3`` reads of one chain's alignment."""
+        """Reject ``max_msa_seqs`` above the per-chain alignment limit supported by ``cf-af3``."""
         if backend == COLABFOLD and self.max_msa_seqs > COLABFOLD_MAX_CHAIN_ROWS:
             return (
                 f"max_msa_seqs={self.max_msa_seqs} is not implemented for backend 'colabfold', "
@@ -567,16 +567,16 @@ def run_boltz2_on_complex(
 
 
 def _row_key(row: str) -> str:
-    """Return the key Boltz-2 tells two alignment rows apart by: the residues, without gaps or case."""
+    """Normalize an MSA row the way Boltz-2 deduplicates it: uppercase residues with gaps removed."""
     return row.replace("-", "").upper()
 
 
 def _colabfold_msas(rows: list[Boltz2ChainRows], max_msa_seqs: int) -> dict[int, InlineMSA]:
-    """Return each chain's rows for a ``cf-af3`` job, cut as Boltz-2 cuts them.
+    """Build inline MSAs for a ``cf-af3`` job, truncated to match Boltz-2's deduplication rule.
 
-    Boltz-2 keeps the first ``max_msa_seqs`` distinct rows of a chain's base and depth rows, in that
-    order. Paired base rows go in the paired slot, where ``cf-af3`` pairs them by position, under the
-    query and the depth rows in the unpaired slot.
+    Keeps the first ``max_msa_seqs`` distinct rows across each chain's base and depth alignments.
+    Paired base rows go in the paired slot for positional pairing; the query and depth rows go in
+    the unpaired slot.
     """
     msas: dict[int, InlineMSA] = {}
     for chain in rows:
@@ -631,10 +631,10 @@ def _colabfold_sample_metrics(sample: dict[str, Any], include_pae_matrix: bool) 
 def _run_on_colabfold(
     config: Boltz2Config, sp_complex: Complex, complex_msas: ComplexMSAs | None, instance: Any, seed: int
 ) -> Structure:
-    """Fold one complex with ``cf-af3 --model=boltz2`` and report Boltz-2's metrics.
+    """Fold one complex via ``cf-af3 --model=boltz2`` and return the top-ranked :class:`Structure`.
 
-    The chains get the same MSA rows the reference is written (:func:`boltz2_chain_rows`), inline in
-    the job. The worker turns the settings sent here into ``cf-af3`` flags.
+    Sends the same per-chain MSA rows as the reference backend (:func:`boltz2_chain_rows`),
+    inlined in the job JSON.
     """
     rows = boltz2_chain_rows(sp_complex, complex_msas)
     job = colabfold_job(sp_complex, "boltz2", [seed], _colabfold_msas(rows, config.max_msa_seqs))

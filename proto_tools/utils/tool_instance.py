@@ -120,9 +120,7 @@ DEVICE_MOVE_TIMEOUT = 200
 
 # conda corrupts relocated binaries past its 255-byte prefix; cap the envs root.
 MAX_TOOL_ENVS_ROOT_LEN = 200
-# The full env prefix (root + the per-env leaf) must also stay within the same
-# 255-byte limit. The root cap above leaves headroom for typical leaves; this
-# guards the actual prefix length, which longer env names (e.g. overrides) grow.
+# Guard the full env prefix (root + leaf) against conda's 255-byte binary-relocation limit.
 MAX_ENV_PREFIX_LEN = 255
 
 # uv installed into every tool env at creation.
@@ -144,19 +142,14 @@ _scope_override: contextvars.ContextVar[dict[str, "ToolInstance"] | None] = cont
 )
 _persist_mode: contextvars.ContextVar[bool] = contextvars.ContextVar("_persist_mode", default=False)
 
-# Set by the ``@tool()`` wrapper around each dispatch so ``ToolInstance`` can
-# read flags such as ``gpu_only`` without passing ``ToolSpec`` through each
-# call site. The mapping contains {"key": str, "gpu_only": bool,
-# "pin_visible_devices": bool, "uses_gpu": bool}.
+# Active @tool invocation flags (key, gpu_only, pin_visible_devices, uses_gpu) for ToolInstance.
 _current_tool_invocation: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "_current_tool_invocation", default=None
 )
 
 
-# Only ETXTBSY: executing a file another process still holds open for writing is transient by
-# construction, since the writer closes it. Wider errnos (EBUSY, EAGAIN) also cover failures that
-# repeat forever, and treating one of those as transient replaces a fast "previously failed setup"
-# with a full rebuild on every call.
+# Only ETXTBSY is reliably transient (another process still writing an executable); wider errnos
+# like EBUSY/EAGAIN can repeat forever and shouldn't bypass cached setup failures.
 _TRANSIENT_ERRNOS = frozenset({errno.ETXTBSY})
 
 
@@ -189,16 +182,16 @@ _JAX_CUDA_PLUGIN = re.compile(r"jax_cuda(\d+)_plugin-")
 
 
 def _installed_cuda_builds(env_path: Path) -> dict[str, str | None]:
-    """Return the torch and JAX CUDA builds installed in an env, such as ``cu126`` and ``cuda13``.
+    """Inspect ``env_path`` for its installed torch and JAX CUDA builds (e.g., ``cu126``, ``cuda13``).
 
-    Reads what the env holds rather than what the host recommended, since a toolkit can pin its own
-    build. A package absent or built without CUDA gives None.
+    Reads the packages actually installed in the environment rather than host recommendations,
+    since toolkits may pin specific builds. Missing or CPU-only packages map to None.
 
     Args:
-        env_path (Path): The env's prefix.
+        env_path (Path): Environment prefix directory.
 
     Returns:
-        dict[str, str | None]: The ``Torch CUDA build`` and ``JAX CUDA build`` STATUS.txt fields.
+        dict[str, str | None]: ``Torch CUDA build`` and ``JAX CUDA build`` values for ``STATUS.txt``.
     """
     torch_build = jax_build = None
     for site in env_path.glob("lib/python*/site-packages"):
@@ -219,17 +212,17 @@ def _installed_cuda_builds(env_path: Path) -> dict[str, str | None]:
 
 
 def _build_status_lines(env: dict[str, str], env_path: Path) -> str:
-    """Return the STATUS.txt lines recording the compute build an env was set up for.
+    """Format the compute-platform lines written to ``STATUS.txt`` after env setup.
 
-    A CUDA build also records the driver it was built on and the torch and JAX CUDA builds it
-    installed, which :meth:`ToolInstance._driver_too_old_reason` reads.
+    For CUDA builds, also records the build-host driver version and installed torch/JAX CUDA
+    builds so :meth:`ToolInstance._driver_too_old_reason` can check compatibility later.
 
     Args:
-        env (dict[str, str]): The setup environment, holding ``detect_compute_environment``'s values.
-        env_path (Path): The env's prefix, read for its installed CUDA builds.
+        env (dict[str, str]): Setup environment containing ``detect_compute_environment`` keys.
+        env_path (Path): Environment prefix directory, inspected for installed CUDA builds.
 
     Returns:
-        str: The lines, each ending in a newline.
+        str: Newline-terminated ``STATUS.txt`` lines.
     """
     platform = env.get("DETECTED_COMPUTE_PLATFORM", "cpu")
     fields: dict[str, str | None] = {"Compute platform": platform}
@@ -256,9 +249,11 @@ def _status_field(status: str, name: str) -> str | None:
 
 
 def _device_change_needed(current: str, requested: str) -> bool:
-    """Whether a worker on ``current`` must move to satisfy ``requested`` (auto/equivalent device forms = no move).
+    """Return True if a worker on ``current`` must move to satisfy ``requested``.
 
-    ``requested`` is already resolved (see ``ToolInstance._resolve_device``), so it never takes the ``gpu`` form.
+    ``requested`` is already resolved (see ``ToolInstance._resolve_device``), so it never uses the
+    generic ``"gpu"`` prefix. Generic requests like ``"cuda"`` or ``"cudaxN"`` match any current
+    allocation of the same kind and count.
     """
     if not requested:
         return False
@@ -273,10 +268,8 @@ def _device_change_needed(current: str, requested: str) -> bool:
 
 _UNSET = "<unset>"
 
-# Per toolkit, the reload fields a tool may leave undeclared without replacing a live worker. Add one
-# only after checking that omitting it cannot change the model that tool gets, since whether the worker
-# already holds the right model is a property of the worker's cache, which this layer cannot see. A field
-# every tool declares needs no entry: those values are always compared.
+# Per-toolkit reload fields a tool may omit without restarting a live worker (only when omitting
+# the field cannot change the model served).
 _SHARED_RELOAD_FIELDS: dict[str, frozenset[str]] = {
     # The worker keys its model on ``(model_checkpoint, lm_dropout)`` and every tool sends both, so it
     # holds the requested model or rebuilds it.
@@ -351,9 +344,10 @@ def _dispatch_pins_worker() -> bool:
 
 
 def _local_visible_device(device: str) -> str:
-    """Local device a CVD-pinned worker sees: its N assigned GPUs become cuda:0..N-1; other kinds unchanged.
+    """Return the device string seen inside a CVD-pinned worker.
 
-    Only cuda is pinned by renumbering. An mps worker is never pinned, so it keeps its device.
+    CUDA devices are renumbered to ``cuda:0..N-1``; MPS and CPU are never pinned and pass through
+    unchanged.
     """
     if not device or device == "cpu":
         return "cpu"
@@ -366,9 +360,8 @@ def _local_visible_device(device: str) -> str:
     return ",".join(f"cuda:{i}" for i in range(spec.count))
 
 
-# Overlay of toolkit -> ToolInstance used by _auto_persist_scope. Checked by
-# dispatch() Path 2 BEFORE the shared cache. ContextVar-backed so two
-# concurrent callers each with a separate instance don't cross-contaminate.
+# ContextVar overlay checked before the shared cache by dispatch() so _auto_persist_scope
+# isolates concurrent callers.
 _auto_persist_overlay: contextvars.ContextVar[dict[str, "ToolInstance"] | None] = contextvars.ContextVar(
     "_auto_persist_overlay", default=None
 )
@@ -917,10 +910,10 @@ class ToolInstance:
 
     @classmethod
     def _check_instance_matches(cls, instance: "ToolInstance", toolkit: str, backend: str) -> None:
-        """Raise unless ``instance`` runs ``toolkit``'s worker for ``backend``.
+        """Validate that ``instance`` runs the worker for ``toolkit`` and ``backend``.
 
         Raises:
-            ValueError: If ``instance`` runs another toolkit, or another backend's worker.
+            ValueError: If ``instance`` belongs to a different toolkit or backend worker.
         """
         if instance.toolkit != toolkit:
             raise ValueError(
@@ -1156,10 +1149,8 @@ class ToolInstance:
                 try:
                     self._create_env()
                 except Exception as exc:
-                    # Store exception message as fallback if _create_env didn't populate _build_failures
-                    # Recording a failure makes every later call in this process fail without retrying, which
-                    # is right for a build that will fail the same way again. A transient OS error says
-                    # nothing about this toolkit, so it is raised without being remembered.
+                    # Cache persistent build failures so later calls fail fast, but don't cache
+                    # transient OS errors like ETXTBSY.
                     if self.qualified_name not in self._build_failures and not _is_transient_os_error(exc):
                         self._build_failures[self.qualified_name] = str(exc)
                     raise
@@ -1169,13 +1160,14 @@ class ToolInstance:
         self._env_ready = True
 
     def _check_platform(self) -> None:
-        """Note once per toolkit and backend that the env is not verified on this platform, or raise in strict mode.
+        """Warn or log once per toolkit and backend if this platform is unverified, or raise in strict mode.
 
-        A platform its ``platforms.yaml`` marks incompatible warns; an untested one logs at INFO.
+        Platforms marked incompatible in ``platforms.yaml`` emit a warning; untested platforms log
+        at INFO.
 
         Raises:
-            UnverifiedPlatformWarning: Under ``PROTO_STRICT_PLATFORMS=1``, when the env is not
-                verified on this platform.
+            UnverifiedPlatformWarning: Under ``PROTO_STRICT_PLATFORMS=1`` when the environment is
+                not verified on this platform.
         """
         strict = strict_platforms()
         if not strict and self.qualified_name in self._platform_warned:
@@ -1314,19 +1306,17 @@ class ToolInstance:
                     cache.pop(k, None)
 
     def _device_manager_name(self) -> str:
-        """Return the name of this instance's DeviceManager allocation, fixing it on first use.
+        """Return this instance's fixed DeviceManager allocation name, assigning it on first use.
 
-        An instance owns at most one worker process, so it gets a dedicated allocation record: its
-        cache key when it has one, otherwise a unique ``<qualified name>#<n>``. Falling back to the
-        qualified name would let an uncached instance (a nested ``persist_tool``, a direct
-        ``ToolInstance(toolkit)``) share a cached instance's record. DeviceManager would then
-        record one worker even though two workers use the GPU, so it would skip eviction.
-        On an ``Exclusive_Process`` GPU, the second worker would fail to create a CUDA context. The name never changes once
-        set, since the allocation is released under it at shutdown. Callers hold
-        ``_instance_lock``.
+        Each instance owns at most one worker process and needs its own allocation record: its
+        cache key if cached, or a unique ``<qualified_name>#<n>`` otherwise. Reusing the qualified
+        name for uncached instances (nested ``persist_tool`` or direct ``ToolInstance(toolkit)``)
+        would let two live workers share one record and skip eviction—breaking Exclusive_Process
+        GPUs. The name never changes once assigned so shutdown always releases the same key.
+        Callers must hold ``_instance_lock``.
 
         Returns:
-            str: The allocation name.
+            str: Allocation name registered with ``DeviceManager``.
         """
         if self._dm_name is None:
             self._dm_name = (
@@ -1890,11 +1880,11 @@ class ToolInstance:
 
     @staticmethod
     def _configure_micromamba_root(mamba_root: Path) -> None:
-        """Write proto-tools' settings into its private micromamba root's config, keeping any others.
+        """Write proto-tools' micromamba config into ``mamba_root/condarc``, preserving other keys.
 
-        On macOS packages are copied into each env, not hardlinked from the package cache. The macOS
-        loader can resolve a hardlinked program to its path in the cache, where the libraries it finds
-        relative to itself do not exist, so ``uv`` would fail to start at random.
+        Disables global env registration, and sets ``always_copy: true`` on macOS so hardlinked
+        binaries (such as ``uv``) are not resolved back to the package cache where relative shared
+        libraries are missing.
         """
         condarc = mamba_root / "condarc"
         settings = {"register_envs": "false"}
@@ -2013,9 +2003,7 @@ class ToolInstance:
         mamba_root = ToolInstance._get_micromamba_root()
         mamba_bin = mamba_root / "bin" / "micromamba"
 
-        # Executable, not merely present: a PROTO_HOME written before the binary was renamed into
-        # place can hold one that was never chmod'd, and trusting its existence would keep handing
-        # out a file nothing can run. Anything unusable is replaced below.
+        # Require execute permissions, not just file existence; replace broken binaries below.
         if os.access(mamba_bin, os.X_OK):
             ToolInstance._configure_micromamba_root(mamba_root)
             ToolInstance._cleanup_registered_micromamba_envs()
@@ -2033,9 +2021,7 @@ class ToolInstance:
             if os.access(mamba_bin, os.X_OK):
                 return mamba_bin
 
-            # Holding the lock, so any staging directory left here belongs to a process that died
-            # before it could clean up (SIGKILL skips the ``finally``). Nothing reads these, but
-            # each holds a partial ~19 MB binary, so they are swept rather than left to pile up.
+            # Under the lock, any leftover staging dir is from a killed process; sweep it.
             for stale in mamba_root.glob(".staging.*"):
                 shutil.rmtree(stale, ignore_errors=True)
 
@@ -2086,9 +2072,7 @@ class ToolInstance:
                         )
                     logger.info("Micromamba installed successfully from %s", url)
                     return mamba_bin
-                # OSError and RuntimeError cover the staging step as well as curl/tar, so a publish that
-                # cannot complete still falls through to the fallback and the other URL instead of
-                # aborting the whole bootstrap.
+                # Catch staging and transfer errors alike so bootstrap falls through to fallback URLs.
                 except (subprocess.CalledProcessError, OSError, RuntimeError) as e:
                     logger.info("curl/tar download failed (%s), trying urllib fallback", e)
 
@@ -2207,9 +2191,7 @@ class ToolInstance:
             logger.info("Creating foundation environment at %s...", foundation_path)
             set_substatus("Setting up foundation environment (git, curl, gcc)")
 
-            # Pin to MIN_FOUNDATION_GCC as a floor - keeps the installed env at
-            # least as new as the threshold we accept on the host, so behavior
-            # matches whether tools fall through to the host or use this env.
+            # Pin gcc to at least MIN_FOUNDATION_GCC to match the host compiler floor.
             gcc_pin = f"gcc>={MIN_FOUNDATION_GCC}"
             gxx_pin = f"gxx>={MIN_FOUNDATION_GCC}"
             try:
@@ -2687,17 +2669,17 @@ class ToolInstance:
 
     @classmethod
     def _resolve_backend_name(cls, toolkit: str, backend: str) -> str:
-        """Return the backend ``backend`` names for ``toolkit``: itself, or the backend it is an alias of.
+        """Resolve ``backend`` (or an alias) to its canonical backend name for ``toolkit``.
 
         Args:
-            toolkit (str): The toolkit's directory name.
-            backend (str): A backend name or alias.
+            toolkit (str): Toolkit directory name.
+            backend (str): Backend name or alias.
 
         Returns:
-            str: The backend's name.
+            str: Canonical backend name.
 
         Raises:
-            ValueError: If ``toolkit`` implements no backend of that name or alias.
+            ValueError: If ``toolkit`` does not support ``backend``.
         """
         if backend == REFERENCE:
             return REFERENCE
@@ -2709,10 +2691,9 @@ class ToolInstance:
 
     @classmethod
     def _toolkit_device_tables(cls, toolkit: str) -> list[Mapping[str, AbstractSet[str]]]:
-        """Return the ``supported_backend_devices`` table of each of ``toolkit``'s tools.
+        """Return ``supported_backend_devices`` tables for all tools in ``toolkit``.
 
-        A toolkit's tools, and the backends they import, register when its package is imported, so a
-        toolkit with no registered tool yet is imported first.
+        Imports the toolkit package on demand if none of its tools are registered yet.
         """
         from proto_tools.tools.tool_registry import ToolRegistry
 
@@ -2736,38 +2717,38 @@ class ToolInstance:
 
     @classmethod
     def _toolkit_backends(cls, toolkit: str) -> list[str]:
-        """Return the backends any of ``toolkit``'s tools implements, ``reference`` first."""
+        """Return all backends implemented by any tool in ``toolkit``, with ``reference`` first."""
         names = {backend for table in cls._toolkit_device_tables(toolkit) for backend in table}
         return [name for name in backend_names() if name in names | {REFERENCE}]
 
     @classmethod
     def _device_kinds(cls, toolkit: str, backend: str) -> tuple[str, ...]:
-        """Return the accelerator kinds any of ``toolkit``'s tools lists for ``backend``, in ``ACCELERATOR_KINDS`` order.
+        """Return accelerator kinds supported by ``backend`` in ``toolkit``, in ``ACCELERATOR_KINDS`` order.
 
         Args:
-            toolkit (str): The toolkit's directory name.
+            toolkit (str): Toolkit directory name.
             backend (str): Backend name.
 
         Returns:
-            tuple[str, ...]: The kinds, e.g. ``("cuda",)``; empty when the backend runs on cpu only.
+            tuple[str, ...]: Supported accelerator kinds (e.g., ``("cuda",)``), or empty if CPU-only.
         """
         listed = {kind for table in cls._toolkit_device_tables(toolkit) for kind in table.get(backend, ())}
         return tuple(kind for kind in ACCELERATOR_KINDS if kind in listed)
 
     def _resolve_device(self, device: str) -> str:
-        """Resolve a ``gpu`` device among the accelerator kinds this instance's backend runs on.
+        """Resolve a ``"gpu"`` request against accelerator kinds supported by this backend.
 
-        A call through a tool's wrapper arrives resolved by ``BaseConfig.resolve_execution``. This
-        covers the callers without a config: ``run_in_env``, a direct run, and a device move.
+        Calls through ``@tool`` wrappers arrive already resolved by ``BaseConfig.resolve_execution``;
+        this handles config-free paths such as ``run_in_env``, direct ``run()``, and device moves.
 
         Args:
-            device (str): Device string, e.g. ``"gpu"``, ``"gpu:1"``, ``"mps"`` or ``"cpu"``.
+            device (str): Device string (e.g., ``"gpu"``, ``"gpu:1"``, ``"mps"``, or ``"cpu"``).
 
         Returns:
-            str: The concrete device; any form other than ``gpu`` passes through.
+            str: Concrete device string (non-``"gpu"`` forms pass through unchanged).
 
         Raises:
-            ValueError: If the backend runs on no accelerator kind, or none of its kinds is visible.
+            ValueError: If this backend supports no GPU kind or none of its kinds is visible.
         """
         if parse_device_string(device).kind != "gpu":
             return device
@@ -2781,17 +2762,17 @@ class ToolInstance:
 
     @classmethod
     def _env_backend(cls, toolkit: str, backend: str) -> str:
-        """Return the backend whose folder ``toolkit`` runs ``backend`` from.
+        """Return which backend directory supplies the worker and env for ``(toolkit, backend)``.
 
-        That is ``backend`` itself when the toolkit has a ``standalone_<backend>/`` folder, and
-        ``reference`` otherwise, since a backend without a folder runs the reference worker and env.
+        Returns ``backend`` if ``standalone_<backend>/`` exists in the toolkit, otherwise
+        ``"reference"``.
 
         Args:
-            toolkit (str): The toolkit's directory name.
+            toolkit (str): Toolkit directory name.
             backend (str): Backend name.
 
         Returns:
-            str: ``backend`` or ``reference``.
+            str: ``backend`` or ``"reference"``.
         """
         if backend == REFERENCE:
             return REFERENCE
@@ -2800,15 +2781,14 @@ class ToolInstance:
 
     @classmethod
     def _qualified_name(cls, toolkit: str, backend: str = REFERENCE) -> str:
-        """Return the name of ``toolkit``'s instance for ``backend``.
+        """Return the qualified instance name for ``(toolkit, backend)``.
 
-        It is the toolkit, plus ``__<backend>`` when the backend has its own folder (see
-        ``_env_backend``). It is the instance's default cache key, its own env's name, and the stem
-        of its override variable. The double underscore cannot collide with an underscore inside a
-        toolkit or backend name, since backend names never contain one.
+        Returns ``<toolkit>`` for the reference worker or ``<toolkit>__<backend>`` when the backend
+        has its own standalone folder. Used as the default cache key, env name, and override env-var
+        stem (backend names cannot contain underscores, so ``__`` never collides).
 
         Args:
-            toolkit (str): The toolkit's directory name.
+            toolkit (str): Toolkit directory name.
             backend (str): Backend name.
 
         Returns:
@@ -2819,15 +2799,14 @@ class ToolInstance:
 
     @classmethod
     def _standalone_override_var(cls, toolkit: str, backend: str = REFERENCE) -> str:
-        """Return the variable that overrides ``toolkit``'s folder for ``backend``.
+        """Return the env var name that overrides the standalone folder for ``(toolkit, backend)``.
 
         Args:
-            toolkit (str): The toolkit's directory name.
+            toolkit (str): Toolkit directory name.
             backend (str): Backend name.
 
         Returns:
-            str: ``PROTO_<TOOLKIT>_STANDALONE_DIR``, or ``PROTO_<TOOLKIT>__<BACKEND>_STANDALONE_DIR`` for
-                a backend with its own folder.
+            str: ``PROTO_<TOOLKIT>_STANDALONE_DIR`` or ``PROTO_<TOOLKIT>__<BACKEND>_STANDALONE_DIR``.
         """
         # toolkit is the underscored folder name here, but sanitize hyphens
         # defensively so the result is always a valid shell variable name.
@@ -2835,14 +2814,14 @@ class ToolInstance:
 
     @classmethod
     def _eject_command(cls, toolkit: str, backend: str = REFERENCE) -> str:
-        """Return the ``proto-tools eject-standalone`` command that copies ``toolkit``'s folder for ``backend``.
+        """Return the ``proto-tools eject-standalone`` command for ``(toolkit, backend)``.
 
         Args:
-            toolkit (str): The toolkit's directory name.
+            toolkit (str): Toolkit directory name.
             backend (str): Backend name.
 
         Returns:
-            str: The command line.
+            str: Ready-to-run CLI command string.
         """
         env_backend = cls._env_backend(toolkit, backend)
         flag = "" if env_backend == REFERENCE else f" --backend {env_backend}"
@@ -3183,7 +3162,7 @@ class ToolInstance:
 
     @classmethod
     def _find_script(cls, toolkit: str, backend: str = REFERENCE) -> Path:
-        """Find a backend's worker script (inference.py or run.py) in its folder (see ``_env_backend``)."""
+        """Locate the standalone worker script (``inference.py`` or ``run.py``) for ``(toolkit, backend)``."""
         tool_dir = cls._find_tool_dir(toolkit)
         if tool_dir is not None:
             standalone_dir = tool_dir / standalone_dir_name(cls._env_backend(toolkit, backend))
@@ -3199,12 +3178,12 @@ class ToolInstance:
         raise ValueError(f"No standalone script found for tool {toolkit!r}")
 
     def _setup_hash(self) -> str:
-        """Short SHA-256 of every setup input beside ``setup.sh``, and the resolved version files, for change detection.
+        """Return a short SHA-256 of the setup inputs and resolved versions for rebuild detection.
 
-        Every file in the folder counts, by name and content, so one ``setup.sh`` reads on its own (a
-        pinned release, say) rebuilds the env when it changes. Left out are the files setup never
-        installs: Python sources, which the worker runs from the checkout, ``platforms.yaml``,
-        dotfiles and subfolders.
+        Hashes every non-hidden, non-Python file beside ``setup.sh`` (excluding
+        ``platforms.yaml``) plus resolved Python and per-tool ``uv`` versions so any dependency or
+        installer change triggers a rebuild. Python worker scripts are excluded because they run
+        directly from the checkout.
         """
         h = hashlib.sha256()
         folder = self.setup_script.parent
@@ -3282,9 +3261,7 @@ class ToolInstance:
                     return toolkit.strip(), asset_kind.strip()
         return None
 
-    # Object-store and transfer errors that indicate an incomplete clone rather
-    # than a bad package. Paired with the wrapper text uv adds so a tool that runs
-    # git itself does not get pointed at uv's cache.
+    # Incomplete-clone signatures paired with uv's git wrapper text so unrelated git errors aren't matched.
     _GIT_CACHE_CORRUPTION_SIGNATURES: ClassVar[tuple[str, ...]] = (
         "unable to read tree",
         "unpack-objects failed",
@@ -3371,17 +3348,17 @@ class ToolInstance:
         return stale
 
     def _driver_too_old_reason(self, status: str) -> str | None:
-        """Return why the env cannot run on this machine's driver, or None when it can.
+        """Return why this machine's NVIDIA driver is too old for the env, or None if compatible.
 
-        Stale only when this driver is older than the build driver and too old for one of the env's
-        CUDA builds (older than the oldest driver ``compute_deps`` hands that build to). Keeps the env
-        when it cannot tell: an unreadable driver, no GPU, or no recorded build.
+        Flags an env only when this host's driver is older than the build driver and below the
+        minimum required by an installed torch or JAX CUDA build. Returns None when compatibility
+        cannot be determined (no GPU, unreadable driver, or unrecorded build).
 
         Args:
-            status (str): The env's STATUS.txt.
+            status (str): Contents of the env's ``STATUS.txt``.
 
         Returns:
-            str | None: The reason, or None when the env runs here.
+            str | None: Incompatibility reason, or None if the env can run here.
         """
         from proto_tools.utils import compute_deps
 
@@ -3399,7 +3376,7 @@ class ToolInstance:
         return None
 
     def _is_env_ok(self) -> bool:
-        """Check STATUS.txt, the Python executable, the setup hash, the compute build, and the weights."""
+        """Return True if ``STATUS.txt``, the Python binary, setup hash, compute build, and weights are valid."""
         status_file = self.env_path / "STATUS.txt"
         if not status_file.exists():
             return False
@@ -3574,9 +3551,8 @@ class ToolInstance:
 
         # Create fresh micromamba environment
         set_substatus(f"Setting up environment for {self.toolkit}")
-        # Set MAMBA_ROOT_PREFIX to the .micromamba dir (same filesystem as
-        # tool_envs/) so the package cache lives alongside the envs and
-        # micromamba can hardlink instead of copying (on macOS it always copies).
+        # Keep MAMBA_ROOT_PREFIX on the same filesystem as tool_envs/ so micromamba can hardlink
+        # packages (macOS always copies).
         mamba_env = {**os.environ, "MAMBA_ROOT_PREFIX": str(self._get_micromamba_root())}
         try:
             subprocess.run(
@@ -3622,14 +3598,11 @@ class ToolInstance:
                 f"{detail or '<no output>'}{self._fix_env_hint()}"
             ) from e
 
-        # Ensure foundation environment (provides git, curl, gcc, g++).
-        # Returns None when the host already provides these - see
-        # foundation_env.host_has_foundation_tools for the contract.
+        # Provision foundation env (git, curl, gcc, g++); returns None if host already has them.
         foundation_path = self._ensure_foundation_env()
 
-        # [no_passthrough] guards the worker's libraries at runtime. Setup builds with host tools such as
-        # git, whose libraries may come only from the parent's LD_LIBRARY_PATH (a cluster's module-loaded
-        # git), so it runs with the same environment every other toolkit's setup already gets
+        # [no_passthrough] only applies to workers; setup.sh keeps parent LD_LIBRARY_PATH so host
+        # build tools (e.g., module-loaded git) keep their libraries.
         env = _build_subprocess_env(
             self.device,
             tool_env_path=self.env_path,
@@ -3637,9 +3610,7 @@ class ToolInstance:
             toolkit=self.toolkit,
         )
 
-        # Prepend foundation env bin/ so setup scripts always have access to
-        # git, curl, gcc. Priority: tool_env/bin > foundation_env/bin > rest.
-        # Skipped when foundation_path is None (host satisfies the contract).
+        # Prepend foundation bin/ when needed; priority is tool_env/bin > foundation_env/bin > host.
         if foundation_path is not None:
             foundation_bin = str(foundation_path / "bin")
             path_parts = env["PATH"].split(":")
@@ -3706,9 +3677,7 @@ class ToolInstance:
             )
             self._build_failures[self.qualified_name] = tail
 
-            # Asset-not-provisioned signalled by the setup.sh sentinel:
-            # raise the typed exception so the test layer converts it to a skip
-            # instead of a hard failure.
+            # Surface setup.sh's missing-asset sentinel as a typed exception (tests skip on it).
             sentinel = self._parse_asset_sentinel(combined_output)
             if sentinel is not None:
                 toolkit, asset_kind = sentinel

@@ -231,7 +231,7 @@ class ESMFold2Config(MSAStructurePredictionConfig):
     )
 
     def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
-        """Refuse the sampler scales no ``cf-ef2`` flag carries, and more samples than it folds at once."""
+        """Reject unsupported sampler overrides and sample counts above ``cf-ef2``'s batch cap."""
         if backend == COLABFOLD:
             for field in ("step_scale", "noise_scale", "max_inference_sigma"):
                 if getattr(self, field) is not None:
@@ -249,11 +249,11 @@ class ESMFold2Config(MSAStructurePredictionConfig):
     def incompatible_input_reason(  # type: ignore[override]
         self, inputs: ESMFold2Input, backend: str, device: str
     ) -> str | None:
-        """Refuse a residue outside the twenty canonical amino acids on colabfold's Metal build.
+        """Reject non-canonical protein residues on ``colabfold``'s Metal build.
 
-        Only the protein chains: the divergence is in the language-model token a non-atomised
-        protein residue takes, so a ligand, a nucleic acid and an atomised modification are
-        tokenised the same way on both builds.
+        Only protein chains are checked: the bug is specific to language-model tokenization of
+        non-atomized protein residues, so ligands, nucleic acids, and atomized modifications match
+        across builds.
         """
         if backend == COLABFOLD and parse_device_string(device).kind == "mps":
             for comp_idx, sp_complex in enumerate(inputs.complexes):
@@ -501,12 +501,12 @@ def _run_esmfold2_on_complex(
 def _colabfold_alignments(
     checkpoint: str, sp_complex: Complex, complex_msas: ComplexMSAs | None
 ) -> tuple[list[str], dict[int, SentMSA]]:
-    """One A3M text per protein chain for ``cf-ef2``, and the rows each chain was sent.
+    """Build per-protein-chain A3M strings for ``cf-ef2`` and return rows sent per chain index.
 
-    ``cf-ef2`` takes one ``--a3m`` path per protein chain, in chain order, so a chain without an
-    alignment still needs its file, holding its own sequence alone. A chain's rows are its base
-    alignment with its deep unpaired rows beneath, which is what the reference folds. The
-    single-sequence checkpoint is sent no alignment at all.
+    ``cf-ef2`` expects one ``--a3m`` file per protein chain in order, so chains without alignments
+    receive query-only A3M text. Each aligned chain includes its base alignment plus deduplicated
+    unpaired depth rows, matching the reference backend. The single-sequence ``esmfold2-fast``
+    checkpoint receives no alignments.
     """
     texts: list[str] = []
     sent: dict[int, SentMSA] = {}
@@ -544,10 +544,9 @@ def _colabfold_sample_metrics(sample: dict[str, Any], include_pae_matrix: bool) 
 def _run_on_colabfold(
     config: ESMFold2Config, sp_complex: Complex, complex_msas: ComplexMSAs | None, instance: Any, seed: int
 ) -> Structure:
-    """Fold one complex with ``cf-ef2`` and report ESMFold2's metrics.
+    """Fold one complex via ``cf-ef2`` and return the highest-pLDDT :class:`Structure`.
 
-    The chains get the same rows the reference is sent, in files rather than in the job. The worker
-    turns the settings sent here into ``cf-ef2`` flags.
+    Passes the same MSA rows as the reference backend via separate A3M files.
     """
     texts, msa_sent = _colabfold_alignments(config.model_checkpoint, sp_complex, complex_msas)
     # Metal's cf-ef2 refuses a job carrying its own alignments, so the job goes over with none.

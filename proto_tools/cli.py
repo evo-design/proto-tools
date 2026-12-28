@@ -583,7 +583,7 @@ def _workspace_lines() -> dict[str, str]:
 
 
 def _gpus_line() -> str:
-    """Describe every accelerator on the machine, of every kind, e.g. ``mps:0 Apple M3 Max (68.7 GB)``."""
+    """Format a comma-separated summary of all detected accelerators across device kinds, or ``"none"``."""
     from proto_tools.utils.system_info import get_accelerator_info
 
     devices = [f"{gpu['device']} {gpu['name']} ({gpu['memory_gb']} GB)" for gpu in get_accelerator_info()]

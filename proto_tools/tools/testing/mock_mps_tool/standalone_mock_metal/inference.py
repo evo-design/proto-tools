@@ -1,7 +1,8 @@
-"""Standalone worker of the ``mock_metal`` backend of the mock MPS tools.
+"""Standalone worker for the mock MPS tools' ``mock_metal`` backend.
 
-A pure-Python stand-in for a native Metal engine, run in its own small environment. It doubles each
-value instead of running the reference worker's model, so tests can tell the two apart.
+A pure-Python stand-in for a native Metal engine that runs in its own lightweight environment. It
+doubles each input value instead of running the reference PyTorch model so tests can distinguish
+the two backends.
 """
 
 import json
@@ -25,13 +26,13 @@ def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
 
 
 def to_device(device: str) -> dict[str, Any]:
-    """Accept a move to the specified device, which a pure-Python engine needs no work for (called by DeviceManager)."""
+    """Acknowledge a device move as a no-op for the pure-Python mock engine (called by DeviceManager)."""
     logger.info("Moved the mock Metal engine to %s", device)
     return {"success": True, "device": device}
 
 
 def get_memory_stats() -> dict[str, Any]:
-    """Report that the mock engine allocates no accelerator memory (called by DeviceManager)."""
+    """Report that the mock engine does not allocate accelerator memory (called by DeviceManager)."""
     return {"available": False, "framework": "mock_metal", "reason": "The mock engine holds no tensors"}
 
 

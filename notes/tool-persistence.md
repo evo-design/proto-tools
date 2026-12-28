@@ -232,10 +232,10 @@ Two rules for tool authors:
 
 - **Mark every init-affecting field** `reload_on_change=True`. If a field
   changes how the model is constructed but is not marked, a persistent worker
-  will silently keep serving the stale model.
-  A field only some backends bake into the loaded model names them instead,
-  `reload_on_change=("reference",)`, so a backend that takes it per call keeps
-  its worker.
+  will silently keep serving the stale model. When only specific backends bake
+  the field into the loaded model, pass a tuple of backend names—e.g.
+  `reload_on_change=("reference",)`—so backends that accept it per call keep
+  their warm worker.
 - **Standalone scripts must not check for config changes themselves.** The
   `ToolInstance` layer handles restarts. If the standalone script also reloads
   the model, it will load twice.

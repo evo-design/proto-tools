@@ -1624,10 +1624,8 @@ def pytest_collection_modifyitems(config, items):
         if backend not in (None, _selection.ALL):
             _deselect(config, items, lambda item: _report_backend(item) == backend)
 
-        # Detect -k or --backend filtering. Note: pytest applies -k AFTER this hook,
-        # so we detect it from the config option. The actual selected_tools
-        # set is populated in the _env_report_clean_envs fixture which runs
-        # after all collection hooks (including -k) have completed.
+        # Detect -k / --backend here (pytest applies -k after this hook); _env_report_clean_envs
+        # populates selected_tools once collection finishes.
         if _env_report_collector is not None:
             k_expr = config.getoption("-k", default=None)
             _env_report_collector.is_filtered = bool(k_expr) or backend not in (None, _selection.ALL)
@@ -1686,10 +1684,8 @@ def pytest_collection_modifyitems(config, items):
             if "skip_ci" in item.keywords:
                 item.add_marker(skip_ci)
 
-    # GPU/CPU dispatch: --cpu-only and --gpu-only are *selection filters* only.
-    # Whether a uses_gpu test runs is decided solely by the GPU probes below
-    # (_gpu_shortfall). A remote device bypasses every hardware gate because
-    # the GPUs live on the server, not on this machine.
+    # --cpu-only / --gpu-only are selection filters only; GPU readiness is checked via
+    # _gpu_shortfall below (bypassed for remote devices, where GPUs live on the server).
     use_remote = config.getoption("--use-modal")
 
     # Under --use-modal a benchmark can only run where a deployment exists, and TOOL_MAP is that

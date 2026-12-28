@@ -284,6 +284,12 @@ Thank you to <a href="https://modal.com"><img src="https://github.com/modal-labs
 for sponsoring the compute used to develop and test the remote execution layer, and for making it
 straightforward to host this catalogue.
 
+Thank you to <a href="https://github.com/sokrypton"><img src="https://github.com/sokrypton.png?size=40" alt="" height="16" align="absmiddle"> Sergey Ovchinnikov</a>
+and the <a href="https://github.com/sokrypton/colabfold-cuda">colabfold-cuda</a> and
+<a href="https://github.com/sokrypton/colabfold-metal">colabfold-metal</a> projects for the fast
+native CUDA and Apple Silicon (Metal) backends that power structure prediction across AlphaFold2,
+AlphaFold3, Boltz-2, Chai-1, ESMFold2, Mol-1, OpenDDE, Protenix, and RoseTTAFold3.
+
 Thank you to <a href="https://www.stanford.edu"><img src="https://www.stanford.edu/icon1.png" alt="" height="16" align="absmiddle"> Stanford University</a>
 and the <a href="https://arcinstitute.org"><img src="https://github.com/arcinstitute.png?size=40" alt="" height="16" align="absmiddle"> Arc Institute</a>
 for supporting this work's development.

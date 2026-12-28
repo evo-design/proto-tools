@@ -57,7 +57,7 @@ class MockPyTorchMultiGPUToolConfig(GPUToolConfig):
     )
 
     def cpu_warning(self) -> str | None:
-        """A mock tool runs anywhere, so tests stay quiet."""
+        """Return None to suppress CPU warnings in tests."""
         return None
 
     hidden_size: int = ConfigField(

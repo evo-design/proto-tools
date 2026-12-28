@@ -184,7 +184,7 @@ class CherimoyaGradientConfig(GPUToolConfig, GradientConfig):
     }
 
     def cpu_warning(self) -> str | None:
-        """Cherimoya models are small enough to run on cpu."""
+        """Return None because Cherimoya models are small enough to run on CPU."""
         return None
 
     collection: CherimoyaCollectionKey = ConfigField(

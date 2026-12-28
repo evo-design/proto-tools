@@ -10,8 +10,8 @@ Three related concerns live together here:
 3. **Device Movement** — move a PyTorch model between devices with proper GPU
    memory cleanup. JAX tools pin their device and respawn instead of moving.
 
-Device strings name a kind: ``cpu``, ``cuda`` (NVIDIA GPUs) or ``mps`` (the Apple GPU, always
-``mps:0``). Helpers that touch an accelerator dispatch on that kind through :func:`device_kind`.
+Device strings specify a kind: ``cpu``, ``cuda`` (NVIDIA GPUs), or ``mps`` (Apple GPU, always
+``mps:0``). Accelerator helpers dispatch on this kind via :func:`device_kind`.
 """
 
 import functools
@@ -27,16 +27,16 @@ logger = get_logger(__name__)
 
 
 def device_kind(device: str) -> str:
-    """Return the kind a device string names: ``"cpu"``, ``"cuda"`` or ``"mps"``.
+    """Return the device kind (``"cpu"``, ``"cuda"``, or ``"mps"``) from a device string.
 
     Args:
-        device (str): A device string, e.g. ``"cuda:0,cuda:1"``, ``"mps"`` or ``"cpu"``.
+        device (str): Device string (e.g. ``"cuda:0,cuda:1"``, ``"mps"``, or ``"cpu"``).
 
     Returns:
-        str: The part before the first ``:``, ``x`` count or ``,``.
+        str: Device kind prefix before any ``:``, ``x`` count, or ``,``.
 
     Raises:
-        ValueError: If the string names none of these kinds.
+        ValueError: If ``device`` does not match any supported kind.
     """
     head = device.strip().split(",")[0].split(":")[0]
     for kind in ("cpu", "cuda", "mps"):
@@ -46,10 +46,12 @@ def device_kind(device: str) -> str:
 
 
 def empty_cache(device: str) -> None:
-    """Free PyTorch's cached allocator memory on ``device``'s kind. No-op for cpu or without torch.
+    """Free PyTorch's cached allocator memory for the accelerator kind of ``device``.
+
+    No-op for CPU devices or when PyTorch is not installed.
 
     Args:
-        device (str): The device whose cache to free, e.g. ``"cuda:1"`` or ``"mps:0"``.
+        device (str): Device whose allocator cache to free (e.g. ``"cuda:1"`` or ``"mps:0"``).
     """
     kind = device_kind(device)
     if kind == "cpu":
@@ -105,18 +107,18 @@ def _parse_cuda_indices(device: str) -> list[int] | None:
 
 
 def parse_cuda_visible_devices(raw: str | None) -> list[str] | None:
-    """Return the ``CUDA_VISIBLE_DEVICES`` entries the CUDA runtime honours, checking only their form.
+    """Parse ``CUDA_VISIBLE_DEVICES`` entries honored by the CUDA runtime, validating syntax only.
 
-    A copy of ``proto_tools.utils.device.parse_cuda_visible_devices`` without the nvidia-smi checks
-    (tool workers cannot import proto_tools; a parity test keeps the two in step). The runtime reads
-    left to right, trims each entry, and stops at the first one that is empty, malformed, or switches
-    between index and UUID form; a GPU named twice makes it refuse the whole list.
+    Mirrors ``proto_tools.utils.device.parse_cuda_visible_devices`` without nvidia-smi checks
+    (tool workers cannot import ``proto_tools``; a parity test keeps them in sync). The runtime
+    parses left to right, trimming each entry and stopping at the first empty, malformed, or
+    format-switching (index vs. UUID) entry; any duplicate invalidates the entire list.
 
     Args:
-        raw (str | None): The variable's value, or None when it is unset.
+        raw (str | None): Value of ``CUDA_VISIBLE_DEVICES``, or ``None`` if unset.
 
     Returns:
-        list[str] | None: None when unset; otherwise the honoured entries, possibly empty.
+        list[str] | None: ``None`` when unset; otherwise the honored entries (possibly empty).
     """
     if raw is None:
         return None
@@ -154,11 +156,11 @@ sys.exit(0 if not failed and integrated.value else 1)
 
 @functools.cache
 def gpu_shares_system_memory() -> bool:
-    """Report whether GPU 0 is an integrated GPU, whose memory is the host's RAM.
+    """Return whether GPU 0 is an integrated GPU that shares host RAM.
 
-    The driver is asked in a short-lived child process, so the caller never calls ``cuInit``
-    and can still fork without exec afterwards (DataLoader workers, multiprocessing). Any
-    failure, including a missing driver, reads as a discrete GPU.
+    Queries the driver in a short-lived child process so the caller never invokes ``cuInit``
+    and remains safe to fork without exec (e.g. DataLoader workers or multiprocessing). Any
+    failure, including a missing driver, is treated as a discrete GPU.
     """
     try:
         query = subprocess.run(  # noqa: S603 -- fixed script run by this interpreter
@@ -298,8 +300,8 @@ def resolve_jax_device(device: str) -> Any:
         Any: jax.Device object for the specified device.
 
     Raises:
-        ValueError: If the device index is out of range, or the device is the Apple GPU, which JAX
-            does not support.
+        ValueError: If the device index is out of range, or if an MPS device is requested
+            (JAX does not support Apple GPUs).
         ImportError: If JAX is not installed.
     """
     if device_kind(device) == "mps":
@@ -344,20 +346,19 @@ def resolve_jax_device(device: str) -> Any:
 
 
 def set_current_cuda_device(device: str) -> None:
-    """Make the first GPU ``device`` names PyTorch's current CUDA device.
+    """Set PyTorch's current CUDA device to the first GPU specified by ``device``.
 
-    A worker that is not pinned sees every GPU, and code that does not take a device argument
-    (``.cuda()``, a bare ``"cuda"``, ``torch.cuda.current_device()``, Triton kernel launches,
-    ``empty_cache()``) uses the current device, which starts as GPU 0. Call this with the leased
-    device before anything touches CUDA, so that code lands on the lease. A literal ``"cuda:0"``
-    is not affected, nor is anything that already passes an explicit device.
+    Unpinned workers see all GPUs, so calls without an explicit device argument (``.cuda()``,
+    bare ``"cuda"``, ``torch.cuda.current_device()``, Triton kernel launches, ``empty_cache()``)
+    default to GPU 0. Call this with the leased device before any CUDA operation so those calls
+    target the lease. Explicit device strings like ``"cuda:0"`` are unaffected.
 
-    CUDA only: callers check ``device_kind(device) == "cuda"`` before calling. No-op for a bare
-    ``"cuda"`` (no index), a malformed index, or when torch or CUDA is unavailable. For a
-    multi-GPU lease (``"cuda:2,3"``) the first GPU becomes current.
+    CUDA only: callers should check ``device_kind(device) == "cuda"`` first. No-op for bare
+    ``"cuda"``, malformed indices, or when PyTorch/CUDA is unavailable. For multi-GPU leases
+    (e.g. ``"cuda:2,3"``), the first GPU becomes current.
 
     Args:
-        device (str): Device string, e.g. ``"cuda:1"``.
+        device (str): CUDA device string (e.g. ``"cuda:1"``).
 
     Raises:
         ValueError: If ``device`` is not a CUDA device.
@@ -384,25 +385,24 @@ _OFFLOADED_ATTRS = "_proto_offloaded_tensor_attrs"
 
 
 def _move_unregistered_tensors(module: Any, new_device: str, copy: Callable[[Any], Any] | None = None) -> int:
-    """Move tensors that a module tree holds as plain attributes, which ``nn.Module.to`` skips.
+    """Move tensors stored as plain attributes on a module tree, which ``nn.Module.to`` skips.
 
-    ``.to()`` moves only registered parameters and buffers. Models also cache tensors as plain
-    attributes (rotary ``cos``/``sin`` tables, a time vector, a reference to a parameter whose
-    owning module left the tree), and after a move those still point at the old device, so the
-    next forward pass mixes devices. Each such tensor on a GPU (cuda or mps) other than
-    ``new_device`` is moved. One this helper moved to the CPU (an offload) is remembered and moved
-    back when the model returns to a GPU; tensors the model keeps on the CPU on purpose are left alone. A
-    parameter moves in place (``.data``), so every reference to it follows, and a cached tensor is
-    replaced.
+    ``.to()`` only moves registered parameters and buffers. Models also store tensors as plain
+    attributes (e.g. rotary ``cos``/``sin`` tables, time vectors, or references to detached
+    parameters), which otherwise stay on the old device and cause device-mismatch errors on the
+    next forward pass. Every such tensor on a GPU (CUDA or MPS) other than ``new_device`` is
+    moved. Tensors offloaded to CPU by this helper are tracked and moved back when returning to a
+    GPU, while tensors intentionally kept on CPU are untouched. Parameters are updated in place
+    (via ``.data``) so all references follow; cached tensors are replaced.
 
     Args:
-        module (Any): The root ``nn.Module``.
+        module (Any): Root ``nn.Module``.
         new_device (str): Target device string.
-        copy (Callable[[Any], Any] | None): Moves one tensor to ``new_device``, for a move between
-            GPUs (``_gpu_to_gpu_copier``); ``None`` uses ``tensor.to(new_device)``.
+        copy (Callable[[Any], Any] | None): Per-tensor mover for GPU-to-GPU transfers
+            (``_gpu_to_gpu_copier``); ``None`` falls back to ``tensor.to(new_device)``.
 
     Returns:
-        int: How many tensors were moved.
+        int: Number of tensors moved.
     """
     import torch
 
@@ -551,12 +551,12 @@ def move_model_to_device(
     path here.
 
     For PyTorch models (nn.Module or objects with .to()):
-        - Calls model.to(new_device); a module or tensor moving from one GPU to another is copied
-          directly with ``cudaMemcpyPeerAsync`` instead, at the same speed, since PyTorch's own
-          GPU-to-GPU copy opens a CUDA context on every visible GPU (``_gpu_to_gpu_copier``)
+        - Calls ``model.to(new_device)``; for direct GPU-to-GPU moves of modules or tensors, copies
+          with ``cudaMemcpyPeerAsync`` instead so PyTorch does not open a CUDA context on every
+          visible GPU (``_gpu_to_gpu_copier``)
         - Frees the old GPU's cached memory (``empty_cache``) when moving off it
-        - Makes a CUDA ``new_device`` the current CUDA device (``set_current_cuda_device``), so later
-          ``.cuda()``, bare ``"cuda"`` and Triton launches follow the model
+        - Sets ``new_device`` as the current CUDA device (``set_current_cuda_device``) when moving
+          to CUDA so subsequent ``.cuda()``, bare ``"cuda"``, and Triton launches follow the model
 
     For non-ML models (CLI tools, etc.):
         - Returns as-is (no device movement needed)
@@ -609,9 +609,8 @@ def move_model_to_device(
 
         # Check if model has PyTorch's .to() method
         if hasattr(model_or_params, "to") and callable(model_or_params.to):
-            # Between two GPUs, copy directly without PyTorch's copy path, which would open a CUDA
-            # context on every visible GPU (see _gpu_to_gpu_copier). Objects that are neither a
-            # module nor a tensor only offer their own .to(), so they move with it.
+            # Copy directly between GPUs without PyTorch's default path (which opens contexts on
+            # every visible GPU); fall back to .to() for non-module/non-tensor objects.
             copy = _gpu_to_gpu_copier(old_device, new_device)
             if copy is not None and isinstance(model_or_params, torch.nn.Module):
                 model_or_params._apply(copy)  # what Module.to does, with this copy per tensor

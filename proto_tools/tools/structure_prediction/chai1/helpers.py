@@ -117,13 +117,13 @@ def _glycan_string_heavy_atom_count(glycan_string: str) -> int:
 
 @dataclass(frozen=True)
 class GlycosidicBond:
-    """A bond between two sugars of a glycan, from the parent's oxygen to the child's carbon.
+    """Glycosidic bond connecting a parent sugar's oxygen to a child sugar's carbon.
 
     Attributes:
-        parent (int): The parent sugar's index in the glycan, 0-based.
-        child (int): The child sugar's index, 0-based.
-        parent_atom (str): The parent's atom, ``O<n>``.
-        child_atom (str): The child's atom, ``C<n>``.
+        parent (int): 0-based index of the parent sugar in the glycan.
+        child (int): 0-based index of the child sugar in the glycan.
+        parent_atom (str): Parent oxygen atom name (``O<n>``).
+        child_atom (str): Child carbon atom name (``C<n>``).
     """
 
     parent: int
@@ -133,19 +133,19 @@ class GlycosidicBond:
 
 
 def glycan_sugars_and_bonds(glycan_string: str) -> tuple[list[str], list[GlycosidicBond]]:
-    """Parse a Chai-1 glycan string into its sugars, in order, and the bonds between them.
+    """Parse a Chai-1 glycan string into ordered sugar CCD codes and glycosidic bonds.
 
-    Mirrors chai-lab's parser (``chai_lab/data/parsing/glycans.py``): a bracket opens a branch on
-    the sugar before it, ``s-d`` bonds that sugar's ``O<s>`` to the next sugar's ``C<d>``.
+    Mirrors ``chai_lab/data/parsing/glycans.py``: parentheses open a branch on the preceding sugar,
+    and ``s-d`` links that sugar's ``O<s>`` to the next sugar's ``C<d>``.
 
     Args:
-        glycan_string (str): Chai-1 glycan string (e.g., ``"MAN(6-1 FUC)(4-1 MAN)"``).
+        glycan_string (str): Chai-1 glycan specification (e.g., ``"MAN(6-1 FUC)(4-1 MAN)"``).
 
     Returns:
-        tuple[list[str], list[GlycosidicBond]]: Each sugar's CCD code, and the bonds.
+        tuple[list[str], list[GlycosidicBond]]: Sugar CCD codes and glycosidic bonds.
 
     Raises:
-        ValueError: If the glycan string cannot be parsed.
+        ValueError: If ``glycan_string`` is malformed.
     """
     sugars: list[str] = []
     parents: list[int] = []

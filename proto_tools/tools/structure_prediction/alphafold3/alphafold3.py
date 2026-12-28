@@ -245,7 +245,7 @@ class AlphaFold3Config(MSAStructurePredictionConfig):
     )
 
     def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
-        """Refuse the reference's own image and output folder on ``colabfold``, which has neither."""
+        """Reject reference-only ``sif_path`` and ``output_dir`` on the ``colabfold`` backend."""
         if backend == COLABFOLD:
             for name in ("sif_path", "output_dir"):
                 if getattr(self, name) is not None:
@@ -365,9 +365,7 @@ def run_alphafold3(
             with open(input_json_path, "w") as f:
                 json.dump(input_json, f, indent=2)
 
-            # Prepare dispatch input. The inference.py side picks the sif path
-            # when either config.sif_path is set or setup.sh provisioned one at
-            # $VENV_PATH/alphafold3.sif; otherwise it uses the env-based install.
+            # Worker uses sif_path (or $VENV_PATH/alphafold3.sif) if present, else the conda env.
             input_data = {
                 "input_json_path": input_json_path,
                 "output_dir": output_dir,
@@ -421,10 +419,7 @@ def run_alphafold3(
 # Helper Functions
 # ============================================================================
 def _inline_msas(job: AF3JobJSON, sp_complex: Complex, complex_msas: ComplexMSAs | None) -> dict[int, SentMSA]:
-    """Write each protein chain's rows inline into a ``cf-af3`` job, the rows the reference is written.
-
-    Returns the rows sent per protein chain index.
-    """
+    """Embed per-chain MSAs inline into a ``cf-af3`` job and return rows sent per chain index."""
     if complex_msas is None:
         return {}
     slots = af3_msa_slots(
@@ -445,11 +440,7 @@ def _run_on_colabfold(
     seeds: list[int],
     instance: Any,
 ) -> Structure:
-    """Fold one complex with ``cf-af3 --model=af3`` and report AlphaFold 3's metrics.
-
-    The chains get the rows the reference is written, inline in the job. The worker turns the
-    settings sent here into ``cf-af3`` flags.
-    """
+    """Fold one complex via ``cf-af3 --model=af3`` and return the top-ranked :class:`Structure`."""
     msa_sent = _inline_msas(job, sp_complex, complex_msas)
     result = ToolInstance.dispatch(
         "alphafold3",

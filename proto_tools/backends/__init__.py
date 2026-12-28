@@ -1,11 +1,10 @@
-"""Execution backends: the engines a tool can run on besides its reference implementation.
+"""Execution backends: alternative engines a tool can run on alongside its reference implementation.
 
-Every tool runs on the ``reference`` backend, its upstream implementation. A config lists the
-backends its toolkit implements, with the device kinds each runs on, in ``supported_backend_devices``
-and picks one with its ``backend`` field, which ``None`` resolves per call (see
-:meth:`proto_tools.utils.base_config.BaseConfig.resolve_execution`). This module registers the
-backends that exist. Each one is described by a :class:`BackendSpec` that names it and says
-whether this machine can run it.
+Every tool supports the ``reference`` backend (its upstream implementation). A tool config declares
+its supported backends and their device kinds in ``supported_backend_devices`` and selects one via
+``backend`` (leaving it ``None`` resolves the backend per call; see
+:meth:`proto_tools.utils.base_config.BaseConfig.resolve_execution`). This module maintains the
+registry of available backends, each described by a :class:`BackendSpec`.
 
 See ``notes/backends.md``.
 """
@@ -70,28 +69,29 @@ BackendDevices: TypeAlias = Mapping[str, AbstractSet[str]]
 
 
 def _runs_anywhere(_device: str) -> str | None:
-    """Hardware check of a backend with no requirement beyond its device kinds."""
+    """Default hardware check for backends with no requirements beyond their supported device kinds."""
     return None
 
 
 @dataclass(frozen=True)
 class IncompatibleCombination:
-    """Field values a backend does not implement together.
+    """Combination of field values that a backend does not support together.
 
-    It matches a config when every listed field holds one of its listed values. A config lists these
-    in ``backend_incompatible_combinations``. A value refused on its own takes
-    ``ConfigField(backend_incompatible_values=...)`` instead.
+    Matches a config when every listed field has one of its listed values. Declared on a config via
+    ``backend_incompatible_combinations``. For a single field value that is unsupported on its own,
+    use ``ConfigField(backend_incompatible_values=...)`` instead.
 
     Attributes:
-        backend (str): A backend name, or ``"<backend>:<device kind>"`` for one build only.
-        values (dict[str, tuple[Any, ...]]): Each field's refused values, for two or more fields.
+        backend (str): Backend name, or ``"<backend>:<device kind>"`` to scope the rule to one build.
+        values (dict[str, tuple[Any, ...]]): Mapping from field name to its incompatible values (must
+            include at least two fields).
     """
 
     backend: str
     values: dict[str, tuple[Any, ...]]
 
     def __post_init__(self) -> None:
-        """Reject a single field and a value set that is not a tuple."""
+        """Validate that at least two fields are listed and each value set is a tuple."""
         if len(self.values) < 2:
             raise TypeError(
                 f"IncompatibleCombination({self.backend!r}): list two or more fields; "
@@ -107,18 +107,18 @@ class IncompatibleCombination:
 
 @dataclass(frozen=True)
 class BackendSpec:
-    """One execution backend.
+    """Specification for a registered execution backend.
 
     Attributes:
-        name (str): Identifier used in ``config.backend`` and ``PROTO_BACKEND``.
-        label (str): Human-readable name.
-        description (str): One line on what the backend is.
-        hardware_reason (Callable[[str], str | None]): Returns why this machine cannot run the
-            backend on a local device string such as ``"cuda:0"``, or None when it can.
-        preferred_on (frozenset[str]): Platform keys (see :func:`platform_key`) where an
-            unspecified backend resolves to this one ahead of ``reference``.
-        aliases (frozenset[str]): Other names accepted for the backend wherever a backend is named,
-            e.g. ``colabfold-metal`` for ``colabfold_metal``. Each names this backend everywhere.
+        name (str): Canonical identifier used in ``config.backend`` and ``PROTO_BACKEND``.
+        label (str): Human-readable display name.
+        description (str): Short summary of the backend.
+        hardware_reason (Callable[[str], str | None]): Callback returning why this machine cannot run
+            the backend on a local device string (e.g. ``"cuda:0"``), or ``None`` if supported.
+        preferred_on (frozenset[str]): Platform keys (see :func:`platform_key`) where automatic
+            backend resolution tries this backend before ``reference``.
+        aliases (frozenset[str]): Alternative names accepted for this backend (e.g.
+            ``"colabfold-metal"`` for ``"colabfold_metal"``).
     """
 
     name: str
@@ -137,18 +137,18 @@ _ALIAS_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
 
 
 def register_backend(spec: BackendSpec) -> None:
-    """Register a backend.
+    """Register an execution backend.
+
+    Re-registering an identical spec is a no-op so modules can be re-imported safely (callables are
+    compared by module and qualified name).
 
     Args:
-        spec (BackendSpec): The backend to register.
-
-    Registering an identical spec again does nothing, so a module that registers a backend can be
-    imported again. Callables compare by where they are defined.
+        spec (BackendSpec): Backend specification to register.
 
     Raises:
-        ValueError: If a different backend of that name is already registered, the name is not a
-            lowercase identifier usable in a directory or environment variable name, or the name or
-            an alias is already a backend's name or alias.
+        ValueError: If a different spec with the same name is already registered, if the name is not
+            a valid lowercase identifier for directory and environment names, or if the name or an
+            alias collides with an existing backend name or alias.
     """
     if (registered := _BACKENDS.get(spec.name)) is not None:
         if _identity(registered) == _identity(spec):
@@ -176,21 +176,21 @@ def register_backend(spec: BackendSpec) -> None:
 
 
 def _identity(spec: BackendSpec) -> tuple[Any, ...]:
-    """Return ``spec``'s fields with each callable named by its module and qualified name."""
+    """Return ``spec``'s field values, replacing callables with ``(module, qualname)`` tuples."""
     return tuple((value.__module__, value.__qualname__) if callable(value) else value for value in vars(spec).values())
 
 
 def get_backend(name: str) -> BackendSpec:
-    """Return the registered backend called ``name``.
+    """Look up a registered backend by canonical name.
 
     Args:
-        name (str): Backend name.
+        name (str): Canonical backend name.
 
     Returns:
-        BackendSpec: The backend.
+        BackendSpec: Registered backend specification.
 
     Raises:
-        ValueError: If no backend of that name is registered.
+        ValueError: If no backend with that name is registered.
     """
     try:
         return _BACKENDS[name]
@@ -199,40 +199,40 @@ def get_backend(name: str) -> BackendSpec:
 
 
 def canonical_backend(name: str) -> str:
-    """Return the backend ``name`` refers to: the backend it is an alias of, or else ``name`` itself.
+    """Resolve a backend alias to its canonical name, returning ``name`` unchanged if not an alias.
 
     Args:
-        name (str): A backend name or alias.
+        name (str): Backend name or alias.
 
     Returns:
-        str: The backend's name.
+        str: Canonical backend name.
     """
     return _ALIASES.get(name, name)
 
 
 def backend_choices(backends: Iterable[str]) -> list[str]:
-    """Return ``backends``, then their aliases: every name a caller may pass for one of them.
+    """Return all accepted names for ``backends``: each canonical name followed by its aliases.
 
     Args:
-        backends (Iterable[str]): Backend names.
+        backends (Iterable[str]): Canonical backend names.
 
     Returns:
-        list[str]: The names, then the aliases of each in turn, sorted per backend.
+        list[str]: Canonical names in order, followed by each backend's sorted aliases.
     """
     names = list(backends)
     return names + [alias for name in names for alias in sorted(_aliases_of(name))]
 
 
 def invalid_backend_reason(name: str, valid: Iterable[str]) -> str:
-    """Return the reason a call naming ``name`` is refused when only ``valid`` backends are accepted.
+    """Format an error reason when ``name`` is not among the ``valid`` backends.
 
     Args:
-        name (str): The name the caller passed.
-        valid (Iterable[str]): The backends accepted there, in the order to list them.
+        name (str): Backend name supplied by the caller.
+        valid (Iterable[str]): Accepted canonical backend names, in display order.
 
     Returns:
-        str: For example ``"invalid backend 'mock_metla'; valid backends: reference, mock_metal
-            (aliases: mock-metal)"``.
+        str: Message listing the valid backends and their aliases, e.g.
+            ``"invalid backend 'mock_metla'; valid backends: reference, mock_metal (aliases: mock-metal)"``.
     """
     listed = []
     for backend in valid:
@@ -242,7 +242,7 @@ def invalid_backend_reason(name: str, valid: Iterable[str]) -> str:
 
 
 def _aliases_of(backend: str) -> frozenset[str]:
-    """Return the aliases of ``backend``, none for a name no backend has."""
+    """Return the aliases registered for ``backend``, or an empty frozenset if unregistered."""
     spec = _BACKENDS.get(backend)
     return spec.aliases if spec is not None else frozenset()
 
@@ -257,13 +257,13 @@ def backend_names() -> list[str]:
 
 
 def standalone_dir_name(backend: str) -> str:
-    """Return the name of a toolkit's folder for ``backend``: ``standalone`` or ``standalone_<backend>``.
+    """Return a toolkit's standalone directory name for ``backend`` (``standalone`` or ``standalone_<backend>``).
 
     Args:
-        backend (str): Backend name.
+        backend (str): Canonical backend name.
 
     Returns:
-        str: The folder name inside a toolkit directory.
+        str: Directory name inside a toolkit folder.
     """
     return "standalone" if backend == REFERENCE else f"standalone_{backend}"
 
