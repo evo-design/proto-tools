@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -50,13 +51,15 @@ def schedule(uv: Path, cache_dir: Path) -> None:
     state = state_dir(cache_dir)
     state.mkdir(parents=True, exist_ok=True)
     with open(state / "prune.log", "a") as log:
-        subprocess.Popen(
+        process = subprocess.Popen(
             [sys.executable, "-m", __name__, str(uv), str(cache_dir)],
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=log,
             start_new_session=True,
         )
+    # Reap it when it exits, or Python warns "subprocess N is still running" for the dropped Popen.
+    threading.Thread(target=process.wait, name="uv-prune-reaper", daemon=True).start()
 
 
 def prune(uv: Path, cache_dir: Path) -> bool:
