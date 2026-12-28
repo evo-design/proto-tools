@@ -67,7 +67,9 @@ Every config has backends; nothing opts in.
   kind on a config that does not inherit `GPUToolConfig`. The JSON schema exports the table
   sorted, and the deployment fingerprint ignores it.
 - `backend: str | None` is a field on `BaseConfig`. `None` resolves per call. It is part of the
-  cache key, so results from different backends never share an entry. The JSON schema lists the
+  cache key, so results from different backends never share an entry. A backend that lists more
+  than one accelerator kind also keys the resolved device kind, so its cuda and mps builds never
+  share one either. The JSON schema lists the
   table's keys as its choices.
 - Every output records the backend that produced it in `BaseToolOutput.backend`. Error outputs
   and iterable cache hits record it too.

@@ -471,10 +471,21 @@ class BaseConfig(BaseModel):
 
         Nested configs are excluded field by field like the outer one, so a setting that does not
         change the result (``verbose``, ``device``, ``timeout``) never splits the cache, whether it
-        sits on this config or on one nested inside it.
+        sits on this config or on one nested inside it. The one exception is a backend built for
+        several accelerator kinds: its builds' results differ, so the device kind joins the key.
         """
         model_dict = self.model_dump(exclude_none=True, exclude=_cache_exclude_map(self))
+        if (build := self._build_kind()) is not None:
+            model_dict["build"] = build
         return json.dumps(model_dict, sort_keys=True, default=str)
+
+    def _build_kind(self) -> str | None:
+        """Return the device kind naming this config's build, or None for a single-build backend."""
+        kinds = self.supported_backend_devices.get(self.backend or "", ())
+        if sum(kind in kinds for kind in ACCELERATOR_KINDS) < 2:
+            return None
+        kind = parse_device_string(self.device).kind
+        return kind if kind in kinds else None
 
     device: str = ConfigField(
         title="Device",

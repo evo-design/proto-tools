@@ -539,6 +539,20 @@ def test_backends_never_share_a_cache_entry(clean_registry, mock_backend, monkey
     assert hit.backend == "mockbe"
 
 
+def test_builds_of_one_backend_never_share_a_cache_entry(mock_backend):
+    class _TwoBuilds(GPUToolConfig):
+        """``mockbe`` has a cuda build and an mps build; ``reference`` one accelerator build."""
+
+        supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}, "mockbe": {"cuda", "mps"}}
+
+    def key(backend: str, device: str) -> str:
+        return _TwoBuilds(backend=backend, device=device).cache_key()
+
+    assert key("mockbe", "cuda:0") != key("mockbe", "mps:0")
+    assert key("mockbe", "cuda:0") == key("mockbe", "cuda:1")
+    assert key(REFERENCE, "cpu") == key(REFERENCE, "cuda:0")
+
+
 def test_caller_config_is_left_unresolved(clean_registry, mock_backend):
     spec = _register(clean_registry, "backend-copy-tool", _CpuConfig)
     config = _CpuConfig()
