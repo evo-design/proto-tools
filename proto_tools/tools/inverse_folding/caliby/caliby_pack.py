@@ -17,10 +17,10 @@ from proto_tools.tools.inverse_folding.caliby.caliby_sample import (
 from proto_tools.tools.inverse_folding.structure_staging import staged_structure
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -54,7 +54,7 @@ class CalibyPackInput(BaseToolInput):
         return list(value)
 
 
-class CalibyPackConfig(BaseConfig):
+class CalibyPackConfig(GPUToolConfig):
     """Configuration for Caliby sidechain packing.
 
     Attributes:
@@ -87,13 +87,6 @@ class CalibyPackConfig(BaseConfig):
         default=1.5,
         gt=0.0,
         description="Step scale (eta) for sidechain diffusion.",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on, e.g. 'cuda', 'cuda:0' or 'cpu'.",
-        include_in_key=False,
-        examples=["cuda", "cpu"],
     )
 
     @field_validator("model_checkpoint")

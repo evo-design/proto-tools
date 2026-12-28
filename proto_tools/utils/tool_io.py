@@ -629,6 +629,7 @@ class BaseToolInput(BaseModel):
 OUTPUT_METADATA_FIELDS: set[str] = {
     "tool_id",
     "tool_version",
+    "backend",
     "execution_time",
     "timestamp",
     "success",
@@ -653,6 +654,8 @@ class BaseToolOutput(BaseModel, ABC):
         tool_version (str | None): Version of the toolkit that produced the output,
             from its ``versions.yaml``. Suffixed ``+dirty`` when the source no longer
             matches that version. See ``notes/versioning.md``.
+        backend (str | None): The backend that produced the output, e.g. ``"reference"``. See
+            ``notes/backends.md``.
         execution_time (float | None): Execution time in seconds.
         timestamp (datetime): Execution timestamp.
         success (bool | None): Whether execution succeeded. ``True`` for any
@@ -685,6 +688,11 @@ class BaseToolOutput(BaseModel, ABC):
         default=None,
         title="Tool Version",
         description="Toolkit version from versions.yaml; suffixed '+dirty' if the source has changed",
+    )
+    backend: str | None = Field(
+        default=None,
+        title="Execution Backend",
+        description="Backend that produced this result, e.g. 'reference'.",
     )
     execution_time: float | None = Field(
         default=None,

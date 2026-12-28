@@ -13,10 +13,10 @@ from pydantic import Field
 
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -40,7 +40,7 @@ class MockJAXMultiGPUToolInput(BaseToolInput):
     )
 
 
-class MockJAXMultiGPUToolConfig(BaseConfig):
+class MockJAXMultiGPUToolConfig(GPUToolConfig):
     """Config for mock JAX multi-GPU tool.
 
     Attributes:

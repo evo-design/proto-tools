@@ -20,10 +20,10 @@ if TYPE_CHECKING:
 from proto_tools.databases import DatasetRegistry, MMseqs2DatabaseEntry, get_dataset_dir
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -225,7 +225,7 @@ class Mmseqs2SearchProteinsOutput(BaseToolOutput):
 
 
 # Config:
-class Mmseqs2SearchProteinsConfig(BaseConfig):
+class Mmseqs2SearchProteinsConfig(GPUToolConfig):
     """Configuration object for MMseqs2 protein search.
 
     The target collection (inline list or named DB) lives here because every

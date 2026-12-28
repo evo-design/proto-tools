@@ -9,7 +9,7 @@ from typing import Any, ClassVar, Literal, cast
 from pydantic import ValidationError, field_validator
 from pydantic_core import InitErrorDetails, core_schema
 
-from proto_tools.utils import BaseConfig, BaseToolInput, ConfigField, InputField
+from proto_tools.utils import BaseToolInput, ConfigField, GPUToolConfig, InputField
 from proto_tools.utils.device import RemoteDevice
 from proto_tools.utils.sequence import return_invalid_nucleotide_chars
 from proto_tools.utils.tool_io import Metrics, MetricSpec
@@ -349,7 +349,7 @@ class ParadeSequenceInput(BaseToolInput):
         return len(self.sequences)
 
 
-class ParadeCheckpointConfig(_SafeCheckpointUrlConfigMixin, BaseConfig):
+class ParadeCheckpointConfig(_SafeCheckpointUrlConfigMixin, GPUToolConfig):
     """Shared checkpoint-provisioning fields for PARADE predictors.
 
     Attributes:
@@ -362,12 +362,6 @@ class ParadeCheckpointConfig(_SafeCheckpointUrlConfigMixin, BaseConfig):
         batch_size (int): Number of sequences to run per GPU batch.
     """
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run PARADE inference on.",
-        include_in_key=False,
-    )
     model_checkpoint: str = ConfigField(
         title="Model / Checkpoint",
         default="parade",

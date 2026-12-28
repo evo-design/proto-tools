@@ -13,10 +13,10 @@ from pydantic import Field
 
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -40,7 +40,7 @@ class MockJAXToolInput(BaseToolInput):
     )
 
 
-class MockJAXToolConfig(BaseConfig):
+class MockJAXToolConfig(GPUToolConfig):
     """Config for mock JAX tool.
 
     Attributes:
@@ -48,13 +48,6 @@ class MockJAXToolConfig(BaseConfig):
         hidden_size (int): Hidden layer size.
         memory_mb (int): GPU memory to allocate via buffer.
     """
-
-    device: str = ConfigField(
-        default="cuda",
-        title="Device",
-        description="Device to run on",
-        include_in_key=False,
-    )
 
     hidden_size: int = ConfigField(
         default=128,

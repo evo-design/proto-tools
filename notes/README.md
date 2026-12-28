@@ -24,6 +24,7 @@ signatures and behavior.
 
 - `finding-tools.md`: discovering, inspecting, and calling tools through the `ToolRegistry`, and the shared CLI/MCP surface, covering identifier resolution, schemas, docs extraction, JSON surfaces, gated weights, and run functions.
 - `tool-persistence.md`: keeping model workers warm across calls, covering the worker cache hierarchy, the dispatch resolution paths, `persist()` / `persist_tool()` / `get()`, config-change restarts, `ToolPool` fan-out, and timeouts.
+- `backends.md`: execution backends, covering the `BackendSpec` registry, the `backend` field on every config, per-backend devices, the `backend_incompatible_values` field marker and `backend_incompatible_combinations`, `GPUToolConfig`, resolution order, and the typed refusals.
 - `device-management.md`: how `DeviceManager` places workers on GPUs, covering device strings, the allocation map, LRU eviction and offload strategies, managed devices, and one-shot leases.
 - `error-handling.md`: the `@tool` raise-by-default policy, opt-in capture mode (`PROTO_CAPTURE_ERRORS`), and the `MissingAssetError` carve-out.
 - `logging.md`: the worker logging architecture, status updates, verbosity control, and third-party progress-bar handling.

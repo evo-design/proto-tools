@@ -113,7 +113,7 @@ def _should_capture_errors() -> bool:
     return os.environ.get(_CAPTURE_ERRORS_ENV_VAR, "0") == "1"
 
 
-from proto_tools.utils import BaseConfig, run_preprocess
+from proto_tools.utils import BaseConfig, GPUToolConfig, run_preprocess
 from proto_tools.utils.base_config import RANDOM_SEED_UPPER_BOUND
 from proto_tools.utils.deadlines import DeadlineExceededError, deadline, sleep_within_deadline
 from proto_tools.utils.device import (
@@ -1178,6 +1178,14 @@ class ToolRegistry:
             if pin_visible_devices and not uses_gpu:
                 raise ValueError(f"@tool({key!r}): pin_visible_devices=True requires uses_gpu=True")
 
+            if uses_gpu and not issubclass(config_class, GPUToolConfig):
+                raise ValueError(f"@tool({key!r}): uses_gpu=True requires a config that inherits GPUToolConfig")
+
+            if not uses_gpu and issubclass(config_class, GPUToolConfig):
+                raise ValueError(
+                    f"@tool({key!r}): GPUToolConfig requires uses_gpu=True; a CPU tool's config inherits BaseConfig"
+                )
+
             # Stamp the tool key onto its config; one config class per tool is checked by test_config_carries_its_tool_key.
             config_class.tool_key = key
 
@@ -1261,6 +1269,9 @@ class ToolRegistry:
                 def _finish_dispatched(dispatched: BaseToolOutput, *, partial_result: bool = False) -> BaseToolOutput:
                     dispatched.tool_id = key
                     dispatched.tool_version = _tool_version(key)
+                    assert config is not None  # defaulted above; mypy cannot narrow a captured variable
+                    # The dispatch hook runs before resolution, so keep the backend its output names.
+                    dispatched.backend = config.backend or dispatched.backend
                     if dispatched.success is None:
                         dispatched.success = True
                     dispatched.execution_time = time.time() - start_time
@@ -1292,6 +1303,7 @@ class ToolRegistry:
                         return _make_error_output_or_raise(
                             output_class,
                             key,
+                            config,
                             start_time,
                             e,
                             traceback.format_exc(),
@@ -1305,6 +1317,7 @@ class ToolRegistry:
                             return _make_error_output_or_raise(
                                 output_class,
                                 key,
+                                config,
                                 start_time,
                                 error,
                                 "".join(traceback.format_stack()),
@@ -1386,6 +1399,21 @@ class ToolRegistry:
                             device_spec = parse_device_string(device_str)
                             validate_device_allocation(device_spec.count, device_count, key)
 
+                    # --- Backend ---
+                    # Resolved once, before any cache key, and stamped on this call's config so
+                    # results from different backends never share an entry. A tool without a GPU
+                    # runs on cpu whatever its device says, so it resolves for cpu.
+                    resolved_backend, resolved_device = config.resolve_execution(
+                        device_str if uses_gpu or remote_dispatch is not None else "cpu"
+                    )
+                    updates: dict[str, Any] = {}
+                    if config.backend != resolved_backend:
+                        updates["backend"] = resolved_backend
+                    if uses_gpu and resolved_device != device_str:
+                        updates["device"] = device_str = resolved_device
+                    if updates:
+                        config = config.model_copy(update=updates)
+
                 # --- Dedup + Cache (cacheable tools only) ---
                 if runtime_cacheable and spec and spec.iterable_input_fields and not stochastic_tool:
                     assert spec.iterable_output_field is not None  # validated at registration
@@ -1425,6 +1453,7 @@ class ToolRegistry:
                         cache_kwargs: dict[str, Any] = {
                             "tool_id": key,
                             "tool_version": _tool_version(key),
+                            "backend": config.backend,
                             "execution_time": 0.0,
                             "success": True,
                             "timestamp": datetime.now(),
@@ -1524,7 +1553,9 @@ class ToolRegistry:
                             ) from partial.failed[0]["exception"]
                         except Exception as e:
                             logger.error("Tool %s: %s dispatch raised %s: %s", key, device_str, type(e).__name__, e)
-                            return _make_error_output_or_raise(output_class, key, start_time, e, traceback.format_exc())
+                            return _make_error_output_or_raise(
+                                output_class, key, config, start_time, e, traceback.format_exc()
+                            )
                         return _finish_dispatched(dispatched)
 
                     from proto_tools.utils.tool_pool import (
@@ -1578,6 +1609,7 @@ class ToolRegistry:
                                     # Populate metadata fields
                                     result.tool_id = key
                                     result.tool_version = _tool_version(key)
+                                    result.backend = config.backend
                                     result.execution_time = time.time() - start_time
                                     if result.success is None:
                                         result.success = True
@@ -1661,6 +1693,7 @@ class ToolRegistry:
                                 return _make_error_output_or_raise(
                                     output_class,
                                     key,
+                                    config,
                                     start_time,
                                     e,
                                     traceback.format_exc(),
@@ -1676,6 +1709,7 @@ class ToolRegistry:
                         return _make_error_output_or_raise(
                             output_class,
                             key,
+                            config,
                             start_time,
                             last_exception,
                             last_traceback,
@@ -2409,6 +2443,7 @@ def _tool_version(key: str) -> str | None:
 def _make_error_output(
     output_class: type[BaseToolOutput],
     key: str,
+    config: BaseConfig,
     start_time: float,
     exception: Exception,
     traceback_str: str,
@@ -2418,6 +2453,7 @@ def _make_error_output(
     return output_class.model_construct(
         tool_id=key,
         tool_version=_tool_version(key),
+        backend=config.backend,
         execution_time=time.time() - start_time,
         success=False,
         timestamp=datetime.now(),
@@ -2429,6 +2465,7 @@ def _make_error_output(
 def _make_error_output_or_raise(
     output_class: type[BaseToolOutput],
     key: str,
+    config: BaseConfig,
     start_time: float,
     exception: Exception,
     traceback_str: str,
@@ -2444,6 +2481,7 @@ def _make_error_output_or_raise(
     Args:
         output_class (type[BaseToolOutput]): Output model class for the failed tool.
         key (str): Tool registry key.
+        config (BaseConfig): The call's config, whose resolved backend the output records.
         start_time (float): Execution start timestamp from ``time.time()``.
         exception (Exception): The exception raised by the tool.
         traceback_str (str): Formatted traceback string.
@@ -2460,7 +2498,7 @@ def _make_error_output_or_raise(
         raise exception
     error = provider_failure(exception, functools.partial(_service_name, key)) or exception
     if _should_capture_errors():
-        return _make_error_output(output_class, key, start_time, error, traceback_str, warning_strings)
+        return _make_error_output(output_class, key, config, start_time, error, traceback_str, warning_strings)
     if error is exception:
         raise exception
     raise error from exception

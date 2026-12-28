@@ -175,6 +175,12 @@ Naming and file placement:
 
 Rules that affect behavior:
 
+- A `uses_gpu=True` tool's config inherits `GPUToolConfig` (default `device="cuda"`)
+  and a CPU tool's inherits `BaseConfig`; registration enforces both. Don't
+  redeclare `device` just to restate that default. Mark field values a
+  backend does not implement with `ConfigField(backend_incompatible_values=...)`, and
+  values it does not implement together with `backend_incompatible_combinations`,
+  rather than writing validation. See `notes/backends.md`.
 - Never catch exceptions inside tool functions; the decorator owns error
   policy. See `notes/error-handling.md`.
 - Declare `stochastic=True` only when outputs depend on `config.seed`, and

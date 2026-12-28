@@ -16,7 +16,7 @@ from proto_tools.tools.inverse_folding.shared_data_models import (
     InverseFoldingScoringOutput,
 )
 from proto_tools.tools.tool_registry import tool
-from proto_tools.utils import BaseConfig, ConfigField
+from proto_tools.utils import ConfigField, GPUToolConfig
 from proto_tools.utils.progress import progress_bar
 from proto_tools.utils.tool_instance import ToolInstance
 from proto_tools.utils.tool_io import BaseToolInput, InputField
@@ -92,7 +92,7 @@ class ESMIF1ScoringInput(BaseToolInput):
 ESMIF1ScoringOutput = InverseFoldingScoringOutput
 
 
-class ESMIF1ScoringConfig(BaseConfig):
+class ESMIF1ScoringConfig(GPUToolConfig):
     """Configuration for ESM-IF1/ProteinDPO scoring.
 
     Attributes:
@@ -107,13 +107,6 @@ class ESMIF1ScoringConfig(BaseConfig):
         description="'esmif' for vanilla ESM-IF1, 'protein_dpo' for DPO-aligned weights",
         reload_on_change=True,
         examples=["esmif", "protein_dpo"],
-    )
-
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
 
 

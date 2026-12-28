@@ -10,6 +10,7 @@ from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
     ConfigField,
     DifferentiableTerm,
+    GPUToolConfig,
     GradientInput,
     GradientOutput,
     InputField,
@@ -87,7 +88,7 @@ class ESMCGradientOutput(GradientOutput):
     """
 
 
-class ESMCGradientConfig(RelaxationConfig):
+class ESMCGradientConfig(GPUToolConfig, RelaxationConfig):
     """Configuration for the ESM C masked PLL gradient tool.
 
     Attributes:
@@ -120,12 +121,6 @@ class ESMCGradientConfig(RelaxationConfig):
         default=None,
         gt=0,
         description="AA positions per forward pass. Lower if OOM, higher for throughput",
-        include_in_key=False,
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
         include_in_key=False,
     )
 

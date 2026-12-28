@@ -24,7 +24,7 @@ from pydantic import Field, computed_field, field_validator
 
 from proto_tools.utils.tool_io import BaseToolInput, BaseToolOutput
 from proto_tools.tools.tool_registry import tool
-from proto_tools.utils import BaseConfig, ConfigField
+from proto_tools.utils import BaseConfig, ConfigField, GPUToolConfig
 
 logger = logging.getLogger(__name__)
 
@@ -68,27 +68,17 @@ class {ToolName}Input(BaseToolInput):
         return v
 
 
-class {ToolName}Config(BaseConfig):
+class {ToolName}Config(GPUToolConfig):  # BaseConfig for CPU tools
     """Configuration object for {ToolName}.
 
-    Inherits device (default: "cpu"), verbose, and timeout from BaseConfig.
-    GPU tools MUST override device default to "cuda".
+    GPU tools (uses_gpu=True) inherit GPUToolConfig, which defaults device to "cuda";
+    registration refuses a GPU tool on any other base. CPU tools inherit BaseConfig
+    (device "cpu"). Do not redeclare device to restate either default.
 
     Attributes:
         param1 (int): Description. Default: 4.
         param2 (float): Description. Range: (0, 1]. Default: 0.5.
-        device (str): Overridden for GPU tools. Inherited "cpu" for CPU tools.
     """
-
-    # --- GPU tools ONLY: Override device default ---
-    # GPU-enabled tools MUST set device="cuda" (DeviceManager allocates specific GPUs)
-    # CPU-only tools inherit device="cpu" from BaseConfig — do NOT add a device field
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",  # REQUIRED for GPU tools (uses_gpu=True); OMIT this for CPU tools
-        description="Device to run the model on (e.g., 'cuda', 'cpu')",
-        include_in_key=False,
-    )
 
     # --- Model configuration (use reload_on_change=True for worker restarts) ---
     # Parameters like model_checkpoint, model_size, etc. that require full

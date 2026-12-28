@@ -11,12 +11,12 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
     DNA_NUCLEOTIDES,
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     BatchedNucleotideGradientInput,
     ConfigField,
     DifferentiableTerm,
+    GPUToolConfig,
     GradientConfig,
     GradientMetadata,
     GradientOutput,
@@ -209,7 +209,7 @@ class MalinoisScoreOutput(BaseToolOutput):
         raise ValueError(f"Unsupported format: {file_format}")
 
 
-class MalinoisScoreConfig(BaseConfig):
+class MalinoisScoreConfig(GPUToolConfig):
     """Configuration for Malinois MPRA scoring.
 
     Attributes:
@@ -225,12 +225,6 @@ class MalinoisScoreConfig(BaseConfig):
         device (str): Device used for inference.
     """
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run Malinois inference on",
-        include_in_key=False,
-    )
     cell_types: list[MalinoisCellType] = ConfigField(
         title="Cell Types",
         default=["K562", "HepG2", "SKNSH"],
@@ -355,7 +349,7 @@ class MalinoisGradientInput(BatchedNucleotideGradientInput):
     """
 
 
-class MalinoisGradientConfig(GradientConfig):
+class MalinoisGradientConfig(GPUToolConfig, GradientConfig):
     """Configuration for differentiable Malinois activity objectives.
 
     Attributes:
@@ -375,12 +369,6 @@ class MalinoisGradientConfig(GradientConfig):
 
     TERMS: ClassVar[TermCatalog] = {"activity": MalinoisActivityTerm}
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run Malinois inference on",
-        include_in_key=False,
-    )
     gradient_terms: list[MalinoisActivityTerm] = ConfigField(
         default_factory=lambda: [MalinoisActivityTerm()],
         min_length=1,

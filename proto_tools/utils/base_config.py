@@ -6,6 +6,7 @@ import logging
 import os
 import random
 import socket
+from collections.abc import Iterable
 from contextvars import ContextVar
 from functools import partial
 from typing import Any, ClassVar
@@ -13,6 +14,7 @@ from typing import Any, ClassVar
 from pydantic import (
     BaseModel,
     ConfigDict,
+    GetJsonSchemaHandler,
     ModelWrapValidatorHandler,
     PrivateAttr,
     ValidationInfo,
@@ -20,8 +22,22 @@ from pydantic import (
     model_validator,
 )
 from pydantic import Field as PydanticField
+from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import CoreSchema
 
-from proto_tools.utils.device import RemoteDevice
+from proto_tools.backends import (
+    BACKEND_ENV_VAR,
+    REFERENCE,
+    BackendHardwareError,
+    BackendUnavailableError,
+    IncompatibleCombination,
+    IncompatibleConfigSettingError,
+    IncompatibleDeviceError,
+    NoCompatibleBackendError,
+    get_backend,
+    platform_key,
+)
+from proto_tools.utils.device import RemoteDevice, is_remote_device, parse_device_string
 from proto_tools.utils.file_inputs import coerce_path_field, coerce_path_values
 from proto_tools.utils.tool_io import (
     BaseToolInput,
@@ -105,6 +121,7 @@ def ConfigField(
     reload_on_change: bool = False,
     include_in_key: bool = True,
     credential: str | None = None,
+    backend_incompatible_values: dict[str, tuple[Any, ...]] | None = None,
     **kwargs: Any,
 ) -> Any:
     """Define a config field and add its framework metadata to ``json_schema_extra``.
@@ -123,6 +140,11 @@ def ConfigField(
             A value set in the config takes precedence. A blank value counts as unset. The
             field defaults from the environment, never enters the cache key, and is left
             out of ``repr``. Anything that persists or displays configs should drop it.
+        backend_incompatible_values (dict[str, tuple[Any, ...]] | None): For each backend with a
+            conflict, the values of this field it does not implement. A key is a backend name
+            (``"localfold"``), or a backend and device kind (``"localfold:mps"``) for a value only
+            that build lacks. Any listed value makes that backend incompatible with the config (see
+            :meth:`BaseConfig.incompatible_backend_reason`).
         kwargs: All other standard Pydantic Field arguments.
 
     Usage:
@@ -143,10 +165,32 @@ def ConfigField(
         kwargs["default_factory"] = partial(_credential_from_env, credential)
         kwargs.setdefault("repr", False)
         description = f"{description} Falls back to ${credential}."
+    if backend_incompatible_values is not None:
+        for key, values in backend_incompatible_values.items():
+            if not isinstance(values, tuple):
+                raise TypeError(
+                    f"ConfigField: backend_incompatible_values[{key!r}] must be a tuple, got {values!r}"
+                    " (a one-value tuple needs a trailing comma)"
+                )
+        json_schema_extra["backend_incompatible_values"] = {
+            backend: list(values) for backend, values in backend_incompatible_values.items()
+        }
 
     kwargs["json_schema_extra"] = json_schema_extra
 
     return PydanticField(default, title=title, description=description, **kwargs)
+
+
+def _listed(value: Any, values: Iterable[Any]) -> bool:
+    """Return whether ``value`` is among ``values``, without ``True`` matching ``1`` or ``False`` matching ``0``."""
+    return any(value == other and isinstance(value, bool) == isinstance(other, bool) for other in values)
+
+
+def _conflict_reason(settings: dict[str, Any], backend: str, kind: str | None) -> str:
+    """Return the refusal reason for settings a marker or combination lists, naming the backend and any build."""
+    named = " with ".join(f"{name}={value!r}" for name, value in settings.items())
+    build = f" on {kind}" if kind is not None else ""
+    return f"{named} is not implemented for backend {backend!r}{build}"
 
 
 def _credential_from_env(env_var: str) -> str | None:
@@ -167,6 +211,13 @@ class BaseConfig(BaseModel):
             GPU float noise (see ``BaseToolOutput.approx_equal``), and the seed
             participates in cache keys. When None, cacheable seed-sensitive tools
             skip cache until seeded.
+        backend (str | None): The backend to run on, one of ``available_backends``. ``None`` resolves per
+            call (see :meth:`resolve_execution`). Part of the cache key, so results from different
+            backends never share an entry. See ``notes/backends.md``.
+        available_backends (ClassVar[tuple[str, ...]]): The backends this tool implements, ``reference``
+            first.
+        backend_incompatible_combinations (ClassVar[tuple[IncompatibleCombination, ...]]): Field
+            values a backend does not implement together.
 
     Properties:
         gpus_per_instance: Number of GPUs each worker needs. Default is
@@ -208,6 +259,9 @@ class BaseConfig(BaseModel):
 
     # The tool this config belongs to, stamped by ``ToolRegistry.register``; ``None`` until registered.
     tool_key: ClassVar[str | None] = None
+
+    available_backends: ClassVar[tuple[str, ...]] = (REFERENCE,)
+    backend_incompatible_combinations: ClassVar[tuple[IncompatibleCombination, ...]] = ()
 
     # True once ``preprocess`` has run for this call. Private rather than a field: it describes
     # what the framework has already done, not anything a caller chooses, so it stays out of the
@@ -370,6 +424,173 @@ class BaseConfig(BaseModel):
         include_in_key=True,
     )
 
+    backend: str | None = ConfigField(
+        default=None,
+        title="Execution Backend",
+        description="Engine to run on: 'reference' (upstream code), another listed backend, or None (auto).",
+    )
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        """List ``available_backends`` as the choices of ``backend``, so schema readers see what the tool takes."""
+        json_schema = handler.resolve_ref_schema(handler(core_schema))
+        for option in json_schema.get("properties", {}).get("backend", {}).get("anyOf", []):
+            if option.get("type") == "string":
+                option["enum"] = list(cls.available_backends)
+        if cls.backend_incompatible_combinations:
+            json_schema["backend_incompatible_combinations"] = [
+                {"backend": c.backend, "values": {name: list(options) for name, options in c.values.items()}}
+                for c in cls.backend_incompatible_combinations
+            ]
+        return json_schema
+
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
+        """Reject a combination naming a field this config does not have, which could never match."""
+        super().__pydantic_init_subclass__(**kwargs)
+        for combination in cls.backend_incompatible_combinations:
+            if unknown := sorted(set(combination.values) - set(cls.model_fields)):
+                raise TypeError(
+                    f"{cls.__name__}: IncompatibleCombination({combination.backend!r}) names no field {unknown}"
+                )
+
+    def backend_devices(self, backend: str) -> frozenset[str]:
+        """Return the device kinds this tool runs on with ``backend``.
+
+        Defaults to everything the backend runs on. Override to narrow it where this tool's
+        implementation on a backend runs on fewer kinds of device.
+
+        Args:
+            backend (str): A name from ``available_backends``.
+
+        Returns:
+            frozenset[str]: Device kinds, e.g. ``{"cpu", "cuda"}``.
+        """
+        return get_backend(backend).devices
+
+    def _settings_conflict(self, backend: str, device: str) -> tuple[dict[str, Any], str | None] | None:
+        """Return the settings the first marker or combination refusing ``backend`` on ``device`` names.
+
+        Returns the refused field values with the device kind of a build-specific key, or None.
+        """
+        kind = parse_device_string(device).kind
+        keys: dict[str, str | None] = {backend: None, f"{backend}:{kind}": kind}
+        for name, info in type(self).model_fields.items():
+            marker = _extra_dict(info).get("backend_incompatible_values", {})
+            for key, build in keys.items():
+                if _listed(value := getattr(self, name), marker.get(key, ())):
+                    return {name: value}, build
+        for combination in self.backend_incompatible_combinations:
+            values = combination.values
+            if combination.backend in keys and all(_listed(getattr(self, n), values[n]) for n in values):
+                return {name: getattr(self, name) for name in values}, keys[combination.backend]
+        return None
+
+    def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
+        """Return why this config cannot run on ``backend`` and ``device``, or None if it can.
+
+        The base reads the ``backend_incompatible_values`` markers of :func:`ConfigField` and the
+        ``backend_incompatible_combinations``. Override only for a rule those cannot list, such as a
+        range, returning ``super().incompatible_backend_reason(backend, device)`` when the override
+        has no objection. Phrase the reason as the base does, naming the backend.
+
+        Args:
+            backend (str): A name from ``available_backends``.
+            device (str): The call's device; its kind selects build-specific keys.
+
+        Returns:
+            str | None: The reason, naming the settings at fault and the backend, or None.
+        """
+        if (conflict := self._settings_conflict(backend, device)) is None:
+            return None
+        settings, build = conflict
+        return _conflict_reason(settings, backend, build)
+
+    def _setting_refusal(self, backend: str, device: str) -> BackendUnavailableError | None:
+        """Return why this config's settings cannot use ``backend`` on ``device``, or None."""
+        tool = type(self).tool_key
+        if backend not in self.available_backends:
+            return BackendUnavailableError(
+                tool,
+                backend,
+                f"backend {backend!r} is not implemented by this tool, which implements {list(self.available_backends)}",
+            )
+        if (reason := self.incompatible_backend_reason(backend, device)) is not None:
+            conflict = self._settings_conflict(backend, device)
+            # An override's own reason may span settings no marker lists, so only a listed refusal carries them.
+            settings = None
+            if conflict is not None and reason == _conflict_reason(conflict[0], backend, conflict[1]):
+                settings = conflict[0]
+            return IncompatibleConfigSettingError(tool, backend, reason, settings=settings)
+        return None
+
+    def _backend_refusal(self, backend: str, device: str) -> BackendUnavailableError | None:
+        """Return why a call with this config cannot run on ``backend`` and ``device``, or None."""
+        if (refusal := self._setting_refusal(backend, device) or self._device_refusal(backend, device)) is not None:
+            return refusal
+        if (reason := get_backend(backend).hardware_reason(device)) is not None:
+            return BackendHardwareError(
+                type(self).tool_key, backend, f"backend {backend!r} cannot run on this machine: {reason}"
+            )
+        return None
+
+    def _device_refusal(self, backend: str, device: str) -> IncompatibleDeviceError | None:
+        """Return why ``backend`` does not run on ``device``'s kind for this tool, or None."""
+        kinds = self.backend_devices(backend)
+        kind = parse_device_string(device).kind
+        if kind in kinds:
+            return None
+        reason = f"backend {backend!r} runs on {', '.join(sorted(kinds))}, not {kind}"
+        return IncompatibleDeviceError(type(self).tool_key, backend, reason, device=device)
+
+    def resolve_execution(self, device: str) -> tuple[str, str]:
+        """Return the backend and device a call with this config runs on.
+
+        A remote device runs ``reference``, and refuses any other explicit ``backend``. An explicit
+        ``backend`` is the only candidate. Otherwise
+        the candidates are ``PROTO_BACKEND``, then the backends preferred on this platform, then
+        ``reference``. The first candidate this config supports, that runs on the device's kind and
+        whose hardware check passes, wins.
+
+        Args:
+            device (str): The call's device, e.g. ``"cuda:0"`` or ``"modal"``.
+
+        Returns:
+            tuple[str, str]: The backend and the device to run on.
+
+        Raises:
+            ValueError: If ``PROTO_BACKEND`` names no registered backend.
+            BackendUnavailableError: If the explicit backend cannot run the call (a subclass names
+                why), or :class:`NoCompatibleBackendError` if no candidate can.
+        """
+        if is_remote_device(device):
+            if self.backend is not None and self.backend != REFERENCE:
+                raise BackendUnavailableError(
+                    type(self).tool_key,
+                    self.backend,
+                    f"backend {self.backend!r} has no remote deployment; run locally or use 'reference'",
+                )
+            return REFERENCE, device
+        if self.backend is not None:
+            candidates = [self.backend]
+        else:
+            candidates = []
+            if requested := os.environ.get(BACKEND_ENV_VAR):
+                get_backend(requested)
+                candidates.append(requested)
+            here = platform_key()
+            candidates += [name for name in self.available_backends if here in get_backend(name).preferred_on]
+            candidates.append(REFERENCE)
+        refusals: dict[str, BackendUnavailableError] = {}
+        for name in dict.fromkeys(candidates):
+            if (refusal := self._backend_refusal(name, device)) is None:
+                return name, device
+            if self.backend is not None:
+                raise refusal
+            logger.debug("Not resolving to backend %r: %s", name, refusal.reason)
+            refusals[name] = refusal
+        raise NoCompatibleBackendError(type(self).tool_key, refusals)
+
     @staticmethod
     def get_random_int() -> int:
         """Return a fresh random int in ``[0, 2**31)`` for seeding RNGs.
@@ -489,6 +710,13 @@ class BaseConfig(BaseModel):
             return value
         return (value or "").strip() or _credential_from_env(env_var)
 
+    @model_validator(mode="after")
+    def _validate_backend(self) -> "BaseConfig":
+        """Reject an explicit backend this tool does not implement or this config cannot use."""
+        if self.backend is not None and (refusal := self._setting_refusal(self.backend, self.device)) is not None:
+            raise refusal
+        return self
+
     @field_validator("device")
     @classmethod
     def _validate_device(cls, value: str) -> str:
@@ -503,7 +731,8 @@ class BaseConfig(BaseModel):
             value (str): Device string being validated.
 
         Returns:
-            str: The device string, unchanged.
+            str: The device string without surrounding whitespace, so checks such as
+                ``is_remote_device`` see the same string the parser did.
 
         Raises:
             ValueError: If the string is not a recognized device form.
@@ -511,7 +740,7 @@ class BaseConfig(BaseModel):
         from proto_tools.utils.device import parse_device_string
 
         parse_device_string(value)
-        return value
+        return value.strip()
 
     def preprocess(self, inputs: BaseToolInput) -> "BaseToolInput | tuple[BaseToolInput, BaseConfig]":
         """Transform inputs before tool execution. Override in subclasses.
@@ -577,6 +806,45 @@ class BaseConfig(BaseModel):
             str | None: Reason to log, or ``None`` to dispatch to ``device``.
         """
         return None
+
+
+class GPUToolConfig(BaseConfig):
+    """Config of a tool that uses a GPU.
+
+    Every ``@tool(uses_gpu=True)`` config inherits this. It defaults ``device`` to a GPU and
+    refuses, at construction, an explicit device of a kind no backend of the tool runs on (see
+    :meth:`BaseConfig.backend_devices`), so an incompatible call fails before it reaches dispatch.
+
+    Attributes:
+        device (str): Device to run the tool on. Defaults to ``"cuda"``.
+    """
+
+    device: str = ConfigField(
+        title="Device",
+        default="cuda",
+        description="Device to run the tool on (e.g., 'cuda', 'cuda:0', 'cudax2', 'cpu', 'modal')",
+        include_in_key=False,
+    )
+
+    @model_validator(mode="after")
+    def _validate_device_kind(self) -> "GPUToolConfig":
+        """Refuse a device of a kind the chosen backend, or every backend, does not run on."""
+        if is_remote_device(self.device):
+            return self
+        if self.backend is not None:
+            if self.backend in self.available_backends and (refusal := self._device_refusal(self.backend, self.device)):
+                raise refusal
+            return self
+        refusals: dict[str, BackendUnavailableError] = {
+            name: refusal for name in self.available_backends if (refusal := self._device_refusal(name, self.device))
+        }
+        if len(refusals) == len(self.available_backends):
+            raise (
+                next(iter(refusals.values()))
+                if len(refusals) == 1
+                else NoCompatibleBackendError(type(self).tool_key, refusals)
+            )
+        return self
 
 
 def _cache_exclude_map(model: BaseModel, _visited: set[int] | None = None) -> dict[str, Any]:

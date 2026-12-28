@@ -13,6 +13,7 @@ from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
     ConfigField,
     DifferentiableTerm,
+    GPUToolConfig,
     GradientInput,
     GradientOutput,
     ProteinSequenceLogits,
@@ -150,7 +151,7 @@ class AbLangGradientOutput(GradientOutput):
     """
 
 
-class AbLangGradientConfig(RelaxationConfig):
+class AbLangGradientConfig(GPUToolConfig, RelaxationConfig):
     """Configuration for the AbLang masked PLL gradient tool.
 
     Attributes:
@@ -176,12 +177,6 @@ class AbLangGradientConfig(RelaxationConfig):
         default=None,
         gt=0,
         description="AA positions per forward pass. Lower if OOM, higher for throughput",
-        include_in_key=False,
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
         include_in_key=False,
     )
 

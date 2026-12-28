@@ -16,10 +16,10 @@ from proto_tools.tools.sequence_scoring.alphagenome.shared_data_models import (
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
     require_hf_token,
@@ -116,7 +116,7 @@ class AlphaGenomeScoreIntervalsOutput(BaseToolOutput):
         return iter(self.results)
 
 
-class AlphaGenomeScoreIntervalsConfig(BaseConfig):
+class AlphaGenomeScoreIntervalsConfig(GPUToolConfig):
     """Configuration for batched AlphaGenome interval scoring.
 
     Attributes:
@@ -142,12 +142,6 @@ class AlphaGenomeScoreIntervalsConfig(BaseConfig):
         title="Organism",
         default="human",
         description="Organism for AlphaGenome predictions",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run AlphaGenome inference on",
-        include_in_key=False,
     )
 
 

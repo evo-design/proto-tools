@@ -18,10 +18,10 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 from proto_tools.entities.structures.structure import Structure
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -452,7 +452,7 @@ class GerminalInput(BaseToolInput):
 # ============================================================================
 # Config
 # ============================================================================
-class GerminalConfig(BaseConfig):
+class GerminalConfig(GPUToolConfig):
     """Configuration for Germinal antibody design.
 
     Type-dependent settings (loss weights, iteration counts, AbLM scales) are not

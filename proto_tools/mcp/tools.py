@@ -9,6 +9,7 @@ from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from proto_tools.backends import BackendUnavailableError
 from proto_tools.mcp.device import Device, is_remote
 
 if TYPE_CHECKING:  # imported for the annotation only; the runtime import stays inside deploy_tool
@@ -683,7 +684,7 @@ def _setup_errors(device: Device) -> tuple[type[Exception], ...]:
     return (ModalDispatchError,)
 
 
-def _local_device(cfg: BaseConfig, caller_chose: bool) -> str:
+def _local_device(requested: str, caller_chose: bool) -> str:
     """Return the torch device for a call answered in this process.
 
     A device the caller put in the config wins. Otherwise the tool keeps its own default (``cuda``
@@ -691,17 +692,17 @@ def _local_device(cfg: BaseConfig, caller_chose: bool) -> str:
     default could only fail.
 
     Args:
-        cfg (BaseConfig): The call's config, before any backend name is written into it.
+        requested (str): The caller's ``device``, or the tool's default when the caller set none.
         caller_chose (bool): Whether the caller's config set ``device``.
 
     Returns:
         str: The device to run on.
     """
     if caller_chose:
-        return cfg.device
+        return requested
     from proto_tools.utils.device import number_of_visible_gpus
 
-    return cfg.device if number_of_visible_gpus() > 0 else "cpu"
+    return requested if number_of_visible_gpus() > 0 else "cpu"
 
 
 def _dispatch(
@@ -826,9 +827,13 @@ def run_tool(
     elif inputs is None:
         return {"ok": False, "error": "provide inputs, or pass use_example=True to run the canonical example."}
 
+    config = config or {}
     try:
         payload = spec.input_model(**inputs)
-        cfg = spec.config_model(**(config or {}))
+        # The call's device is applied at construction, so validation sees the device it will run on.
+        requested = config.get("device", spec.config_model.model_fields["device"].default)
+        local_device = _local_device(requested, caller_chose="device" in config)
+        cfg = spec.config_model(**{**config, "device": device if is_remote(device) else local_device})
     except Exception as exc:
         return {
             "ok": False,
@@ -838,8 +843,6 @@ def run_tool(
 
     if not isinstance(cfg, BaseConfig):
         return {"ok": False, "error": f"config model is {type(cfg).__name__}, not a BaseConfig"}
-    local_device = _local_device(cfg, caller_chose="device" in (config or {}))
-    cfg.device = device if is_remote(device) else local_device
     # The wrapper refuses this too, but the remote branches of _dispatch do not go through it.
     if (outage := active_outage(tool_key, spec.outages, payload, cfg)) is not None:
         return {"ok": False, "error": str(OutageError(tool_key, outage)), "outage": outage.model_dump(mode="json")}
@@ -848,14 +851,16 @@ def run_tool(
     # worker -- reaches a container and fails there instead.
     #
     # A call answered in this process never reaches a remote worker, so the refusal does not
-    # apply; _dispatch runs it here, as a direct call through the wrapper does. A tool that is
-    # local_only and refuses remote devices by config (ncbi-reference-bundle) relies on this.
-    if (
-        is_remote(device)
-        and not runs_in_process(tool_key)
-        and (reason := cfg.remote_unsupported_reason(device)) is not None
-    ):
-        return {"ok": False, "error": reason, "not_supported_on": device}
+    # apply; _dispatch runs it here, as a direct call through the wrapper does. That covers a tool
+    # that is local_only and refuses remote devices by config (ncbi-reference-bundle), and a config
+    # whose local_execution_reason answers it here (an HTTP-backed search mode).
+    if is_remote(device) and not runs_in_process(tool_key) and cfg.local_execution_reason(device) is None:
+        try:
+            cfg.resolve_execution(device)
+        except BackendUnavailableError as refusal:
+            return {"ok": False, "error": str(refusal), "not_supported_on": device}
+        if (reason := cfg.remote_unsupported_reason(device)) is not None:
+            return {"ok": False, "error": reason, "not_supported_on": device}
     try:
         result, ran_on = _dispatch(
             device,

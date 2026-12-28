@@ -9,7 +9,7 @@ from standalone_helpers.mixed_sequence import STRAND_TOKENS, tokenize_mixed_sequ
 from standalone_helpers.vocabulary import AMBIGUOUS_PROTEIN_TOKENS, DNA_TOKENS, PROTEIN_TOKENS
 
 from proto_tools.transforms.masking import MaskingInput, MaskingStrategy
-from proto_tools.utils import AminoAcid, BaseConfig, ConfigField, RelaxationConfig
+from proto_tools.utils import AminoAcid, BaseConfig, ConfigField, GPUToolConfig, RelaxationConfig
 from proto_tools.utils.base_config import _marked_preprocessed
 from proto_tools.utils.sequence import normalize_excluded_amino_acids
 
@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 PROTECTED_TOKENS = frozenset(STRAND_TOKENS + AMBIGUOUS_PROTEIN_TOKENS)
 
 
-class MixedModelConfig(BaseConfig):
+class MixedModelConfig(GPUToolConfig):
     """Shared execution settings with checkpoint choices supplied by each registered tool.
 
     Attributes:
@@ -39,9 +39,6 @@ class MixedModelConfig(BaseConfig):
         ge=1,
         title="Batch Size",
         description="Sequences or masked PLL variants per forward pass; reduce if memory is limited",
-    )
-    device: str = ConfigField(
-        default="cuda", title="Device", description="Device used for model inference", include_in_key=False
     )
 
     def preprocess(self, inputs: Any) -> Any:

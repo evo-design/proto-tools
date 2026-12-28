@@ -18,6 +18,7 @@ from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
     ConfigField,
     DifferentiableTerm,
+    GPUToolConfig,
     GradientInput,
     GradientOutput,
     RelaxationConfig,
@@ -109,7 +110,7 @@ class CodonFMGradientOutput(GradientOutput):
     """
 
 
-class CodonFMGradientConfig(RelaxationConfig):
+class CodonFMGradientConfig(GPUToolConfig, RelaxationConfig):
     """Configuration for the CodonFM masked-PLL gradient tool.
 
     Attributes:
@@ -141,12 +142,6 @@ class CodonFMGradientConfig(RelaxationConfig):
         default=32,
         ge=1,
         description="Codon positions per forward pass. Lower if OOM, higher for throughput.",
-        include_in_key=False,
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="CUDA device to run CodonFM inference on.",
         include_in_key=False,
     )
 

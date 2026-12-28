@@ -16,10 +16,10 @@ from proto_tools.tools.inverse_folding.fampnn.fampnn_sample import (
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -41,7 +41,7 @@ class FAMPNNPackInput(BaseToolInput):
     )
 
 
-class FAMPNNPackConfig(BaseConfig):
+class FAMPNNPackConfig(GPUToolConfig):
     """Configuration for FAMPNN sidechain packing.
 
     Attributes:
@@ -83,12 +83,6 @@ class FAMPNNPackConfig(BaseConfig):
         default=1.5,
         gt=0.0,
         description="Step scale (eta) for sidechain diffusion",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
 
 

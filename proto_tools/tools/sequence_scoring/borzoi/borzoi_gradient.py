@@ -15,6 +15,7 @@ from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
     ConfigField,
     DifferentiableTerm,
+    GPUToolConfig,
     GradientConfig,
     GradientInput,
     GradientMetadata,
@@ -262,7 +263,7 @@ class BorzoiGradientOutput(GradientOutput):
     )
 
 
-class BorzoiGradientConfig(GradientConfig):
+class BorzoiGradientConfig(GPUToolConfig, GradientConfig):
     """Configuration for the Borzoi regulatory-activity gradient tool.
 
     Attributes:
@@ -333,12 +334,6 @@ class BorzoiGradientConfig(GradientConfig):
         title="Compute Gradient",
         default=True,
         description="Run backward pass and return gradient; set False for forward-only scoring",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
 
 

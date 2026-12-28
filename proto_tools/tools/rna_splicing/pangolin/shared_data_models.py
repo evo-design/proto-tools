@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import field_validator
 
-from proto_tools.utils import BaseConfig, ConfigField, return_invalid_dna_chars
+from proto_tools.utils import ConfigField, GPUToolConfig, return_invalid_dna_chars
 
 # Pangolin requires 5000 bp of flanking context on each side of the predicted region.
 PANGOLIN_FLANK = 5000
@@ -33,7 +33,7 @@ def validate_dna(sequence: str) -> str:
     return sequence
 
 
-class PangolinConfig(BaseConfig):
+class PangolinConfig(GPUToolConfig):
     """Shared configuration for Pangolin tools.
 
     Attributes:
@@ -47,12 +47,6 @@ class PangolinConfig(BaseConfig):
         title="Tissues",
         default=["HEART", "LIVER", "BRAIN", "TESTIS"],
         description="Tissues whose splice predictions are ensembled (HEART, LIVER, BRAIN, TESTIS)",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
 
     @field_validator("tissues")

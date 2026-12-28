@@ -8,6 +8,7 @@ from pydantic import Field
 from proto_tools.utils import (
     ConfigField,
     DifferentiableTerm,
+    GPUToolConfig,
     GradientConfig,
     GradientMetadata,
 )
@@ -149,7 +150,7 @@ ESMFold2Checkpoint = Literal[
 ]
 
 
-class ESMFold2InversionConfigBase(GradientConfig):
+class ESMFold2InversionConfigBase(GPUToolConfig, GradientConfig):
     """Settings shared by both ESMFold2 inversion gradient tools.
 
     Attributes:
@@ -197,12 +198,6 @@ class ESMFold2InversionConfigBase(GradientConfig):
         title="Compute Gradient",
         default=True,
         description="Run backward passes and return gradients; False scores the terms only",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
 
 

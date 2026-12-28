@@ -13,7 +13,7 @@ from typing import Any, ClassVar, Literal
 from pydantic import field_validator
 
 from proto_tools.transforms.masking import MASK_TOKEN, validate_whole_token_masks
-from proto_tools.utils import BaseConfig, BaseToolInput, ConfigField, InputField
+from proto_tools.utils import BaseToolInput, ConfigField, GPUToolConfig, InputField
 from proto_tools.utils.sequence import return_invalid_nucleotide_chars
 from proto_tools.utils.sequence_logits import SequenceLogits
 
@@ -184,7 +184,7 @@ class MaskableCodonSequenceInput(CodonSequenceInput):
         return [normalize_codon_sequence(sequence, allow_masks=True) for sequence in sequences]
 
 
-class CodonFMConfig(BaseConfig):
+class CodonFMConfig(GPUToolConfig):
     """Shared runtime + checkpoint configuration for CodonFM (Encodon) tools.
 
     Attributes:
@@ -199,12 +199,6 @@ class CodonFMConfig(BaseConfig):
         default="encodon_80m",
         description="Encodon checkpoint: encodon_80m | encodon_600m | encodon_1b | encodon_1b_cdwt.",
         reload_on_change=True,
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="CUDA device to run CodonFM inference on.",
-        include_in_key=False,
     )
     batch_size: int = ConfigField(
         title="Batch Size",

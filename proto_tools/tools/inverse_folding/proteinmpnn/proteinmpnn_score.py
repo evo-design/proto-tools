@@ -18,9 +18,9 @@ from proto_tools.tools.inverse_folding.shared_data_models import (
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -53,7 +53,7 @@ ProteinMPNNScoringOutput = InverseFoldingScoringOutput
 
 
 # Config:
-class ProteinMPNNScoringConfig(BaseConfig):
+class ProteinMPNNScoringConfig(GPUToolConfig):
     """Configuration for ProteinMPNN structure-conditioned scoring.
 
     Scores protein sequences based on how well they fit a given 3D structure
@@ -79,14 +79,6 @@ class ProteinMPNNScoringConfig(BaseConfig):
         - Vocab order: ARNDCQEGHILKMFPSTWYVX
         - Logits are structure-conditioned: P(aa_i | structure, context)
     """
-
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on. Options include 'cuda' (NVIDIA GPU), 'cpu' (CPU execution)",
-        include_in_key=False,
-        examples=["cuda", "cpu"],
-    )
 
     return_logits: bool = ConfigField(
         title="Return Logits",

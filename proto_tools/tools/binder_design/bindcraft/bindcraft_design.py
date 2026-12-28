@@ -13,10 +13,10 @@ from proto_tools.entities.structures import BFactorType, Structure
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
     AminoAcid,
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -379,7 +379,7 @@ class BindCraftInput(BaseToolInput):
 # ============================================================================
 
 
-class BindCraftConfig(BaseConfig):
+class BindCraftConfig(GPUToolConfig):
     """User-facing BindCraft settings.
 
     Defaults match upstream's pinned ``default_4stage_multimer.json``;
@@ -771,12 +771,6 @@ class BindCraftConfig(BaseConfig):
             raise ValueError(f"max_trajectories must be False or a positive int, got {mt!r}.")
         return self
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the tool on.",
-        include_in_key=False,
-    )
     # BindCraft campaigns run hours-to-days; truncating mid-run wastes compute (default: no cap).
     timeout: int | None = ConfigField(
         title="Timeout",

@@ -19,6 +19,7 @@ from proto_tools.utils import (
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -283,7 +284,7 @@ class SpliceAIScoreOutput(BaseToolOutput):
         return "\n".join(lines) + "\n"
 
 
-class SpliceAIScoreConfig(ReferenceGenomeConfig):
+class SpliceAIScoreConfig(GPUToolConfig, ReferenceGenomeConfig):
     """Configuration for SpliceAI variant scoring.
 
     Attributes:
@@ -323,12 +324,6 @@ class SpliceAIScoreConfig(ReferenceGenomeConfig):
         title="Mask",
         default=False,
         description="Zero out scores for annotated-site gains and unannotated-site losses (SpliceAI -M flag)",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run inference on (e.g. 'cpu', 'cuda', 'cuda:0')",
-        include_in_key=False,
     )
 
     @model_validator(mode="after")

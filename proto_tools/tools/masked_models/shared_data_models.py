@@ -15,10 +15,10 @@ from pydantic import BaseModel, Field, field_validator
 from proto_tools.transforms.masking import MASK_TOKEN
 from proto_tools.utils import (
     AminoAcid,
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
 )
 from proto_tools.utils.sequence import PROTEIN_AMINO_ACIDS, normalize_excluded_amino_acids
@@ -149,7 +149,7 @@ class MaskedModelSampleInput(MaskedModelInput):
     )
 
 
-class MaskedModelEmbeddingsConfig(BaseConfig):
+class MaskedModelEmbeddingsConfig(GPUToolConfig):
     """Base configuration for masked language model embedding tools.
 
     Attributes:
@@ -163,12 +163,6 @@ class MaskedModelEmbeddingsConfig(BaseConfig):
         default=8,
         ge=1,
         description="Sequences per GPU forward pass; raise for throughput, lower if OOM",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
 
 
@@ -262,7 +256,7 @@ class MaskedModelEmbeddingsOutput(BaseToolOutput):
 # ============================================================================
 # Sampling Schemas
 # ============================================================================
-class MaskedModelSampleConfig(BaseConfig):
+class MaskedModelSampleConfig(GPUToolConfig):
     """Base configuration for masked language model sampling tools.
 
     Attributes:
@@ -278,12 +272,6 @@ class MaskedModelSampleConfig(BaseConfig):
         default=8,
         ge=1,
         description="Sequences per GPU forward pass; raise for throughput, lower if OOM",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
     excluded_amino_acids: list[AminoAcid] | None = ConfigField(
         title="Excluded Amino Acids",
@@ -373,7 +361,7 @@ class MaskedModelSampleOutput(BaseToolOutput):
 # ============================================================================
 # Scoring Schemas
 # ============================================================================
-class MaskedModelScoringConfig(BaseConfig):
+class MaskedModelScoringConfig(GPUToolConfig):
     """Base configuration for masked model sequence scoring.
 
     Attributes:
@@ -392,12 +380,6 @@ class MaskedModelScoringConfig(BaseConfig):
         default=8,
         ge=1,
         description="Sequences per GPU forward pass; raise for throughput, lower if OOM",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
     return_logits: bool = ConfigField(
         title="Return Logits",

@@ -166,7 +166,7 @@ This phase is **sequential** — no subagents. The orchestrator writes this dire
 2. Write the core tool file `proto_tools/tools/{category}/{toolkit}/{tool_key_snake}.py` with:
    - Proper imports
    - Input class extending `BaseToolInput` (or shared base) with `Field()` — `extra="forbid"`
-   - Config class extending `BaseConfig` (or shared base) with `ConfigField()` — `extra="forbid"`. Use `reload_on_change=True` on fields that require worker restart (model checkpoint, etc.). Use `include_in_key=False` on fields that don't affect computation results (device, verbose, timeout are already excluded on `BaseConfig`; tool-level overrides of `device` must also set `include_in_key=False`). `include_in_key` defaults to `True`. Use `xor_group="<slug>"` to mark mutually exclusive sibling fields (see "Mutual-exclusion fields (XOR groups)" below).
+   - Config class extending `GPUToolConfig` for a `uses_gpu=True` tool, else `BaseConfig` (or a shared base); registration enforces this pairing, with `ConfigField()` — `extra="forbid"`. Use `reload_on_change=True` on fields that require worker restart (model checkpoint, etc.). Use `include_in_key=False` on fields that don't affect computation results (device, verbose, timeout are already excluded on `BaseConfig`; tool-level overrides of `device` must also set `include_in_key=False`). `include_in_key` defaults to `True`. Use `xor_group="<slug>"` to mark mutually exclusive sibling fields (see "Mutual-exclusion fields (XOR groups)" below).
    - Output class extending `BaseToolOutput` (or shared base) with `Field()` — `extra="ignore"` (set by `BaseToolOutput`; the base also emits a warning for unexpected fields so computed-field JSON round-trips can validate cleanly)
    - `@tool()` decorator with the 7 required kwargs (key, label, category, input_class, config_class, output_class, description) plus conventionally set `uses_gpu`. Optional: `example_input`, `example_config` (the config values the example needs when the default config cannot run it), `device_count`, `cacheable`, `stochastic`, `iterable_input_fields` (a list — `["sequences"]` for an ordinary iterable, or an index-parallel group like `["complexes", "msas"]`), `iterable_output_field`, `metrics_class`, `gpu_only`, `post_process_iterable`
    - `run_*()` function that calls `ToolInstance.dispatch()`
@@ -258,7 +258,7 @@ These ensure consistent formatting across all generated tools:
    ```python
    logger.debug("Using local venv for {toolkit} {operation}")
    ```
-6. **Don't redefine inherited fields** — Fields like `verbose`, `timeout`, and `device` are inherited from `BaseConfig`. Don't redeclare them in tool-specific Config classes unless overriding the default value.
+6. **Don't redefine inherited fields** — Fields like `verbose`, `timeout`, and `device` are inherited from `BaseConfig` (`device="cpu"`) or `GPUToolConfig` (`device="cuda"`). Don't redeclare them in tool-specific Config classes unless overriding the default value. A field a non-reference backend does not implement takes `ConfigField(backend_incompatible_values={backend: (values...)})`, and values it does not implement together take `backend_incompatible_combinations`; see `notes/backends.md`.
 7. **`__init__.py` files** — Sort `__all__` alphabetically.
 
 For the complete tool file template, refer to `.claude/skills/implement-tool/TEMPLATES.md`.

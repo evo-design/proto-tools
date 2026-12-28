@@ -16,6 +16,7 @@ from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
     ConfigField,
     DifferentiableTerm,
+    GPUToolConfig,
     GradientInput,
     GradientOutput,
     InputField,
@@ -220,7 +221,7 @@ class ProteinMPNNGradientOutput(GradientOutput):
     """
 
 
-class ProteinMPNNGradientConfig(RelaxationConfig):
+class ProteinMPNNGradientConfig(GPUToolConfig, RelaxationConfig):
     """Configuration for relaxed ProteinMPNN negative log-likelihood gradients.
 
     Attributes:
@@ -245,12 +246,6 @@ class ProteinMPNNGradientConfig(RelaxationConfig):
         title="Compute Gradient",
         default=True,
         description="Run backward pass and return gradient; set False for forward-only log-likelihood.",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
 
 

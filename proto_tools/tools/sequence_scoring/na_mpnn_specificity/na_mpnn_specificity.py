@@ -10,10 +10,10 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -146,7 +146,7 @@ class NAMPNNSpecificityOutput(BaseToolOutput):
 # ============================================================================
 # Config
 # ============================================================================
-class NAMPNNSpecificityConfig(BaseConfig):
+class NAMPNNSpecificityConfig(GPUToolConfig):
     """Configuration for NA-MPNN specificity prediction.
 
     The NA-MPNN checkout and its in-tree specificity checkpoint are provisioned
@@ -171,12 +171,6 @@ class NAMPNNSpecificityConfig(BaseConfig):
         device (str): Device to run inference on (inherited).
     """
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run NA-MPNN inference on",
-        include_in_key=False,
-    )
     batch_size: int = ConfigField(
         title="Batch Size",
         default=8,

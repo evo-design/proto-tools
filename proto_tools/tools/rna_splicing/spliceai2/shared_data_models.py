@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from proto_tools.utils import BaseConfig, ConfigField
+from proto_tools.utils import ConfigField, GPUToolConfig
 
 SPLICEAI2_HF_REPO = "illumina-ai/SpliceAI2"
 SPLICEAI2_HF_URL = f"https://huggingface.co/{SPLICEAI2_HF_REPO}"
@@ -25,7 +25,7 @@ SpliceAI2Assembly = Literal[
 ]
 
 
-class SpliceAI2Config(BaseConfig):
+class SpliceAI2Config(GPUToolConfig):
     """Shared configuration for SpliceAI2 tools.
 
     Attributes:
@@ -39,10 +39,4 @@ class SpliceAI2Config(BaseConfig):
         title="Assembly",
         default="GRCh38",
         description="Species assembly conditioning the model (GRCh38 for any human sequence)",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on (e.g. 'cuda', 'cuda:0')",
-        include_in_key=False,
     )

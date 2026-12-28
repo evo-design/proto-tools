@@ -243,6 +243,7 @@ def test_csv_export_on_failed_output_writes_metadata_only():
     failed = _make_error_output(
         output_class=AlphaFoldDBFetchOutput,
         key="alphafold-db-fetch",
+        config=AlphaFoldDBFetchConfig(),
         start_time=0.0,
         exception=ValueError("no prediction"),
         traceback_str="",

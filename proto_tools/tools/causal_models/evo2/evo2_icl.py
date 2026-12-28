@@ -9,7 +9,7 @@ from pydantic import Field, field_validator, model_validator
 
 from proto_tools.tools.causal_models.shared_data_models import CausalModelSample, CausalModelSampleOutput
 from proto_tools.tools.tool_registry import tool
-from proto_tools.utils import BaseConfig, BaseToolInput, ConfigField, InputField, ToolInstance
+from proto_tools.utils import BaseToolInput, ConfigField, GPUToolConfig, InputField, ToolInstance
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +84,7 @@ class Evo2ICLInput(BaseToolInput):
         return ["".join(rng.choice(_AA_TO_CODONS[aa]) for aa in sequence) for sequence in self.examples]
 
 
-class Evo2ICLConfig(BaseConfig):
+class Evo2ICLConfig(GPUToolConfig):
     """Sampling controls for one set of ICL-conditioned designs.
 
     Attributes:
@@ -209,12 +209,6 @@ class Evo2ICLConfig(BaseConfig):
         ge=1,
         le=8,
         description="Compatibility option; vLLM schedules designs automatically",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
     timeout: int | None = ConfigField(
         title="Timeout",

@@ -8,10 +8,10 @@ from typing import Any, Literal
 from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
 )
 from proto_tools.utils.compressed_array import decompress_result
@@ -276,7 +276,7 @@ class AlphaGenomeScoreOutput(BaseToolOutput):
 
 
 # Config:
-class AlphaGenomePredictConfig(BaseConfig):
+class AlphaGenomePredictConfig(GPUToolConfig):
     """Shared configuration for AlphaGenome prediction tools.
 
     Attributes:
@@ -308,12 +308,6 @@ class AlphaGenomePredictConfig(BaseConfig):
         title="Organism",
         default="human",
         description="Organism for AlphaGenome predictions",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run AlphaGenome inference on",
-        include_in_key=False,
     )
     timeout: int | None = ConfigField(
         title="Timeout",

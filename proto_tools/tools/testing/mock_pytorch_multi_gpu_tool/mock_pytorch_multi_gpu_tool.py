@@ -13,10 +13,10 @@ from pydantic import Field
 
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -40,7 +40,7 @@ class MockPyTorchMultiGPUToolInput(BaseToolInput):
     )
 
 
-class MockPyTorchMultiGPUToolConfig(BaseConfig):
+class MockPyTorchMultiGPUToolConfig(GPUToolConfig):
     """Config for mock multi-GPU tool.
 
     Attributes:

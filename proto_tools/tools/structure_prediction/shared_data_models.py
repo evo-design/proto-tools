@@ -27,10 +27,10 @@ from proto_tools.tools.sequence_alignment.mmseqs2.homology_search import (
     Mmseqs2HomologySearchConfig,
 )
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     GradientResult,
     InputField,
     detect_sequence_type,
@@ -344,7 +344,7 @@ class StructurePredictionInput(BaseToolInput):
         return entity_type_set
 
 
-class StructurePredictionConfig(BaseConfig):
+class StructurePredictionConfig(GPUToolConfig):
     """Base configuration for structure prediction models.
 
     Structure prediction tools inherit these shared settings and add
@@ -360,12 +360,6 @@ class StructurePredictionConfig(BaseConfig):
             and adds noticeable serialization cost. Default: ``False``.
     """
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on (e.g., 'cuda', 'cpu')",
-        include_in_key=False,
-    )
     include_pae_matrix: bool = ConfigField(
         title="Include PAE Matrix",
         default=False,

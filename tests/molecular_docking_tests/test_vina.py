@@ -334,7 +334,9 @@ def test_vina_wrapper_dispatches_normalized_payload(monkeypatch: pytest.MonkeyPa
         "seed": 17,
         "verbose": 2,
     }
-    assert captured["kwargs"]["config"].model_dump() == config.model_dump()
+    sent = captured["kwargs"]["config"]
+    assert sent.backend == "reference"
+    assert sent.model_dump(exclude={"backend"}) == config.model_dump(exclude={"backend"})
     assert output.seed == 17
     assert output.scoring_function == "vinardo"
     assert output.metadata["vina_version"] == "1.2.7"

@@ -30,6 +30,10 @@ workers restart the next time they are used.
   `"cuda:0,cuda:1"`. DeviceManager honors the request and evicts whatever
   occupies the slot if it is taken.
 
+Which device kinds a tool accepts depends on its backend; a GPU tool's config inherits
+`GPUToolConfig`, which defaults to `"cuda"` and refuses a kind no backend of the tool runs on. See
+`backends.md`.
+
 Device indices are **logical**. They refer to the GPUs visible after
 `CUDA_VISIBLE_DEVICES` filtering, not physical bus IDs.
 

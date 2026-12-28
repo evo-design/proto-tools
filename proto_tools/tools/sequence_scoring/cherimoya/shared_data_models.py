@@ -23,7 +23,7 @@ from proto_tools.tools.sequence_scoring.shared_data_models import (
     prepare_model_windows,
     windows_target_ranges,
 )
-from proto_tools.utils import BaseConfig, BaseToolInput, ConfigField, InputField
+from proto_tools.utils import BaseToolInput, ConfigField, GPUToolConfig, InputField
 from proto_tools.utils.device import RemoteDevice
 from proto_tools.utils.tool_io import Metrics, MetricSpec
 
@@ -258,7 +258,7 @@ def window_fields(sequence: str, window: PreparedSequenceWindow) -> dict[str, An
     }
 
 
-class CherimoyaModelsConfig(BaseConfig):
+class CherimoyaModelsConfig(GPUToolConfig):
     """Model selection shared by the Cherimoya scoring and prediction tools.
 
     Attributes:
@@ -274,12 +274,6 @@ class CherimoyaModelsConfig(BaseConfig):
         device (str): Device used for inference.
     """
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run Cherimoya inference on",
-        include_in_key=False,
-    )
     collection: CherimoyaCollectionKey = ConfigField(
         title="Collection",
         default="catv1",

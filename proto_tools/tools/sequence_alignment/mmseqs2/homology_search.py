@@ -25,10 +25,10 @@ from proto_tools.entities.msa import MSA
 from proto_tools.tools.sequence_alignment.mmseqs2.remote_search import search_remote_msas
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
     propagate,
@@ -294,7 +294,7 @@ class Mmseqs2HomologySearchOutput(BaseToolOutput):
 # ============================================================================
 
 
-class Mmseqs2HomologySearchConfig(BaseConfig):
+class Mmseqs2HomologySearchConfig(GPUToolConfig):
     """Configuration for ``mmseqs2-homology-search``.
 
     Attributes:

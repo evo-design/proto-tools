@@ -29,6 +29,7 @@ from proto_tools.utils import (
     AminoAcid,
     ConfigField,
     DifferentiableTerm,
+    GPUToolConfig,
     GradientConfig,
     GradientMetadata,
     GradientOutput,
@@ -498,7 +499,7 @@ class AlphaFold2StructureGradientOutput(GradientOutput):
         (base.parent / f"{base.name}.json").write_text(json.dumps(payload, indent=2))
 
 
-class AlphaFold2DesignGradientConfig(GradientConfig):
+class AlphaFold2DesignGradientConfig(GPUToolConfig, GradientConfig):
     """Settings shared by the three AlphaFold2 design-gradient protocols.
 
     Attributes:
@@ -544,9 +545,6 @@ class AlphaFold2DesignGradientConfig(GradientConfig):
         title="Excluded Amino Acids",
         default=None,
         description="Single-letter codes the softmax never picks at designed positions (e.g. ['C'] for no Cys)",
-    )
-    device: str = ConfigField(
-        title="Device", default="cuda", description="Device to run the model on", include_in_key=False
     )
 
     @field_validator("excluded_amino_acids", mode="before")

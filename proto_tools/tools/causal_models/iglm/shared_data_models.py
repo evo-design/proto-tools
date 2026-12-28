@@ -8,10 +8,10 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
 )
 
@@ -126,7 +126,7 @@ class IgLMConditioningInput(BaseToolInput):
 # ============================================================================
 # Generation config
 # ============================================================================
-class IgLMGenerationConfig(BaseConfig):
+class IgLMGenerationConfig(GPUToolConfig):
     """Base configuration for IgLM sequence generation (full-length and infilling).
 
     IgLM generates several distinct sequences per input, so ``batch_size`` counts
@@ -197,12 +197,6 @@ class IgLMGenerationConfig(BaseConfig):
         default=32,
         ge=1,
         description="Candidate sequences per GPU forward pass; raise for throughput, lower if OOM",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
 
     @classmethod

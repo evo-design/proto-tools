@@ -19,7 +19,7 @@ from proto_tools.tools.tool_registry import (
     ToolRegistry,
     ToolSpec,
 )
-from proto_tools.utils import BaseConfig, ConfigField, run_preprocess
+from proto_tools.utils import BaseConfig, ConfigField, GPUToolConfig, run_preprocess
 from proto_tools.utils.tool_io import BaseToolInput
 from tests.tool_infra_tests.test_export_functionality import MockToolOutputBase
 
@@ -38,13 +38,17 @@ class MockToolConfig(BaseConfig):
     param2: int = ConfigField(default=10, ge=0, title="Param 2", description="Parameter 2")
 
 
+class MockGPUToolConfig(GPUToolConfig, MockToolConfig):
+    """Mock configuration of a GPU tool."""
+
+
 class MockToolOutput(MockToolOutputBase):
     """Mock output for testing."""
 
     result: str = Field(description="Result string")
 
 
-class DispatchBackendConfig(BaseConfig):
+class DispatchBackendConfig(GPUToolConfig):
     """Config with a device field and preprocess hook that backend dispatch should skip."""
 
     device: str = ConfigField(default="cuda", title="Device", description="Device request")
@@ -716,7 +720,7 @@ def test_tool_registry_list_gpu_tools(clean_registry):
         label="GPU 1",
         category="test",
         input_class=MockToolInput,
-        config_class=MockToolConfig,
+        config_class=MockGPUToolConfig,
         output_class=MockToolOutput,
         description="GPU 1",
         uses_gpu=True,
@@ -741,7 +745,7 @@ def test_tool_registry_list_gpu_tools(clean_registry):
         label="GPU 2",
         category="test",
         input_class=MockToolInput,
-        config_class=MockToolConfig,
+        config_class=MockGPUToolConfig,
         output_class=MockToolOutput,
         description="GPU 2",
         uses_gpu=True,
@@ -766,7 +770,7 @@ def test_tool_registry_list_in_process_tools(clean_registry, tmp_path):
         label="GPU Tool",
         category="test",
         input_class=MockToolInput,
-        config_class=MockToolConfig,
+        config_class=MockGPUToolConfig,
         output_class=MockToolOutput,
         description="gpu",
         uses_gpu=True,
@@ -1071,6 +1075,10 @@ class MockConfigWithDevice(BaseConfig):
     device: str = ConfigField(default="cpu", title="Device", description="Device to use")
 
 
+class MockGPUConfigWithDevice(GPUToolConfig, MockConfigWithDevice):
+    """The same config for ``uses_gpu=True`` registrations."""
+
+
 def test_tool_registry_under_allocation_raises_error(clean_registry):
     """Test that under-allocation raises ValueError."""
 
@@ -1079,18 +1087,18 @@ def test_tool_registry_under_allocation_raises_error(clean_registry):
         label="Under Allocation Tool",
         category="test",
         input_class=MockToolInput,
-        config_class=MockConfigWithDevice,
+        config_class=MockGPUConfigWithDevice,
         output_class=MockToolOutput,
         description="Tool requiring 2 devices",
         uses_gpu=True,
         device_count="2",
     )
-    def under_alloc_tool(inputs: MockToolInput, config: MockConfigWithDevice, instance=None) -> MockToolOutput:
+    def under_alloc_tool(inputs: MockToolInput, config: MockGPUConfigWithDevice, instance=None) -> MockToolOutput:
         return MockToolOutput(result="ok")
 
     spec = clean_registry.get("under-alloc-tool")
     inputs = MockToolInput(input_data="test")
-    config = MockConfigWithDevice(device="cuda:0")  # Only 1 device
+    config = MockGPUConfigWithDevice(device="cuda:0")  # Only 1 device
 
     # Should raise ValueError for under-allocation
     with pytest.raises(ValueError, match="requires at least 2"):
@@ -1106,18 +1114,18 @@ def test_tool_registry_over_allocation_logs_warning(clean_registry, caplog):
         label="Over Allocation Tool",
         category="test",
         input_class=MockToolInput,
-        config_class=MockConfigWithDevice,
+        config_class=MockGPUConfigWithDevice,
         output_class=MockToolOutput,
         description="Tool requiring 1 device",
         uses_gpu=True,
         device_count="1",
     )
-    def over_alloc_tool(inputs: MockToolInput, config: MockConfigWithDevice, instance=None) -> MockToolOutput:
+    def over_alloc_tool(inputs: MockToolInput, config: MockGPUConfigWithDevice, instance=None) -> MockToolOutput:
         return MockToolOutput(result="ok")
 
     spec = clean_registry.get("over-alloc-tool")
     inputs = MockToolInput(input_data="test")
-    config = MockConfigWithDevice(device="cuda:0,1")  # 2 devices for tool that needs 1
+    config = MockGPUConfigWithDevice(device="cuda:0,1")  # 2 devices for tool that needs 1
 
     with caplog.at_level(logging.WARNING):
         result = spec.function(inputs, config)
