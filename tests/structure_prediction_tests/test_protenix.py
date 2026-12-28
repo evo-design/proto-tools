@@ -18,8 +18,13 @@ from proto_tools.tools.structure_prediction import (
     ProtenixInput,
     run_protenix,
 )
-from proto_tools.tools.structure_prediction.protenix.protenix import _PROTENIX_V2_MAX_TOKENS, _enforce_token_limit
+from proto_tools.tools.structure_prediction.protenix.protenix import (
+    _PROTENIX_V2_MAX_TOKENS,
+    _enforce_token_limit,
+    protenix_seeds,
+)
 from proto_tools.utils import ToolInstance
+from tests._structure_fixtures import synthetic_cif
 from tests.conftest import benchmark_twice, make_persistent_fixture
 from tests.structure_prediction_tests._fasta_helpers import load_benchmark_complex
 from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
@@ -126,6 +131,7 @@ def test_protenix_partial_supplied_bundle_gives_every_chain_an_msa_path(tmp_path
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend("reference")
 def test_protenix_does_not_search_for_a_partial_supplied_bundle(tmp_path):
     """Protenix's own need_msa_search stays False on the JSON we write for a target-only MSA."""
     from proto_tools.entities.msa import MSA
@@ -172,6 +178,37 @@ def test_protenix_v2_token_limit(model_name, n_residues, rejected):
         _enforce_token_limit(complexes, model_name)
 
 
+# ── Seeds ───────────────────────────────────────────────────────────────────
+
+
+def test_seeded_complexes_take_consecutive_seeds():
+    assert protenix_seeds(ProtenixConfig(seed=9), 3) == [[9], [10], [11]]
+
+
+def test_unseeded_complexes_draw_one_fresh_seed_per_entry(monkeypatch):
+    """The listed values are ignored; each complex shifts the draw by its index times the count."""
+    draws = iter([100, 200])
+    monkeypatch.setattr(ProtenixConfig, "get_random_int", staticmethod(lambda: next(draws)))
+    assert protenix_seeds(ProtenixConfig(seeds=[4, 5]), 2) == [[100, 200], [102, 202]]
+
+
+def test_reference_runs_each_complex_with_its_own_seeds(monkeypatch):
+    """Protenix takes one seed list per run, so each complex is a run of its own."""
+    calls: list[dict] = []
+
+    def fake_dispatch(toolkit, input_data, **kwargs):
+        calls.append({**input_data, "jobs": json.loads(Path(input_data["input_json_path"]).read_text())})
+        return {"results": [{"structure_cif_output": synthetic_cif(["A"]), "metrics": {}}]}
+
+    monkeypatch.setattr("proto_tools.tools.structure_prediction.protenix.protenix.ToolInstance.dispatch", fake_dispatch)
+    complex_ = Complex(chains=[Chain(sequence=_CRO_SEQUENCE, entity_type="protein")])
+    config = ProtenixConfig(backend="reference", device="cpu", use_msa=False, seed=9)
+    result = run_protenix(ProtenixInput(complexes=[complex_, complex_]), config)
+    assert result.success, result.errors
+    assert [call["seeds"] for call in calls] == ["9", "10"]
+    assert [[job["name"] for job in call["jobs"]] for call in calls] == [["protenix_job_0"], ["protenix_job_1"]]
+
+
 # ── Ligand JSON shape: CCD-prefer dispatch ─────────────────────────────────
 
 
@@ -213,6 +250,7 @@ def test_protenix_ligand_falls_back_to_smiles_when_no_ccd_match():
 
 @pytest.mark.uses_gpu
 @pytest.mark.slow
+@pytest.mark.pins_backend("reference")
 @pytest.mark.parametrize("model_name", _PROTENIX_MODEL_VARIANTS)
 def test_protenix_model_variants(model_name):
     """Each Protenix model variant folds a simple protein and returns valid metrics."""
@@ -247,6 +285,7 @@ def test_protenix_model_variants(model_name):
 
 @pytest.mark.uses_gpu
 @pytest.mark.slow
+@pytest.mark.pins_backend("reference")
 def test_protenix_mini_model_with_msa():
     """A mini model variant succeeds with MSA enabled."""
     complexes = [Complex(chains=[Chain(sequence=_CRO_SEQUENCE, entity_type="protein")])]
@@ -269,6 +308,7 @@ def test_protenix_mini_model_with_msa():
 
 @pytest.mark.uses_gpu
 @pytest.mark.slow
+@pytest.mark.pins_backend("reference")
 def test_protenix_holds_runner_across_calls():
     """Two calls inside persist_tool reuse the held InferenceRunner (no rebuild)."""
     complexes = [Complex(chains=[Chain(sequence=_CRO_SEQUENCE, entity_type="protein")])]
@@ -305,6 +345,7 @@ def test_protenix_holds_runner_across_calls():
 
 
 @pytest.mark.uses_gpu
+@pytest.mark.pins_backend("reference")
 def test_protenix_pae_surface():
     """avg_pae always emitted; pae square + self-consistent only when flag set."""
     complexes = [Complex(chains=[Chain(sequence=_CRO_SEQUENCE, entity_type="protein")])]
@@ -368,6 +409,7 @@ def test_protenix_benchmark(request):
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend("reference")
 def test_protenix_reported_msa_depth_matches_data_config():
     from proto_tools.tools.structure_prediction.protenix.protenix import PROTENIX_MSA_MAX_ROWS
     from proto_tools.utils import run_in_env
@@ -389,6 +431,7 @@ def test_protenix_uses_the_cuequivariance_kernel_only_on_cuda(monkeypatch, devic
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend("reference")
 def test_protenix_selects_the_cuequivariance_kernel():
     """Protenix's env installs cuequivariance, so its kernel check must select it."""
     from proto_tools.utils import run_in_env

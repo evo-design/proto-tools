@@ -405,6 +405,7 @@ def test_mol1_prediction_default_sampling():
 
 
 @pytest.mark.uses_gpu
+@pytest.mark.pins_backend("reference")
 def test_mol1_prediction_nondefault_sampling_with_pae(tmp_path):
     """Nondefault sampling returns token PAE in angstroms and exportable coordinates."""
     result = run_mol1_prediction(

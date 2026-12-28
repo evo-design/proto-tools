@@ -8,12 +8,23 @@ import tempfile
 from logging import getLogger
 from typing import Any, ClassVar, cast
 
+import numpy as np
 from pydantic import model_validator
 
+from proto_tools.backends import REFERENCE, BackendDevices
+from proto_tools.backends.colabfold import COLABFOLD
 from proto_tools.entities.structures import BFactorType, MSASubsampling, Structure
+from proto_tools.tools.structure_prediction.msa_plan import SentMSA
+from proto_tools.tools.structure_prediction.prediction_job import (
+    AF3JobJSON,
+    InlineMSA,
+    colabfold_job,
+    colabfold_metrics,
+)
 from proto_tools.tools.structure_prediction.rf3.helpers import (
     build_chain_a3m_paths,
     complex_to_rf3_json,
+    rf3_chain_msas,
 )
 from proto_tools.tools.structure_prediction.shared_data_models import (
     MSAStructurePredictionConfig,
@@ -228,6 +239,8 @@ class RF3Config(MSAStructurePredictionConfig):
             heavier than Boltz2; the default is set accordingly. Default 1800.
     """
 
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}, COLABFOLD: {"cuda", "mps"}}
+
     n_recycles: int = ConfigField(
         title="Number of Recycles",
         default=10,
@@ -268,6 +281,20 @@ class RF3Config(MSAStructurePredictionConfig):
                 "aggregates and an avg_pae scalar, never a per-token LxL matrix."
             )
         return self
+
+    def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
+        """Refuse cyclic chains and a single noise level, neither of which ``cf-af3`` runs."""
+        if backend == COLABFOLD and self.cyclic_chains:
+            return (
+                f"cyclic_chains={self.cyclic_chains} is not implemented for backend 'colabfold', "
+                "which folds no head-to-tail cyclic chains"
+            )
+        if backend == COLABFOLD and self.num_steps < 2:
+            return (
+                f"num_steps={self.num_steps} is not implemented for backend 'colabfold', "
+                "which takes at least one denoising step (two noise levels)"
+            )
+        return super().incompatible_backend_reason(backend, device)
 
     @classmethod
     def minimal(cls, **kwargs: Any) -> "RF3Config":
@@ -387,6 +414,9 @@ def run_rf3_prediction_on_complex(
     """
     if seed is None:
         seed = config.seed
+    if config.backend == COLABFOLD:
+        seed = seed if seed is not None else config.get_random_int()
+        return _run_on_colabfold(config, sp_complex, complex_msas, instance, seed)
     if config.verbose:
         logger.info("Using local GPU for RF3 structure prediction...")
 
@@ -452,6 +482,123 @@ def run_rf3_prediction_on_complex(
         # annotate_b_factor_with_plddt writes pLDDT on 0-1 (like avg_plddt), not 0-100.
         b_factor_type=BFactorType.NORMALIZED_PLDDT,
         metrics=RF3Metrics(**metrics_kwargs),
+        source="rf3-prediction",
+    )
+    return align_with_input(
+        structure,
+        sp_complex.chains,
+        complex_msas=complex_msas,
+        report_msa=True,
+        msa_sent=msa_sent,
+        msa_subsampling=MSASubsampling(mode="stochastic", max_rows=RF3_N_MSA),
+    )
+
+
+def colabfold_rf3_job(
+    sp_complex: Any, complex_msas: Any, name: str, seed: int
+) -> tuple[AF3JobJSON, dict[int, SentMSA]]:
+    """Build the ``cf-af3`` job for a complex, with the rows the reference is written inline.
+
+    Every row goes in the unpaired slot: ``cf-af3`` pairs no rows by ``TaxID=``, so none is paired.
+
+    Args:
+        sp_complex (Any): The complex to fold.
+        complex_msas (Any): The complex's ``ComplexMSAs``, if any.
+        name (str): The job's name.
+        seed (int): The job's seed.
+
+    Returns:
+        tuple[AF3JobJSON, dict[int, SentMSA]]: The job, and the rows sent per protein chain index.
+    """
+    chains = rf3_chain_msas(sp_complex, complex_msas) if complex_msas is not None else []
+    msas = {chain.index: InlineMSA(unpaired=chain.msa.to_a3m_string().split("\n")[1::2]) for chain in chains}
+    sent = {chain.index: SentMSA(rows=len(chain.msa)) for chain in chains}
+    return colabfold_job(sp_complex, name, [seed], msas), sent
+
+
+def _chain_pair_error(error: np.ndarray, chains: np.ndarray, order: list[str], reduce: Any) -> list[list[float]]:
+    """Aggregate a token-pair error matrix over each pair of chains, as RF3 reports it.
+
+    A pair's value covers both directions (chain ``i`` to ``j`` and ``j`` to ``i``), so the matrix is
+    symmetric, with a zero diagonal; a single chain has none.
+    """
+    if len(order) < 2:
+        return []
+    result = np.zeros((len(order), len(order)))
+    for i, first in enumerate(order):
+        for j in range(i + 1, len(order)):
+            a, b = chains == first, chains == order[j]
+            both = np.concatenate([error[np.ix_(a, b)].ravel(), error[np.ix_(b, a)].ravel()])
+            result[i, j] = result[j, i] = round(float(reduce(both)), 2)
+    matrix: list[list[float]] = result.tolist()
+    return matrix
+
+
+def _colabfold_sample_metrics(sample: dict[str, Any]) -> dict[str, Any]:
+    """Read one ``cf-af3`` sample's confidences as RF3's metrics.
+
+    RF3 defines them differently from what ``cf-af3`` writes in its summary, so they are rebuilt from
+    the PAE and PDE matrices: its ranking score has no disorder term and counts a single chain's ipTM
+    as 0; ``chain_ptm`` holds each chain's pLDDT; pLDDT is on 0 to 1; chains are in sorted order.
+    """
+    confidences, summary = sample["confidences"], sample["summary"]
+    fold = colabfold_metrics(confidences, summary)
+    pae = np.asarray(confidences["pae"], dtype=np.float64)
+    pde = np.asarray(confidences["pde"], dtype=np.float64)
+    chains = np.asarray(confidences["token_chain_ids"])
+    chain_plddt = dict(zip(summary["chain_ids"], fold["chains_plddt"], strict=True))
+    order = sorted(chain_plddt)
+    multichain = len(order) > 1 and fold["iptm"] is not None
+    metrics: dict[str, Any] = {
+        "avg_plddt": round(fold["plddt"] / 100.0, 4),
+        "ptm": fold["ptm"],
+        "avg_pae": round(float(pae.mean()), 4),
+        "pde": round(float(pde.mean()), 4),
+        "ranking_score": round(
+            0.8 * (fold["iptm"] if multichain else 0.0) + 0.2 * fold["ptm"] - 100 * fold["has_clash"], 4
+        ),
+        "chain_ptm": [round(chain_plddt[chain] / 100.0, 2) for chain in order],
+        "chain_pair_pae": _chain_pair_error(pae, chains, order, np.mean),
+        "chain_pair_pae_min": _chain_pair_error(pae, chains, order, np.min),
+        "chain_pair_pde": _chain_pair_error(pde, chains, order, np.mean),
+        "chain_pair_pde_min": _chain_pair_error(pde, chains, order, np.min),
+        "has_clash": fold["has_clash"],
+    }
+    if multichain:
+        metrics["iptm"] = fold["iptm"]
+    return metrics
+
+
+def _run_on_colabfold(config: RF3Config, sp_complex: Any, complex_msas: Any, instance: Any, seed: int) -> Structure:
+    """Fold one complex with ``cf-af3 --model=rosettafold3`` and report RF3's metrics.
+
+    The chains get the rows the reference is written, inline in the job. The worker turns the
+    settings sent here into ``cf-af3`` flags.
+    """
+    job, msa_sent = colabfold_rf3_job(sp_complex, complex_msas, "complex", seed)
+    result = ToolInstance.dispatch(
+        "rf3",
+        {
+            "job": job,
+            "device": config.device,
+            "seed": seed,
+            "n_recycles": config.n_recycles,
+            "diffusion_batch_size": config.diffusion_batch_size,
+            "num_steps": config.num_steps,
+        },
+        instance=instance,
+        config=config,
+    )
+    # The best sample by RF3's own ranking score, as the reference keeps: cf-af3 ranks by AlphaFold 3's.
+    sample, metrics = max(
+        ((sample, _colabfold_sample_metrics(sample)) for sample in result["samples"]),
+        key=lambda scored: scored[1]["ranking_score"],
+    )
+    structure = Structure(
+        structure=sample["structure"],
+        # cf-af3 writes pLDDT on 0 to 100 in the B-factor column, where RF3 writes 0 to 1.
+        b_factor_type=BFactorType.PLDDT,
+        metrics=RF3Metrics(**metrics),
         source="rf3-prediction",
     )
     return align_with_input(

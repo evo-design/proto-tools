@@ -2,10 +2,16 @@
 
 import logging
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Literal, cast
 
+import numpy as np
+
+from proto_tools.backends import REFERENCE, BackendDevices
+from proto_tools.backends.colabfold import COLABFOLD
 from proto_tools.entities.complex import Complex
+from proto_tools.entities.msa import MSA
 from proto_tools.entities.structures import BFactorType, Structure
 from proto_tools.entities.structures.msa_conditioning import MSASubsampling
 from proto_tools.tools.structure_prediction.mol1.helpers import complex_to_mol1_json
@@ -14,6 +20,12 @@ from proto_tools.tools.structure_prediction.msa_plan import (
     af3_style_pairing,
     protein_chain_msas,
     short_chain_reason,
+)
+from proto_tools.tools.structure_prediction.prediction_job import (
+    AF3JobJSON,
+    InlineMSA,
+    colabfold_job,
+    colabfold_metrics,
 )
 from proto_tools.tools.structure_prediction.shared_data_models import (
     ComplexMSAs,
@@ -64,6 +76,8 @@ class Mol1Config(MSAStructurePredictionConfig):
         pair_heterocomplex_msas (bool): Generate taxonomy-paired MSAs for protein heterocomplexes.
     """
 
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}, COLABFOLD: {"cuda", "mps"}}
+
     model_checkpoint: str = ConfigField(
         default="mol-1-base",
         title="Model Checkpoint",
@@ -75,41 +89,56 @@ class Mol1Config(MSAStructurePredictionConfig):
         ge=1,
         title="Number of Samples",
         description="Diffusion samples per complex; the highest-ranked structure is returned.",
+        reload_on_change=(REFERENCE,),
     )
     num_steps: int = ConfigField(
         default=200,
         ge=1,
         title="Denoising Steps",
         description="Diffusion denoising steps per sample; more steps increase runtime.",
+        reload_on_change=(REFERENCE,),
     )
     num_cycles: int = ConfigField(
         default=20,
         ge=1,
         title="Recycling Cycles",
         description="Recycling passes through the trunk; more cycles increase runtime.",
+        reload_on_change=(REFERENCE,),
     )
     dtype: Literal["bf16", "fp32", "fp16"] = ConfigField(
         default="bf16",
         title="Precision",
         description="Inference precision; mixed precision is used on CUDA.",
+        backend_incompatible_values={COLABFOLD: ("fp32", "fp16")},
     )
     chunk_size: int | None = ConfigField(
         default=1024,
         ge=1,
         title="Chunk Size",
         description="Inference chunk size; smaller chunks reduce peak memory. None disables chunking.",
+        ignored_by=(COLABFOLD,),
     )
     sample_diffusion_chunk_size: int | None = ConfigField(
         default=1,
         ge=1,
         title="Diffusion Sample Chunk Size",
         description="Samples denoised together; larger chunks use more memory. None processes all together.",
+        ignored_by=(COLABFOLD,),
     )
     include_pae_matrix: bool = ConfigField(
         default=False,
         title="Include PAE Matrix",
         description="Attach the full token-pair PAE matrix in angstroms.",
     )
+
+    def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
+        """Refuse any checkpoint but ``mol-1-base``, the one ``cf-af3`` ships a port of."""
+        if backend == COLABFOLD and self.model_checkpoint != "mol-1-base":
+            return (
+                f"model_checkpoint={self.model_checkpoint!r} is not implemented for backend 'colabfold', "
+                "which runs the 'mol-1-base' weights only"
+            )
+        return super().incompatible_backend_reason(backend, device)
 
     def remote_unsupported_reason(self, device: RemoteDevice) -> str | None:
         """Custom checkpoint files must be available on the execution host."""
@@ -255,41 +284,49 @@ def run_mol1_prediction(inputs: Mol1Input, config: Mol1Config, instance: Any = N
     """
     logger.debug("Using local venv for Mol-1 prediction")
     structures = []
+    base_seed = config.seed if config.seed is not None else config.get_random_int()
     for index, comp in enumerate(inputs.complexes):
-        with tempfile.TemporaryDirectory() as scratch:
-            job = complex_to_mol1_json(comp.chains, "mol1_job")
-            complex_msas = inputs.msas[index] if inputs.msas is not None else None
-            msa_sent = _write_msas(job, comp, complex_msas, Path(scratch))
-            output = ToolInstance.dispatch(
-                "mol1",
-                {
-                    "operation": "predict",
-                    "job": job,
-                    "seed": config.seed,
-                    "item_index": index,
-                    "device": config.device,
-                    "verbose": config.verbose,
-                    **config.model_dump(
-                        include={
-                            "model_checkpoint",
-                            "num_samples",
-                            "num_steps",
-                            "num_cycles",
-                            "dtype",
-                            "chunk_size",
-                            "sample_diffusion_chunk_size",
-                            "include_pae_matrix",
-                        }
-                    ),
-                    "use_msa": inputs.msas is not None or config.use_msa,
-                },
-                instance=instance,
-                config=config,
+        complex_msas = inputs.msas[index] if inputs.msas is not None else None
+        if config.backend == COLABFOLD:
+            # The seed advances for each complex, as the reference worker advances it.
+            cif, metrics, msa_sent = _fold_on_colabfold(
+                config, comp, complex_msas, (base_seed + index) % 2**32, instance
             )
+        else:
+            with tempfile.TemporaryDirectory() as scratch:
+                job = complex_to_mol1_json(comp.chains, "mol1_job")
+                msa_sent = _write_msas(job, comp, complex_msas, Path(scratch))
+                output = ToolInstance.dispatch(
+                    "mol1",
+                    {
+                        "operation": "predict",
+                        "job": job,
+                        "seed": config.seed,
+                        "item_index": index,
+                        "device": config.device,
+                        "verbose": config.verbose,
+                        **config.model_dump(
+                            include={
+                                "model_checkpoint",
+                                "num_samples",
+                                "num_steps",
+                                "num_cycles",
+                                "dtype",
+                                "chunk_size",
+                                "sample_diffusion_chunk_size",
+                                "include_pae_matrix",
+                            }
+                        ),
+                        "use_msa": inputs.msas is not None or config.use_msa,
+                    },
+                    instance=instance,
+                    config=config,
+                )
+            cif, metrics = output["structure_cif_output"], output["metrics"]
         structure = Structure(
-            structure=output["structure_cif_output"],
+            structure=cif,
             b_factor_type=BFactorType.PLDDT,
-            metrics=Mol1Metrics(**output["metrics"]),
+            metrics=Mol1Metrics(**metrics),
             source="mol1-prediction",
         )
         structures.append(
@@ -305,17 +342,141 @@ def run_mol1_prediction(inputs: Mol1Input, config: Mol1Config, instance: Any = N
     return Mol1Output(structures=structures)
 
 
+@dataclass(frozen=True)
+class Mol1ChainMSA:
+    """The alignment rows Mol-1 is given for one protein chain.
+
+    Attributes:
+        index (int): The chain's index in the complex.
+        unpaired (MSA): Its unpaired rows.
+        paired (MSA | None): Its rows aligned by row across chains, or None when it has none.
+        sent (SentMSA): The rows sent, for the MSA report.
+    """
+
+    index: int
+    unpaired: MSA
+    paired: MSA | None
+    sent: SentMSA
+
+
+def mol1_chain_msas(comp: Complex, complex_msas: ComplexMSAs) -> list[Mol1ChainMSA]:
+    """Return the rows of each protein chain that has an alignment, for Mol-1's unpaired and paired MSA slots.
+
+    Mol-1 reads MSAs the way Protenix does. The unpaired slot gets the chain's deep unpaired MSA
+    when the bundle has one, else its primary MSA. A paired bundle also fills the paired slot, which
+    Mol-1 merges into the unpaired rows (``msa_pair_as_unpair``) and pairs across chains only for
+    two or more distinct protein sequences. Chains of four or fewer residues get no MSA. A chain
+    with no rows is left out and is predicted from its query alone.
+
+    Args:
+        comp (Complex): The complex being predicted.
+        complex_msas (ComplexMSAs): The complex's MSA bundle.
+
+    Returns:
+        list[Mol1ChainMSA]: One entry per protein chain with rows, in chain order.
+    """
+    chains = protein_chain_msas(comp.chains, complex_msas)
+    is_paired = complex_msas.paired
+    pairs = af3_style_pairing(
+        (chain.chain.sequence for chain in chains), sum(chain.primary is not None for chain in chains), is_paired
+    )
+    result: list[Mol1ChainMSA] = []
+    for chain in chains:
+        short = short_chain_reason(chain.chain, "Mol-1")
+        unpaired = chain.unpaired or chain.primary
+        if unpaired is None:
+            continue
+        if chain.primary is None:
+            # Unpaired-only chain: depth for this chain, never a pairing partner.
+            sent = SentMSA(rows=len(unpaired), ignored_reason=short)
+        else:
+            sent = SentMSA(
+                rows=len(chain.primary) if is_paired else len(unpaired),
+                # Without a deep unpaired MSA the unpaired rows repeat the paired ones: no extra depth.
+                unpaired_rows=len(unpaired) - 1 if is_paired and chain.unpaired is not None else 0,
+                paired=pairs,
+                ignored_reason=short,
+            )
+        result.append(Mol1ChainMSA(chain.index, unpaired, chain.primary if is_paired else None, sent))
+    return result
+
+
+def colabfold_mol1_job(
+    comp: Complex, complex_msas: ComplexMSAs | None, name: str, seed: int
+) -> tuple[AF3JobJSON, dict[int, SentMSA]]:
+    """Build the ``cf-af3`` job for a complex, with the rows the reference is written inline.
+
+    Args:
+        comp (Complex): The complex to fold.
+        complex_msas (ComplexMSAs | None): The complex's MSA bundle, if any.
+        name (str): The job's name.
+        seed (int): The job's seed.
+
+    Returns:
+        tuple[AF3JobJSON, dict[int, SentMSA]]: The job, and the rows sent per protein chain index.
+    """
+    chains = mol1_chain_msas(comp, complex_msas) if complex_msas is not None else []
+    msas = {
+        chain.index: InlineMSA(
+            unpaired=chain.unpaired.to_a3m_string().split("\n")[1::2],
+            paired=None if chain.paired is None else list(chain.paired.aligned_sequences),
+        )
+        for chain in chains
+    }
+    return colabfold_job(comp, name, [seed], msas), {chain.index: chain.sent for chain in chains}
+
+
+def _fold_on_colabfold(
+    config: Mol1Config, comp: Complex, complex_msas: ComplexMSAs | None, seed: int, instance: Any
+) -> tuple[str, dict[str, Any], dict[int, SentMSA]]:
+    """Fold one complex with ``cf-af3 --model=mol1``; returns the best sample's mmCIF, Mol-1's metrics and the rows sent.
+
+    The worker turns the settings sent here into ``cf-af3`` flags.
+    """
+    job, sent = colabfold_mol1_job(comp, complex_msas, "mol1_job", seed)
+    result = ToolInstance.dispatch(
+        "mol1",
+        {
+            "job": job,
+            "device": config.device,
+            "seed": seed,
+            "num_samples": config.num_samples,
+            "num_steps": config.num_steps,
+            "num_cycles": config.num_cycles,
+        },
+        instance=instance,
+        config=config,
+    )
+    # The best sample by ranking score, as the reference keeps; cf-af3 scores Mol-1 with the same formula.
+    sample = max(result["samples"], key=lambda sample: sample["summary"]["ranking_score"])
+    fold = colabfold_metrics(sample["confidences"], sample["summary"])
+    pair_iptm = np.asarray(fold["pair_chains_iptm"], dtype=np.float64)
+    np.fill_diagonal(pair_iptm, 0.0)
+    metrics: dict[str, Any] = {
+        "ranking_score": fold["ranking_score"],
+        "avg_plddt": fold["plddt"],
+        "ptm": fold["ptm"],
+        "iptm": fold["iptm"] or 0.0,
+        "gpde": fold["gpde"],
+        "has_clash": fold["has_clash"],
+        # Mol-1 reports each chain's pLDDT on 0 to 1 and no chain's ipTM with itself; cf-af3 writes 0 to 100 and its pTM.
+        "chain_plddt": [value / 100.0 for value in fold["chains_plddt"]],
+        "chain_pair_iptm": pair_iptm.tolist(),
+    }
+    if config.include_pae_matrix:
+        metrics["pae"] = fold["pae"]
+        metrics["avg_pae"] = fold["avg_pae"]
+    return sample["structure"], metrics, sent
+
+
 def _write_msas(
     job: dict[str, Any], comp: Complex, complex_msas: ComplexMSAs | None, scratch: Path
 ) -> dict[int, SentMSA]:
     """Write each protein chain's alignments into the native job; return the rows sent per chain.
 
-    Mol-1 reads MSAs the way Protenix does. ``unpairedMsaPath`` gets the chain's deep unpaired
-    MSA when the bundle has one, else its primary MSA. A paired bundle also writes
-    ``pairedMsaPath``, which Mol-1 merges into the unpaired rows (``msa_pair_as_unpair``) and pairs
-    across chains only for two or more distinct protein sequences. Chains of four or fewer residues
-    get no MSA. The worker calls ``infer_predict`` directly, which runs no MSA search, so a chain
-    left without a path is predicted from its query alone.
+    The rows are those of :func:`mol1_chain_msas`, as ``unpairedMsaPath`` and ``pairedMsaPath``. The
+    worker calls ``infer_predict`` directly, which runs no MSA search, so a chain left without a
+    path is predicted from its query alone.
 
     Args:
         job (dict[str, Any]): The native job from :func:`complex_to_mol1_json`, edited in place;
@@ -330,33 +491,14 @@ def _write_msas(
     sent: dict[int, SentMSA] = {}
     if complex_msas is None:
         return sent
-    chains = protein_chain_msas(comp.chains, complex_msas)
-    is_paired = complex_msas.paired
-    pairs = af3_style_pairing(
-        (chain.chain.sequence for chain in chains), sum(chain.primary is not None for chain in chains), is_paired
-    )
-    for chain in chains:
+    for chain in mol1_chain_msas(comp, complex_msas):
         entry = job["sequences"][chain.index]["proteinChain"]
-        short = short_chain_reason(chain.chain, "Mol-1")
-        unpaired_msa = chain.unpaired or chain.primary
-        if unpaired_msa is None:
-            continue
         msa_path = scratch / f"chain_{chain.index}.a3m"
-        unpaired_msa.to_a3m_file(str(msa_path), query_index=0)
+        chain.unpaired.to_a3m_file(str(msa_path), query_index=0)
         entry["unpairedMsaPath"] = str(msa_path)
-        if chain.primary is None:
-            # Unpaired-only chain: depth for this chain, never a pairing partner.
-            sent[chain.index] = SentMSA(rows=len(unpaired_msa), ignored_reason=short)
-            continue
-        if is_paired:
+        if chain.paired is not None:
             paired_path = scratch / f"chain_{chain.index}.paired.a3m"
-            write_paired_a3m_with_uniprot_headers(chain.primary, str(paired_path))
+            write_paired_a3m_with_uniprot_headers(chain.paired, str(paired_path))
             entry["pairedMsaPath"] = str(paired_path)
-        sent[chain.index] = SentMSA(
-            rows=len(chain.primary) if is_paired else len(unpaired_msa),
-            # Without a deep unpaired MSA the unpaired file repeats the paired rows: no extra depth.
-            unpaired_rows=len(unpaired_msa) - 1 if is_paired and chain.unpaired is not None else 0,
-            paired=pairs,
-            ignored_reason=short,
-        )
+        sent[chain.index] = chain.sent
     return sent

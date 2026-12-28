@@ -12,12 +12,17 @@ Example:
 import json
 import os
 import tempfile
+from dataclasses import dataclass
 from logging import getLogger
-from typing import Any, ClassVar, Literal, cast
+from typing import Any, ClassVar, Literal, cast, get_args
 
+import numpy as np
 from pydantic import model_validator
 
+from proto_tools.backends import REFERENCE, BackendDevices
+from proto_tools.backends.colabfold import COLABFOLD
 from proto_tools.entities.ligands import Fragment
+from proto_tools.entities.msa import MSA
 from proto_tools.entities.structures import BFactorType, Structure
 from proto_tools.entities.structures.msa_conditioning import MSASubsampling
 from proto_tools.tools.structure_prediction.msa_plan import (
@@ -26,20 +31,26 @@ from proto_tools.tools.structure_prediction.msa_plan import (
     protein_chain_msas,
     short_chain_reason,
 )
+from proto_tools.tools.structure_prediction.prediction_job import (
+    AF3JobJSON,
+    InlineMSA,
+    colabfold_job,
+    colabfold_metrics,
+)
 from proto_tools.tools.structure_prediction.shared_data_models import (
     Complex,
+    ComplexMSAs,
     MSAStructurePredictionConfig,
     StructurePredictionInput,
     StructurePredictionOutput,
     align_with_input,
-    chain_label,
     count_structure_tokens,
     resolve_chain_ids,
     write_paired_a3m_with_uniprot_headers,
     write_query_only_a3m,
 )
 from proto_tools.tools.tool_registry import tool
-from proto_tools.utils import ConfigField, ToolInstance
+from proto_tools.utils import ConfigField, PerBackend, ToolInstance
 from proto_tools.utils.tool_io import Metrics, MetricSpec
 
 logger = getLogger(__name__)
@@ -292,14 +303,15 @@ class ProtenixConfig(MSAStructurePredictionConfig):
               capped at 2,560 tokens for this model (a hard upstream limit); the other
               models have no token cap.
 
-            Default: ``"protenix_base_default_v1.0.0"``.
+            Default: ``"protenix_base_default_v1.0.0"`` on the reference backend, and
+            ``"protenix-v2"`` on ``colabfold``, the one model that backend runs.
 
-        seeds (list[int]): Random seeds for structure sampling. Each seed produces
-            ``num_diffusion_samples`` independent structure samples. Multiple seeds
-            increase diversity of the sampled conformations. A single seed is
-            sufficient for most use cases; more seeds may help for challenging
-            docking tasks such as antibody-antigen complexes.
-            Default: ``[0]``.
+        seeds (list[int]): How many seeds Protenix runs when the common
+            ``BaseConfig.seed`` field is unset; the listed values themselves are
+            ignored and a fresh random seed is drawn per entry. Each seed produces
+            ``num_diffusion_samples`` independent structure samples. A single seed
+            is sufficient for most use cases; more seeds may help for challenging
+            docking tasks such as antibody-antigen complexes. Default: ``[0]``.
 
         num_diffusion_samples (int): Independent structure samples per seed; only the
             best by ranking score is returned. Higher = more thorough but slower.
@@ -340,17 +352,22 @@ class ProtenixConfig(MSAStructurePredictionConfig):
 
     """
 
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}, COLABFOLD: {"cuda", "mps"}}
+
     model_name: ProtenixModelName = ConfigField(
         title="Model Name",
-        default="protenix_base_default_v1.0.0",
+        default=PerBackend({REFERENCE: "protenix_base_default_v1.0.0", COLABFOLD: _PROTENIX_V2_MODEL}),
         description="Protenix model variant to use for structure prediction",
         reload_on_change=True,
+        backend_incompatible_values={
+            COLABFOLD: tuple(name for name in get_args(ProtenixModelName) if name != _PROTENIX_V2_MODEL)
+        },
     )
 
     seeds: list[int] = ConfigField(
         title="Seeds",
         default=[0],
-        description="Random seeds for sampling; each seed produces num_diffusion_samples independent samples.",
+        description="Number of random seeds Protenix runs when the common seed field is unset.",
     )
 
     num_diffusion_samples: int = ConfigField(
@@ -395,13 +412,13 @@ class ProtenixConfig(MSAStructurePredictionConfig):
 
     @classmethod
     def minimal(cls, **kwargs: Any) -> "ProtenixConfig":
-        """Smallest checkpoint and one diffusion sample, so smoke and device tests run in seconds.
+        """The backend's own default model on a short schedule with one diffusion sample (defaults: 10, 200, 5).
 
-        ``protenix_tiny_default_v0.5.0`` is an MSA model (the ``mini_esm``/``mini_ism`` variants are
-        the MSA-free ones), so ``minimal(use_msa=True)`` keeps it. Its schedule fills in 4 cycles
-        and 5 diffusion steps.
+        The model is left to each backend's default, so the same minimal config runs on every
+        backend; colabfold runs only ``protenix-v2``. Both defaults read MSAs.
         """
-        kwargs.setdefault("model_name", "protenix_tiny_default_v0.5.0")
+        kwargs.setdefault("num_pairformer_cycles", 4)
+        kwargs.setdefault("num_diffusion_steps", 5)
         kwargs.setdefault("num_diffusion_samples", 1)
         return cast("ProtenixConfig", super().minimal(**kwargs))
 
@@ -497,6 +514,12 @@ def run_protenix(
         >>> print(f"Confidence: {result.structures[0].metrics['confidence_score']:.2f}")
     """
     _enforce_token_limit(inputs.complexes, config.model_name)
+    if config.backend == COLABFOLD:
+        seeds_by_complex = protenix_seeds(config, len(inputs.complexes))
+        structures = [
+            _run_on_colabfold(config, inputs, index, seeds, instance) for index, seeds in enumerate(seeds_by_complex)
+        ]
+        return ProtenixOutput(structures=structures)
     with tempfile.TemporaryDirectory() as temp_dir:
         output_dir = os.path.join(temp_dir, "protenix_output")
         os.makedirs(output_dir)
@@ -509,48 +532,40 @@ def run_protenix(
         # Write pre-computed MSAs and inject paths into the batch JSON (one job per complex)
         msa_sent_by_job = _write_msas_to_batch_json(batch_json, inputs, config, temp_dir)
 
-        # Write the batch input JSON
-        input_json_path = os.path.join(temp_dir, "protenix_input.json")
-        with open(input_json_path, "w") as f:
-            json.dump(batch_json, f)
-
-        # Prepare input data for inference script.
-        # When BaseConfig.seed is set explicitly (e.g. by the seed-reproducibility
-        # tests) we override the protenix-specific ``seeds`` list with a single
-        # entry derived from ``config.seed`` so the protenix CLI honours the
-        # caller's seed instead of the field default ``[0]``.
-        seeds_str = str(config.seed) if config.seed is not None else ",".join(str(s) for s in config.seeds)
-        input_data = {
-            "operation": "predict",
-            "input_json_path": input_json_path,
-            "output_dir": output_dir,
-            "model_name": config.model_name,
-            "seeds": seeds_str,
-            "num_diffusion_samples": config.num_diffusion_samples,
-            "num_diffusion_steps": config.num_diffusion_steps,
-            "num_pairformer_cycles": config.num_pairformer_cycles,
-            "use_msa": config.use_msa,
-            "include_pae_matrix": config.include_pae_matrix,
-            "chain_ids": {
-                f"protenix_job_{i}": resolve_chain_ids(complex_.chains) for i, complex_ in enumerate(inputs.complexes)
-            },
-        }
-
-        # Call the inference script (single batched call)
         logger.info(f"Running Protenix prediction for {len(inputs.complexes)} complex(es)...")
-
-        input_data["device"] = config.device
-        input_data["verbose"] = config.verbose
-        output_data = ToolInstance.dispatch(
-            "protenix",
-            input_data,
-            instance=instance,
-            config=config,
-        )
+        # Protenix takes one seed list per run, so each complex is its own run on the held model.
+        job_results = []
+        for index, (job, seeds) in enumerate(
+            zip(batch_json, protenix_seeds(config, len(inputs.complexes)), strict=True)
+        ):
+            input_json_path = os.path.join(temp_dir, f"protenix_input_{index}.json")
+            with open(input_json_path, "w") as f:
+                json.dump([job], f)
+            (job_result,) = ToolInstance.dispatch(
+                "protenix",
+                {
+                    "operation": "predict",
+                    "input_json_path": input_json_path,
+                    "output_dir": output_dir,
+                    "model_name": config.model_name,
+                    "seeds": ",".join(str(seed) for seed in seeds),
+                    "num_diffusion_samples": config.num_diffusion_samples,
+                    "num_diffusion_steps": config.num_diffusion_steps,
+                    "num_pairformer_cycles": config.num_pairformer_cycles,
+                    "use_msa": config.use_msa,
+                    "include_pae_matrix": config.include_pae_matrix,
+                    "chain_ids": {job["name"]: resolve_chain_ids(inputs.complexes[index].chains)},
+                    "device": config.device,
+                    "verbose": config.verbose,
+                },
+                instance=instance,
+                config=config,
+            )["results"]
+            job_results.append(job_result)
 
     # Parse results for each complex
     results = []
-    for dispatch_idx, (comp, job_result) in enumerate(zip(inputs.complexes, output_data["results"], strict=True)):
+    for dispatch_idx, (comp, job_result) in enumerate(zip(inputs.complexes, job_results, strict=True)):
         raw_metrics = job_result.get("metrics", {})
 
         def _maybe_float(key: str, scale: float = 1.0, raw: dict[str, Any] = raw_metrics) -> float | None:
@@ -642,77 +657,175 @@ def _write_msas_to_batch_json(
     os.makedirs(msa_dir, exist_ok=True)
 
     for job_idx, job in enumerate(batch_json):
-        sp_complex = inputs.complexes[job_idx]
-        complex_msas = inputs.msas[job_idx]
-        is_paired = complex_msas.paired
-        chains = protein_chain_msas(sp_complex.chains, complex_msas)
-        if not chains:
-            continue
-        # Protenix merges every paired MSA into the unpaired one (msa_pair_as_unpair, on by default),
-        # so the paired rows are always sent; they pair across chains only as af3_style_pairing says.
-        pairs = af3_style_pairing(
-            (chain.chain.sequence for chain in chains), sum(chain.primary is not None for chain in chains), is_paired
-        )
-        protein_chain_indices = [chain.index for chain in chains]
-        n_protein_chains = len(protein_chain_indices)
+        chain_msas = protenix_chain_msas(inputs.complexes[job_idx], inputs.msas[job_idx])
+        proteins = (entry["proteinChain"] for entry in job["sequences"] if "proteinChain" in entry)
+        for chain, entry in zip(chain_msas, proteins, strict=True):
+            a3m_path = os.path.join(msa_dir, f"job_{job_idx}_chain_{chain.index}.a3m")
+            if chain.unpaired is None:
+                write_query_only_a3m(chain.sequence, a3m_path)
+            else:
+                chain.unpaired.to_a3m_file(a3m_path, query_index=0)
+            entry["unpairedMsaPath"] = a3m_path
+            if chain.paired is not None:
+                entry["pairedMsaPath"] = os.path.join(msa_dir, f"job_{job_idx}_chain_{chain.index}.paired.a3m")
+                write_paired_a3m_with_uniprot_headers(chain.paired, entry["pairedMsaPath"])
+            sent_by_job[job_idx][chain.index] = chain.sent
+            if config.verbose:
+                logger.info(f"Assigned MSA to chain {chain.index} in complex {job_idx}: {chain.sent}")
+    return sent_by_job
 
-        # Map chain_idx -> a3m path written for that chain.
-        chain_idx_to_path: dict[int, str] = {}
-        chain_idx_to_paired_path: dict[int, str] = {}
-        for chain in chains:
-            chain_idx, msa = chain.index, chain.primary
-            chain_id = chain.chain.id if chain.chain.id is not None else chain_label(chain_idx)
-            a3m_path = os.path.join(msa_dir, f"job_{job_idx}_chain_{chain_id}_{chain_idx}.a3m")
-            chain_idx_to_path[chain_idx] = a3m_path
-            short = short_chain_reason(chain.chain, "Protenix")
-            if msa is None:
-                # Every protein chain needs a path: Protenix treats any chain without one as a
-                # request to search its own MSA server for the whole complex, overwriting the
-                # MSAs we supply. Send the chain's unpaired rows when it has them, else its query.
-                if chain.unpaired is not None:
-                    chain.unpaired.to_a3m_file(a3m_path, query_index=0)
-                else:
-                    write_query_only_a3m(chain.chain.sequence, a3m_path)
-                rows = len(chain.unpaired) if chain.unpaired is not None else 1
-                sent_by_job[job_idx][chain_idx] = SentMSA(rows=rows, ignored_reason=short)
-                if config.verbose:
-                    logger.info(
-                        f"Assigned {'unpaired-only' if chain.unpaired else 'query-only'} MSA to chain {chain_id}"
-                    )
-                continue
-            # unpairedMsaPath gets each chain's deep unpaired MSA when available, else the
-            # primary MSA; Protenix stacks every chain's unpaired rows itself (AF3-style).
-            unpaired_msa = chain.unpaired or msa
-            unpaired_msa.to_a3m_file(a3m_path, query_index=0)
-            if is_paired:
-                paired_a3m_path = os.path.join(msa_dir, f"job_{job_idx}_chain_{chain_id}_{chain_idx}.paired.a3m")
-                write_paired_a3m_with_uniprot_headers(msa, paired_a3m_path)
-                chain_idx_to_paired_path[chain_idx] = paired_a3m_path
-            sent_by_job[job_idx][chain_idx] = SentMSA(
-                rows=len(msa) if is_paired else len(unpaired_msa),
-                # Without a deep unpaired MSA the unpaired file repeats the paired rows: no extra depth.
-                unpaired_rows=len(unpaired_msa) - 1 if is_paired and chain.unpaired is not None else 0,
+
+@dataclass(frozen=True)
+class ProtenixChainMSA:
+    """The alignment rows Protenix is given for one protein chain. Both backends send these.
+
+    Attributes:
+        index (int): The chain's index in the complex.
+        sequence (str): The chain's sequence.
+        unpaired (MSA | None): Its unpaired rows, or None for its query alone.
+        paired (MSA | None): Its rows aligned by row across chains, or None when it has none.
+        sent (SentMSA): The rows sent, for the MSA report.
+    """
+
+    index: int
+    sequence: str
+    unpaired: MSA | None
+    paired: MSA | None
+    sent: SentMSA
+
+
+def protenix_chain_msas(comp: Complex, complex_msas: ComplexMSAs) -> list[ProtenixChainMSA]:
+    """Return the rows of every protein chain, in chain order, for Protenix's unpaired and paired MSA slots.
+
+    The unpaired slot gets the chain's deep unpaired MSA when the bundle has one, else its primary
+    MSA, else its query alone: Protenix searches its own MSA server for a complex with a protein
+    chain left without one. A paired bundle also fills the paired slot, which Protenix merges into
+    the unpaired rows (``msa_pair_as_unpair``) and pairs across chains only for two or more distinct
+    protein sequences. Chains of four or fewer residues read no MSA.
+
+    Args:
+        comp (Complex): The complex being predicted.
+        complex_msas (ComplexMSAs): The complex's MSA bundle.
+
+    Returns:
+        list[ProtenixChainMSA]: One entry per protein chain.
+    """
+    chains = protein_chain_msas(comp.chains, complex_msas)
+    is_paired = complex_msas.paired
+    pairs = af3_style_pairing(
+        (chain.chain.sequence for chain in chains), sum(chain.primary is not None for chain in chains), is_paired
+    )
+    result: list[ProtenixChainMSA] = []
+    for chain in chains:
+        short = short_chain_reason(chain.chain, "Protenix")
+        unpaired = chain.unpaired or chain.primary
+        if chain.primary is None:
+            sent = SentMSA(rows=len(unpaired) if unpaired is not None else 1, ignored_reason=short)
+        else:
+            sent = SentMSA(
+                rows=len(chain.primary) if is_paired else len(chain.unpaired or chain.primary),
+                # Without a deep unpaired MSA the unpaired rows repeat the paired ones: no extra depth.
+                unpaired_rows=len(chain.unpaired) - 1 if is_paired and chain.unpaired is not None else 0,
                 paired=pairs,
                 ignored_reason=short,
             )
+        paired = chain.primary if is_paired else None
+        result.append(ProtenixChainMSA(chain.index, chain.chain.sequence, unpaired, paired, sent))
+    return result
 
-            if config.verbose:
-                logger.info(
-                    f"Assigned MSA to chain {chain_id} in complex {job_idx} "
-                    f"(unpaired {len(unpaired_msa)} / paired {len(msa)} sequences)"
-                )
 
-        # Inject MSA paths into the job's proteinChain entries in positional order.
-        proto_entry_iter = (s for s in job["sequences"] if "proteinChain" in s)
-        for proto_pos, seq_entry in enumerate(proto_entry_iter):
-            if proto_pos >= n_protein_chains:
-                break
-            chain_idx = protein_chain_indices[proto_pos]
-            path = chain_idx_to_path.get(chain_idx)
-            if path is None:
-                continue
-            seq_entry["proteinChain"]["unpairedMsaPath"] = path
-            paired_path = chain_idx_to_paired_path.get(chain_idx)
-            if is_paired and paired_path is not None:
-                seq_entry["proteinChain"]["pairedMsaPath"] = paired_path
-    return sent_by_job
+def colabfold_protenix_job(
+    comp: Complex, complex_msas: ComplexMSAs | None, name: str, seeds: list[int]
+) -> tuple[AF3JobJSON, dict[int, SentMSA]]:
+    """Build the ``cf-af3`` job for a complex, with the rows the reference is written inline.
+
+    Args:
+        comp (Complex): The complex to fold.
+        complex_msas (ComplexMSAs | None): The complex's MSA bundle, if any.
+        name (str): The job's name.
+        seeds (list[int]): ``modelSeeds``.
+
+    Returns:
+        tuple[AF3JobJSON, dict[int, SentMSA]]: The job, and the rows sent per protein chain index.
+    """
+    chains = protenix_chain_msas(comp, complex_msas) if complex_msas is not None else []
+    msas = {
+        chain.index: InlineMSA(
+            unpaired=[chain.sequence] if chain.unpaired is None else chain.unpaired.to_a3m_string().split("\n")[1::2],
+            paired=None if chain.paired is None else list(chain.paired.aligned_sequences),
+        )
+        for chain in chains
+    }
+    return colabfold_job(comp, name, seeds, msas), {chain.index: chain.sent for chain in chains}
+
+
+def protenix_seeds(config: ProtenixConfig, n_complexes: int) -> list[list[int]]:
+    """Return each complex's seeds, the same on both backends.
+
+    Seeded, a run takes ``seed`` alone; unseeded, it draws one fresh seed per entry of ``seeds``.
+    Each complex shifts them by its index times their count, so duplicate inputs never share a seed.
+
+    Args:
+        config (ProtenixConfig): Protenix config.
+        n_complexes (int): Number of complexes in the call.
+
+    Returns:
+        list[list[int]]: Per complex, its seeds.
+    """
+    base = [config.seed] if config.seed is not None else [config.get_random_int() for _ in config.seeds or [0]]
+    return [[seed + index * len(base) for seed in base] for index in range(n_complexes)]
+
+
+def _run_on_colabfold(
+    config: ProtenixConfig, inputs: ProtenixInput, index: int, seeds: list[int], instance: Any
+) -> Structure:
+    """Fold one complex with ``cf-af3 --model=protenix2`` and report Protenix's metrics.
+
+    The worker turns the settings sent here into ``cf-af3`` flags.
+    """
+    comp = inputs.complexes[index]
+    complex_msas = inputs.msas[index] if inputs.msas else None
+    job, sent = colabfold_protenix_job(comp, complex_msas, f"protenix_job_{index}", seeds)
+    result = ToolInstance.dispatch(
+        "protenix",
+        {
+            "job": job,
+            "device": config.device,
+            "seeds": seeds,
+            "num_diffusion_samples": config.num_diffusion_samples,
+            "num_diffusion_steps": config.num_diffusion_steps,
+            "num_pairformer_cycles": config.num_pairformer_cycles,
+        },
+        instance=instance,
+        config=config,
+    )
+    # The best sample by ranking score, as the reference keeps; cf-af3 scores Protenix-2 with the same formula.
+    sample = max(result["samples"], key=lambda sample: sample["summary"]["ranking_score"])
+    fold = colabfold_metrics(sample["confidences"], sample["summary"])
+    pair_iptm = np.asarray(fold["pair_chains_iptm"], dtype=np.float64)
+    np.fill_diagonal(pair_iptm, 0.0)
+    metrics = ProtenixMetrics(
+        confidence_score=fold["ranking_score"],
+        ptm=fold["ptm"],
+        iptm=fold["iptm"] or 0.0,  # Protenix reports 0 for a single chain
+        avg_plddt=fold["plddt"] / 100.0,
+        gpde=fold["gpde"],
+        avg_pae=fold["avg_pae"],
+        pae=fold["pae"] if config.include_pae_matrix else None,
+        chain_ptm=fold["chains_ptm"],
+        # Protenix reports each chain's pLDDT on 0 to 1 and no chain's ipTM with itself; cf-af3 writes 0 to 100 and its pTM.
+        chain_plddt=[value / 100.0 for value in fold["chains_plddt"]],
+        chain_pair_iptm=pair_iptm.tolist(),
+        has_clash=fold["has_clash"],
+    )
+    structure = Structure(
+        structure=sample["structure"], b_factor_type=BFactorType.PLDDT, metrics=metrics, source="protenix-prediction"
+    )
+    return align_with_input(
+        structure,
+        comp.chains,
+        complex_msas=complex_msas,
+        report_msa=True,
+        msa_sent=sent,
+        msa_subsampling=MSASubsampling(mode="stochastic", max_rows=PROTENIX_MSA_MAX_ROWS),
+    )

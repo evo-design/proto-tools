@@ -6,11 +6,11 @@ import logging
 import os
 import random
 import socket
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
 from functools import partial
 from types import MappingProxyType
-from typing import Any, ClassVar, NamedTuple
+from typing import Any, ClassVar, NamedTuple, Self
 
 from pydantic import (
     BaseModel,
@@ -179,6 +179,32 @@ INTERNAL_STATE_KEY = "_proto_internal"
 _preprocess_frozen: ContextVar[frozenset[int]] = ContextVar("_preprocess_frozen", default=frozenset())
 
 
+class PerBackend:
+    """A :func:`ConfigField` default that differs by backend. Use it only when no one default runs on every backend.
+
+    A field left unset takes the default of the backend the call runs on. A backend the mapping
+    does not name takes ``reference``'s. A value the caller sets is never replaced. The toolkit's
+    ``## Backend Differences`` must name the field.
+
+    Usage:
+        model: str = ConfigField(default=PerBackend({REFERENCE: "v1", COLABFOLD: "v2"}), ...)
+    """
+
+    def __init__(self, values: Mapping[str, Any]) -> None:
+        """Store each backend's default.
+
+        Args:
+            values (Mapping[str, Any]): The default for each backend that has its own, keyed by
+                backend name.
+
+        Raises:
+            TypeError: If ``values`` has no ``reference`` key.
+        """
+        if REFERENCE not in values:
+            raise TypeError(f"PerBackend: a default for {REFERENCE!r} is required, got {sorted(values)}")
+        self.values: Mapping[str, Any] = MappingProxyType(dict(values))
+
+
 def ConfigField(
     default: Any = ...,
     *,
@@ -194,7 +220,8 @@ def ConfigField(
     """Define a config field and add its framework metadata to ``json_schema_extra``.
 
     Args:
-        default (Any): Default value. Use ``...`` for required fields.
+        default (Any): Default value. Use ``...`` for required fields, and :class:`PerBackend` for a
+            default that differs by backend.
         title (str | None): Short user-readable title; must be a non-empty string.
         description (str | None): Field description; must be a non-empty string.
         reload_on_change (bool | tuple[str, ...]): If True, changing this field between persistent
@@ -254,6 +281,10 @@ def ConfigField(
         json_schema_extra["backend_incompatible_values"] = {
             backend: list(values) for backend, values in backend_incompatible_values.items()
         }
+
+    if isinstance(default, PerBackend):
+        json_schema_extra["backend_defaults"] = dict(default.values)
+        default = default.values[REFERENCE]
 
     if not isinstance(ignored_by, tuple):
         raise TypeError(
@@ -577,11 +608,43 @@ class BaseConfig(BaseModel):
         if "supported_backend_devices" in vars(cls):
             cls.supported_backend_devices = _frozen_table(cls.supported_backend_devices)
             _check_backend_table(cls.__name__, cls.supported_backend_devices)
+        for name, info in cls.model_fields.items():
+            defaults = _extra_dict(info).get("backend_defaults", {})
+            if unknown := sorted(set(defaults) - set(cls.supported_backend_devices)):
+                raise TypeError(f"{cls.__name__}.{name}: PerBackend names {unknown}, not backends of this tool")
         for combination in cls.backend_incompatible_combinations:
             if unknown := sorted(set(combination.values) - set(cls.model_fields)):
                 raise TypeError(
                     f"{cls.__name__}: IncompatibleCombination({combination.backend!r}) names no field {unknown}"
                 )
+
+    def _backend_default_values(self, backend: str) -> dict[str, Any]:
+        """Return ``backend``'s default for each unset :class:`PerBackend` field that does not hold it."""
+        values = {}
+        for name, info in type(self).model_fields.items():
+            defaults = _extra_dict(info).get("backend_defaults")
+            if defaults and name not in self.model_fields_set:
+                value = defaults.get(backend, defaults[REFERENCE])
+                if getattr(self, name) != value:
+                    values[name] = value
+        return values
+
+    def with_backend_defaults(self, backend: str) -> Self:
+        """Return this config with each unset :class:`PerBackend` field holding ``backend``'s default.
+
+        The fields stay recorded as unset, so a later call for another backend takes that backend's.
+
+        Args:
+            backend (str): The backend the call runs on.
+
+        Returns:
+            Self: This config when nothing changes, else a copy.
+        """
+        if not (values := self._backend_default_values(backend)):
+            return self
+        bound = self.model_copy()
+        bound.__dict__.update(values)
+        return bound
 
     def _settings_conflict(self, backend: str, device: str) -> tuple[dict[str, Any], str | None] | None:
         """Return the settings the first marker or combination refusing ``backend`` on ``device`` names.
@@ -631,8 +694,10 @@ class BaseConfig(BaseModel):
             return BackendUnavailableError(
                 tool, backend, invalid_backend_reason(backend, self.supported_backend_devices)
             )
-        if (reason := self.incompatible_backend_reason(backend, device)) is not None:
-            conflict = self._settings_conflict(backend, device)
+        # An unset PerBackend field is judged by the default it would take on this backend
+        config = self.with_backend_defaults(backend)
+        if (reason := config.incompatible_backend_reason(backend, device)) is not None:
+            conflict = config._settings_conflict(backend, device)
             # An override's own reason may span settings no marker lists, so only a listed refusal carries them.
             settings = None
             if conflict is not None and reason == _conflict_reason(conflict[0], backend, conflict[1]):
@@ -947,9 +1012,15 @@ class BaseConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_backend(self) -> "BaseConfig":
-        """Reject an explicit backend this tool does not implement or this config cannot use."""
-        if self.backend is not None and (refusal := self._setting_refusal(self.backend, self.device)) is not None:
+        """Reject an explicit backend this tool does not implement or this config cannot use.
+
+        An explicit backend also gives each unset :class:`PerBackend` field its default there.
+        """
+        if self.backend is None:
+            return self
+        if (refusal := self._setting_refusal(self.backend, self.device)) is not None:
             raise refusal
+        self.__dict__.update(self._backend_default_values(self.backend))
         return self
 
     @field_validator("device")

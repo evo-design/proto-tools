@@ -180,18 +180,56 @@ class InlineMSA:
         unpaired (Sequence[str]): Rows that never pair across chains.
         paired (Sequence[str] | None): Rows ``cf-af3`` pairs across chains by position (row ``i``
             with every other chain's row ``i``), or None when the chain does not pair.
+        header_prefix (str): Put before each row number in its header. Chai-1 reads a row whose
+            header starts with ``UniRef`` as from UniRef90.
     """
 
     unpaired: Sequence[str]
     paired: Sequence[str] | None = None
+    header_prefix: str = ""
 
 
-def _a3m(rows: Sequence[str]) -> str:
-    """Return rows as A3M text. Headers are plain row numbers, so ``cf-af3`` pairs by position, never by species."""
-    return "".join(f">{'query' if index == 0 else index}\n{row}\n" for index, row in enumerate(rows))
+def _a3m(rows: Sequence[str], prefix: str = "") -> str:
+    """Return rows as A3M text. Headers are row numbers, so ``cf-af3`` pairs by position, never by species."""
+    return "".join(f">{'query' if index == 0 else f'{prefix}{index}'}\n{row}\n" for index, row in enumerate(rows))
 
 
-def colabfold_job(sp_complex: Complex, name: str, seeds: list[int], msas: Mapping[int, InlineMSA]) -> AF3JobJSON:
+def set_inline_msa(entry: dict[str, Any], msa: InlineMSA) -> None:
+    """Write a protein chain's rows inline into its entry of a ``cf-af3`` job.
+
+    Args:
+        entry (dict[str, Any]): The chain's ``protein`` entry.
+        msa (InlineMSA): The chain's rows.
+    """
+    entry["unpairedMsa"] = _a3m(msa.unpaired, msa.header_prefix)
+    if msa.paired is not None:
+        entry["pairedMsa"] = _a3m(msa.paired, msa.header_prefix)
+
+
+def inline_msa(unpaired: MSA, paired: MSA | None) -> InlineMSA:
+    """Return a chain's alignments as the rows of a ``cf-af3`` job.
+
+    Args:
+        unpaired (MSA): The chain's unpaired alignment.
+        paired (MSA | None): Its alignment paired by row across chains, or None when it does not pair.
+
+    Returns:
+        InlineMSA: The unpaired rows as A3M rows, and the paired rows as aligned.
+    """
+    return InlineMSA(
+        unpaired=unpaired.to_a3m_string().split("\n")[1::2],
+        paired=None if paired is None else list(paired.aligned_sequences),
+    )
+
+
+def colabfold_job(
+    sp_complex: Complex,
+    name: str,
+    seeds: list[int],
+    msas: Mapping[int, InlineMSA],
+    *,
+    ligand_smiles: bool = True,
+) -> AF3JobJSON:
     """Build the ``cf-af3`` job for a complex.
 
     A protein chain absent from ``msas`` keeps empty alignments and folds from its sequence alone.
@@ -201,18 +239,15 @@ def colabfold_job(sp_complex: Complex, name: str, seeds: list[int], msas: Mappin
         name (str): The job's name.
         seeds (list[int]): ``modelSeeds``.
         msas (Mapping[int, InlineMSA]): Each protein chain's rows, keyed by chain index.
+        ligand_smiles (bool): Whether a ligand with no CCD code may be given by its SMILES.
 
     Returns:
         AF3JobJSON: The job, with every alignment inline.
     """
-    job = complex_to_af3_json(sp_complex, name, seeds, ligand_smiles=True)
+    job = complex_to_af3_json(sp_complex, name, seeds, ligand_smiles=ligand_smiles)
     for index, sequence in enumerate(job["sequences"]):
         if index in msas:
-            entry = sequence["protein"]
-            entry["unpairedMsa"] = _a3m(msas[index].unpaired)
-            paired = msas[index].paired
-            if paired is not None:
-                entry["pairedMsa"] = _a3m(paired)
+            set_inline_msa(sequence["protein"], msas[index])
     return job
 
 

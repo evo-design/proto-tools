@@ -17,8 +17,8 @@ from proto_tools.tools.structure_prediction import (
     Chai1Input,
     run_chai1,
 )
-from proto_tools.tools.structure_prediction.chai1.chai1 import run_chai1_on_complex
-from proto_tools.tools.structure_prediction.chai1.helpers import count_chai1_tokens
+from proto_tools.tools.structure_prediction.chai1.chai1 import chai1_chain_msas, run_chai1_on_complex
+from proto_tools.tools.structure_prediction.chai1.helpers import count_chai1_tokens, write_msa_pqt
 from proto_tools.tools.structure_prediction.shared_data_models import (
     Chain,
     Complex,
@@ -32,61 +32,35 @@ from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 _persistent_tool = make_persistent_fixture("chai1")
 
 
-def test_msa_to_pqt_appends_deep_unpaired_with_empty_pairing_key(tmp_path):
-    """Paired rows keep row-index pairing keys; the deep unpaired MSA is appended with empty keys.
+def test_chain_rows_key_the_paired_rows_and_append_unique_depth():
+    """Paired rows are keyed by index; the deep unpaired rows follow, without the query or a paired row again.
 
-    chai_lab pairs rows whose ``pairing_key`` matches across chains and treats empty
-    keys as unpaired depth, so one pqt carries both the row-aligned paired rows and
-    the deeper per-chain unpaired rows.
+    chai_lab pairs rows whose ``pairing_key`` matches across chains and treats empty keys as
+    unpaired depth, so one pqt carries both.
     """
-    import pandas as pd
-
-    from proto_tools.entities.msa import MSA
-    from proto_tools.tools.structure_prediction.chai1.chai1 import _msa_to_pqt_file
-
-    query = "MKTAYIAKQR"
-    paired = MSA(aligned_sequences=[query, "MKTAYIAKQA", "MKTAYIAKQE"])  # query + 2 paired rows
-    # Deep unpaired: query + 4 rows, 2 of which overlap the paired set (should dedup).
-    unpaired = MSA(aligned_sequences=[query, "MKTAYIAKQA", "MKTAYIAKQE", "MKTAYIAKQW", "MKTAYIAKQY"])
-
-    pqt_path = str(tmp_path / "chain.aligned.pqt")
-    _msa_to_pqt_file(msa=paired, pqt_path=pqt_path, paired=True, unpaired_msa=unpaired)
-
-    df = pd.read_parquet(pqt_path)
-    keys = df["pairing_key"].tolist()
-    seqs = df["sequence"].tolist()
-    assert len(df) == 5  # query + 2 paired + 2 unique unpaired (overlaps deduped)
-    assert keys[0] == "0" and df.iloc[0]["source_database"] == "query"  # query row, keyed as chai-lab's pipeline does
-    assert keys[1:3] == ["1", "2"]  # paired rows: row-index pairing keys
-    assert keys[3:] == ["", ""]  # appended deep-unpaired rows: empty pairing key
-    assert "MKTAYIAKQW" in seqs and "MKTAYIAKQY" in seqs  # new unpaired depth present
-
-
-def test_msa_to_pqt_without_unpaired_keeps_paired_only(tmp_path):
-    """With no unpaired MSA, only the paired rows are written (prior behavior)."""
-    import pandas as pd
-
-    from proto_tools.entities.msa import MSA
-    from proto_tools.tools.structure_prediction.chai1.chai1 import _msa_to_pqt_file
-
-    paired = MSA(aligned_sequences=["MKTAYIAKQR", "MKTAYIAKQA", "MKTAYIAKQE"])
-    pqt_path = str(tmp_path / "chain.aligned.pqt")
-    _msa_to_pqt_file(msa=paired, pqt_path=pqt_path, paired=True)
-
-    df = pd.read_parquet(pqt_path)
-    assert len(df) == 3
-    assert df["pairing_key"].tolist() == ["0", "1", "2"]
+    query, partner = "MKTAYIAKQR", "GWSTELEKHR"
+    paired = {
+        0: MSA(aligned_sequences=[query, "MKTAYIAKQA", "MKTAYIAKQE"]),
+        1: MSA(aligned_sequences=[partner, "GWSTELEKHA", "GWSTELEKHE"]),
+    }
+    deep = {0: MSA(aligned_sequences=[query, "MKTAYIAKQA", "MKTAYIAKQE", "MKTAYIAKQW", "MKTAYIAKQY"])}
+    complex_ = Complex(
+        chains=[Chain(sequence=query, entity_type="protein"), Chain(sequence=partner, entity_type="protein")]
+    )
+    msas = chai1_chain_msas(complex_, ComplexMSAs(per_chain=paired, unpaired_per_chain=deep, paired=True))
+    assert msas[0].rows == [query, "MKTAYIAKQA", "MKTAYIAKQE", "MKTAYIAKQW", "MKTAYIAKQY"]
+    assert (msas[0].paired_rows, msas[1].paired_rows) == (3, 3)
+    assert msas[1].rows == [partner, "GWSTELEKHA", "GWSTELEKHE"]
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend("reference")
 def test_chai1_env_parses_msa_pqt(tmp_path):
     """The chai1 env reads the MSA parquet proto-tools writes (needs a NumPy 1.x-compatible pyarrow)."""
-    from proto_tools.entities.msa import MSA
-    from proto_tools.tools.structure_prediction.chai1.chai1 import _msa_to_pqt_file
     from proto_tools.utils import run_in_env
 
     pqt_path = tmp_path / "chain.aligned.pqt"
-    _msa_to_pqt_file(msa=MSA(aligned_sequences=["MKTAYIAKQR", "MKTAYIAKQA", "MKTAYIAKQE"]), pqt_path=str(pqt_path))
+    write_msa_pqt(["MKTAYIAKQR", "MKTAYIAKQA", "MKTAYIAKQE"], str(pqt_path))
 
     code = (
         "import sys\n"
@@ -163,6 +137,7 @@ def test_count_chai1_tokens_glycan_sums_sugar_heavy_atoms():
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend("reference")
 def test_chai1_reported_msa_caps_match_chai_lab():
     """chai-lab's per-recycle draw and uniref90 quota are the rows the report claims."""
     from proto_tools.tools.structure_prediction.chai1.chai1 import (

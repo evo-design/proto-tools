@@ -344,6 +344,7 @@ def test_opendde_v2_run_dispatches_to_its_worker(monkeypatch, seed, include_pae_
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend("reference")
 def test_opendde_v2_reported_msa_depth_matches_data_config():
     """The MSA depth reported from opendde's constant matches the OpenDDE 2.0 data config."""
     from proto_tools.tools.structure_prediction.opendde.opendde import OPENDDE_MSA_DEPTH
@@ -359,7 +360,10 @@ def test_opendde_v2_reported_msa_depth_matches_data_config():
 
 
 @pytest.mark.uses_gpu
-@pytest.mark.parametrize("model_checkpoint", ["opendde_v2", "opendde_v2_co"])
+@pytest.mark.parametrize(
+    "model_checkpoint",
+    ["opendde_v2", pytest.param("opendde_v2_co", marks=pytest.mark.pins_backend("reference"))],
+)
 def test_opendde_v2_folds_a_heterodimer(model_checkpoint):
     """Both bundled checkpoints fold a two-chain complex, reusing the loaded model for a second copy.
 

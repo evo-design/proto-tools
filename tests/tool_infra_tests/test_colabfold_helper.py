@@ -76,7 +76,9 @@ if os.environ.get("FAKE_CF_SERVER_CRASH"):
     sys.exit(1)
 out = Path(args["out"])
 samples = int(args.get("samples", 1))
-stems = [out.stem] + ([f"{{out.stem}}_sample{{index}}" for index in range(samples)] if samples > 1 else [])
+seeds = args["seeds"].split(",") if "seeds" in args else []
+names = [f"seed{{seed}}_sample{{index}}" if len(seeds) > 1 else f"sample{{index}}" for seed in seeds or [0] for index in range(samples)]
+stems = [out.stem] + ([f"{{out.stem}}_{{name}}" for name in names] if len(names) > 1 else [])
 for index, stem in enumerate(stems):
     (out.parent / f"{{stem}}.cif").write_text("data_fold")
     for suffix in ("_confidences.json", "_summary_confidences.json"):
@@ -118,6 +120,12 @@ def test_every_sample_is_returned_in_order(fake_colabfold):
     """cf-af3 also writes its own pick of the samples, by AlphaFold 3's score; ranking is the caller's."""
     samples = _samples(flags=["--samples=11"])
     assert [sample["summary"]["sample"] for sample in samples] == list(range(11))
+
+
+def test_every_seeds_samples_are_returned(fake_colabfold):
+    """Several seeds each write their own samples, named for the seed."""
+    samples = _samples(flags=["--seeds=11,3", "--samples=2"])
+    assert [sample["summary"]["sample"] for sample in samples] == [2, 3, 0, 1]  # seed 3's, then seed 11's
 
 
 def test_a_dead_server_is_restarted(fake_colabfold):

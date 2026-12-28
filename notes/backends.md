@@ -142,6 +142,13 @@ Neither a marker nor a combination may refuse the defaults
 (`test_backend_markers_never_list_a_default`): a default config runs on every backend in
 the table, so a backend that cannot run the defaults is left out of the table instead.
 
+A default is the same on every backend. The rare exception is a field where no one value runs
+everywhere, such as a checkpoint one backend does not have. Give it
+`ConfigField(default=PerBackend({...}))`. An unset field takes the default of the backend the
+call resolves to, and a value the caller sets is never replaced. The defaults are exported in the
+field's JSON schema, and the toolkit's `## Backend Differences` must name the field (`test_per_backend_defaults_are_listed_as_differences`). The marker test judges each
+backend by its own default.
+
 ### `GPUToolConfig`
 
 Every `@tool(uses_gpu=True)` config inherits `GPUToolConfig`, and every CPU tool's config does

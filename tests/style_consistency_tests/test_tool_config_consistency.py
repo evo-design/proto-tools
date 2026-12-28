@@ -3,8 +3,10 @@
 Tests for tool config consistency.
 """
 
+import inspect
 import re
 import types
+from pathlib import Path
 from typing import Union, get_args, get_origin
 
 import pytest
@@ -135,7 +137,8 @@ def _defaults_a_marker_refuses(config_model) -> list[str]:
     for name, info in config_model.model_fields.items():
         extra = info.json_schema_extra if isinstance(info.json_schema_extra, dict) else {}
         for key, values in extra.get("backend_incompatible_values", {}).items():
-            if _lists(values, defaults[name]):
+            # A PerBackend field is judged by the default the refusing backend itself takes
+            if _lists(values, extra.get("backend_defaults", {}).get(key.partition(":")[0], defaults[name])):
                 found.append(f"{name}: {key}")
     found.extend(
         f"{' + '.join(combination.values)}: {combination.backend}"
@@ -154,6 +157,22 @@ def test_backend_markers_never_list_a_default(config_model):
     """
     offenders = _defaults_a_marker_refuses(config_model)
     assert not offenders, f"{config_model.__name__}: these backend refusals match its defaults: {offenders}"
+
+
+@pytest.mark.parametrize("config_model", _list_of_all_tool_config_models())
+def test_per_backend_defaults_are_listed_as_differences(config_model):
+    """A field whose default differs by backend is named under its toolkit's ``## Backend Differences``."""
+    fields = [
+        name
+        for name, info in config_model.model_fields.items()
+        if isinstance(info.json_schema_extra, dict) and "backend_defaults" in info.json_schema_extra
+    ]
+    if not fields:
+        return
+    agents = Path(inspect.getfile(config_model)).parent / "AGENTS.md"
+    section = agents.read_text().partition("## Backend Differences")[2].partition("\n## ")[0]
+    missing = [name for name in fields if f"`{name}`" not in section]
+    assert not missing, f"{config_model.__name__}: name {missing} under ## Backend Differences in {agents}"
 
 
 # ── Default config instantiation ────────────────────────────────────────────

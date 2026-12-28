@@ -6,6 +6,8 @@ import os
 import tempfile
 from typing import Any, ClassVar, cast
 
+import numpy as np
+
 from proto_tools.utils.progress import progress_bar
 
 logger = logging.getLogger(__name__)
@@ -13,13 +15,24 @@ logger = logging.getLogger(__name__)
 # MSA rows the Evoformer keeps after shuffling the featurized MSA (its Config.num_msa).
 ALPHAFOLD3_NUM_MSA = 1024
 
+from proto_tools.backends import REFERENCE, BackendDevices
+from proto_tools.backends.colabfold import COLABFOLD
 from proto_tools.entities.msa import MSA
 from proto_tools.entities.structures.msa_conditioning import MSASubsampling
 from proto_tools.entities.structures.structure import BFactorType, Structure
 from proto_tools.tools.structure_prediction.msa_plan import SentMSA
-from proto_tools.tools.structure_prediction.prediction_job import AF3JobJSON, af3_msa_slots, complex_to_af3_json
+from proto_tools.tools.structure_prediction.prediction_job import (
+    AF3JobJSON,
+    InlineMSA,
+    af3_msa_slots,
+    colabfold_metrics,
+    complex_to_af3_json,
+    inline_msa,
+    set_inline_msa,
+)
 from proto_tools.tools.structure_prediction.shared_data_models import (
     Complex,
+    ComplexMSAs,
     MSAStructurePredictionConfig,
     StructurePredictionInput,
     StructurePredictionOutput,
@@ -192,6 +205,8 @@ class AlphaFold3Config(MSAStructurePredictionConfig):
 
     """
 
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}, COLABFOLD: {"cuda", "mps"}}
+
     name: str = ConfigField(
         title="AlphaFold3 Job Name",
         default="af3_job",
@@ -228,6 +243,14 @@ class AlphaFold3Config(MSAStructurePredictionConfig):
         ge=1,
         description="Diffusion samples per seed; best by ranking score is kept. Total = len(seeds) x samples.",
     )
+
+    def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
+        """Refuse the reference's own image and output folder on ``colabfold``, which has neither."""
+        if backend == COLABFOLD:
+            for name in ("sif_path", "output_dir"):
+                if getattr(self, name) is not None:
+                    return f"{name} is not implemented for backend 'colabfold', which runs no AlphaFold 3 install"
+        return super().incompatible_backend_reason(backend, device)
 
     def remote_unsupported_reason(self, device: RemoteDevice) -> str | None:
         """Local paths (``sif_path``, ``output_dir``) don't exist on a remote worker."""
@@ -308,6 +331,11 @@ def run_alphafold3(
         model_seeds = [s + dispatch_idx * step for s in base_seeds]
 
         input_json = complex_to_af3_json(comp, f"{config.name}_{dispatch_idx}", model_seeds)
+
+        if config.backend == COLABFOLD:
+            complex_msas = inputs.msas[dispatch_idx] if inputs.msas else None
+            output_structures.append(_run_on_colabfold(config, comp, complex_msas, input_json, model_seeds, instance))
+            continue
 
         with tempfile.TemporaryDirectory() as temp_dir:
             # Determine output directory
@@ -392,6 +420,78 @@ def run_alphafold3(
 # ============================================================================
 # Helper Functions
 # ============================================================================
+def _inline_msas(job: AF3JobJSON, sp_complex: Complex, complex_msas: ComplexMSAs | None) -> dict[int, SentMSA]:
+    """Write each protein chain's rows inline into a ``cf-af3`` job, the rows the reference is written.
+
+    Returns the rows sent per protein chain index.
+    """
+    if complex_msas is None:
+        return {}
+    slots = af3_msa_slots(
+        job, sp_complex, complex_msas.per_chain, complex_msas.unpaired_per_chain, complex_msas.paired, "AlphaFold3"
+    )
+    for slot in slots:
+        # AlphaFold 3 featurises no MSA for a chain this short, where cf-af3 would: send its query alone.
+        short = InlineMSA(unpaired=[slot.entry["sequence"]]) if slot.sent.ignored_reason else None
+        set_inline_msa(slot.entry, short or inline_msa(slot.unpaired, slot.paired))
+    return {slot.chain_index: slot.sent for slot in slots}
+
+
+def _run_on_colabfold(
+    config: AlphaFold3Config,
+    sp_complex: Complex,
+    complex_msas: ComplexMSAs | None,
+    job: AF3JobJSON,
+    seeds: list[int],
+    instance: Any,
+) -> Structure:
+    """Fold one complex with ``cf-af3 --model=af3`` and report AlphaFold 3's metrics.
+
+    The chains get the rows the reference is written, inline in the job. The worker turns the
+    settings sent here into ``cf-af3`` flags.
+    """
+    msa_sent = _inline_msas(job, sp_complex, complex_msas)
+    result = ToolInstance.dispatch(
+        "alphafold3",
+        {
+            "job": job,
+            "device": config.device,
+            "seeds": seeds,
+            "num_recycles": config.num_recycles,
+            "num_diffusion_samples": config.num_diffusion_samples,
+        },
+        instance=instance,
+        config=config,
+    )
+    # The best of every seed's samples by AlphaFold 3's ranking score, which is the one cf-af3 computes for it.
+    sample = max(result["samples"], key=lambda sample: sample["summary"]["ranking_score"])
+    fold = colabfold_metrics(sample["confidences"], sample["summary"])
+    metrics: dict[str, Any] = {
+        "avg_plddt": float(np.mean(sample["confidences"]["atom_plddts"])),
+        "avg_pae": fold["avg_pae"],
+        "ptm": fold["ptm"],
+        "iptm": fold["iptm"],
+        "chain_pair_iptm": fold["pair_chains_iptm"],
+        "ranking_score": fold["ranking_score"],
+    }
+    if config.include_pae_matrix:
+        metrics["pae"] = fold["pae"]
+    structure = Structure(
+        structure=sample["structure"],
+        b_factor_type=BFactorType.PLDDT,
+        metrics=AlphaFold3Metrics(**metrics),
+        source="alphafold3-prediction",
+    )
+    return align_with_input(
+        structure,
+        sp_complex.chains,
+        complex_msas=complex_msas,
+        report_msa=True,
+        msa_sent=msa_sent,
+        msa_subsampling=MSASubsampling(mode="stochastic", max_rows=ALPHAFOLD3_NUM_MSA),
+    )
+
+
 def _assign_msas_to_input_json(
     input_json_data: AF3JobJSON,
     per_chain_msas: dict[int, MSA],

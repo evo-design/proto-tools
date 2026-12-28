@@ -4,7 +4,7 @@ Config, helpers, sequence validation, I/O, caching, env management, device, logg
 """
 
 from proto_tools.utils.auth import require_hf_token
-from proto_tools.utils.base_config import BaseConfig, ConfigField, GPUToolConfig, run_preprocess
+from proto_tools.utils.base_config import BaseConfig, ConfigField, GPUToolConfig, PerBackend, run_preprocess
 from proto_tools.utils.chemistry import validate_smiles
 from proto_tools.utils.deadlines import (
     DeadlineExceededError,
@@ -138,6 +138,7 @@ __all__ = [
     "BaseConfig",
     "GPUToolConfig",
     "ConfigField",
+    "PerBackend",
     "run_preprocess",
     # System info
     "get_platform_info",

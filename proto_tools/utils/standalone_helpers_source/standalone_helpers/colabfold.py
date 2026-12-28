@@ -26,6 +26,7 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -103,7 +104,13 @@ class _Server:
         self.signature = (toolkit, binary, model, device, flags)
         self.binary = str(install_root() / "bin" / binary)
         self.files = files_dir(toolkit)
-        self.files.mkdir(parents=True, exist_ok=True)
+        try:
+            self.files.mkdir(parents=True, exist_ok=True)
+        except PermissionError as error:
+            raise PermissionError(
+                f"{toolkit}: the colabfold backend keeps its weights and caches in {self.files}, which is not "
+                f"writable. Point PROTO_{toolkit.upper()}_WEIGHTS_DIR at a directory you can write to."
+            ) from error
         self.name = binary
         self.process: subprocess.Popen[str] | None = None
         self._tail: deque[str] = deque(maxlen=20)  # the server's last output, for error messages
@@ -175,7 +182,8 @@ class _Server:
             flags (list[str]): Per-fold flags, e.g. ``--seed=7`` or ``--save-pde``.
 
         Returns:
-            list[dict[str, Any]]: Every sample of the fold (``--samples``), in sample order, each with
+            list[dict[str, Any]]: Every sample of the fold (``--samples`` for each seed), ordered by seed
+                then sample number, each with
                 ``structure`` (mmCIF text), ``confidences`` and ``summary`` (the parsed
                 ``_confidences.json`` / ``_summary_confidences.json``). Ranking them is the caller's,
                 since ``cf-af3`` ranks by AlphaFold 3's score whatever the model.
@@ -212,10 +220,10 @@ class _Server:
                         f"Its last output:\n{self._last_output()}"
                     )
                 raise RuntimeError(message)
-            # With several samples cf-af3 writes one set of files a sample, plus its own pick of them.
+            # With several samples or seeds cf-af3 writes one set of files for each, plus its own pick of them.
             stems = sorted(
-                (path.name.removesuffix(".cif") for path in Path(tmp).glob(f"{_STEM}_sample*.cif")),
-                key=lambda stem: int(stem.rsplit("sample", 1)[1]),
+                (path.name.removesuffix(".cif") for path in Path(tmp).glob(f"{_STEM}_*sample*.cif")),
+                key=lambda stem: [int(number) for number in re.findall(r"\d+", stem)],
             ) or [_STEM]
             return [
                 {
@@ -280,6 +288,7 @@ def fold(
     if _server is None:
         _stop_on_sigterm()  # before the start, which may spend minutes downloading weights
         _server = _Server(toolkit, binary, model, device, tuple(server_flags))
+    logger.debug("%s --model=%s fold flags: %s", binary, model, " ".join(flags or []))
     return _server.fold(job, flags or [])
 
 

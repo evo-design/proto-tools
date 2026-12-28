@@ -38,10 +38,10 @@ This tool predicts the structure of multi-component assemblies such as protein-D
 ## Hardware Compatibility
 
 <table>
-<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
-<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
-<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
-<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+<tr><th align="left">Platform</th><th><code>opendde-prediction</code></th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center" nowrap>✓ reference, colabfold</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center" nowrap>✓ reference, colabfold</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center" nowrap>✓ colabfold</td><td></td></tr>
 </table>
 
 – not yet tested on this platform. ✗ incompatible with this platform.

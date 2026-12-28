@@ -8,6 +8,17 @@ These apply to every Mol-1 tool in this toolkit (`mol1-prediction`).
 - **NVIDIA GPUs are preferred.** Memory depends strongly on token count and chunking. This wrapper accepts CPU and CUDA devices; CPU execution has not been validated here.
 - **Prediction-only scope.** This wrapper disables templates and RNA MSA search, so nucleic-acid chains use their supplied sequences. Upstream constraint-guided modeling and fine-tuning are outside this toolkit's exposed API.
 - **License scope.** The repository declares Apache-2.0 for its code; no separate checkpoint license is stated in the upstream materials. Reference data retain their publishers' terms, and third-party components retain their own notices. Consult the upstream [third-party notices](https://github.com/molence/Mol-1/blob/main/THIRD_PARTY_NOTICES.md) before redistributing those assets.
+- **Also runs on the `colabfold` backend.** It is a native port of Mol-1, on NVIDIA GPUs and on Apple silicon (`mps`). A default call takes it on a Mac, where the reference does not run. On Linux the reference stays the default; set `backend="colabfold"` to use the port. Every setting means what it means on the reference: the worker passes each one to `cf-af3`, including Mol-1's own sampler and MSA draw, and the chains get the same MSA rows. The port downloads its own copy of the weights on first use. It runs the `mol-1-base` weights only, at its own precision, so it refuses a `dtype` other than the default. `chunk_size` and `sample_diffusion_chunk_size` only shape the reference's memory use, so the port ignores them.
+
+## Backend Differences
+
+Known differences of the `colabfold` backend, tracked as they are found.
+
+- **One checkpoint.** Only `mol-1-base` runs; a custom checkpoint path is refused.
+- **Its own precision.** `dtype="fp32"` and `dtype="fp16"` are refused.
+- **No chunking settings.** `chunk_size` and `sample_diffusion_chunk_size` are ignored; they change memory use on the reference, not results.
+- **No deterministic mode.** An explicit `seed` fixes the sampling seed but turns on no deterministic GPU operations.
+- **Its own copy of the weights.** It does not read the reference's files. Its copy and its caches go in `colabfold/` under the toolkit's weights directory, which must be writable.
 
 ## Tools
 

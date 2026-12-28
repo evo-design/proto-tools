@@ -7,9 +7,7 @@ fold is the ``uses_gpu`` test at the end.
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -24,8 +22,15 @@ from proto_tools.tools.structure_prediction.boltz2.helpers import (
     complex_to_yaml,
 )
 from proto_tools.tools.structure_prediction.prediction_job import colabfold_job
-from proto_tools.utils import run_in_env
 from tests._structure_fixtures import synthetic_cif
+from tests.structure_prediction_tests._colabfold_helpers import (
+    PARITY_C,
+    PARITY_D,
+    featurised_msa_rows,
+    homolog_rows,
+    load_colabfold_worker,
+    parity_scenarios,
+)
 
 _A, _B = "GWSTELEKHREELKEFLKK", "MKTAYIAKQRQ"
 
@@ -47,11 +52,6 @@ _SUMMARY = {
     "chain_plddt": [85.0, 70.0],
     "chain_pair_iptm": [[0.9, 0.6], [0.6, 0.7]],
 }
-
-
-def _rows(query: str, tag: str, count: int) -> list[str]:
-    """``count`` distinct homolog rows of ``query``, each traceable to its position by ``tag``."""
-    return [query[:index] + tag + query[index + 1 :] for index in range(count)]
 
 
 @pytest.fixture
@@ -84,8 +84,8 @@ def _slots(call: dict) -> list[tuple[list[str], list[str]]]:
 
 def test_paired_rows_pair_and_depth_rows_stay_unpaired(sent):
     """The chains get the rows the reference CSV holds: paired base rows, then the unpaired depth beneath the query."""
-    paired_a, paired_b = [_A, *_rows(_A, "C", 3)], [_B, *_rows(_B, "C", 3)]
-    deep_a = [_A, *_rows(_A, "P", 5)]
+    paired_a, paired_b = [_A, *homolog_rows(_A, "C", 3)], [_B, *homolog_rows(_B, "C", 3)]
+    deep_a = [_A, *homolog_rows(_A, "P", 5)]
     msas = ComplexMSAs(
         per_chain={0: MSA(aligned_sequences=paired_a), 1: MSA(aligned_sequences=paired_b)},
         unpaired_per_chain={0: MSA(aligned_sequences=deep_a)},
@@ -101,7 +101,7 @@ def test_paired_rows_pair_and_depth_rows_stay_unpaired(sent):
 
 def test_identical_chains_pair_as_the_reference_pairs_them(sent):
     """Boltz-2 pairs a homodimer's paired rows, where AlphaFold 3 would not."""
-    rows = [_A, *_rows(_A, "C", 2)]
+    rows = [_A, *homolog_rows(_A, "C", 2)]
     msas = ComplexMSAs(per_chain={0: MSA(aligned_sequences=rows), 1: MSA(aligned_sequences=rows)}, paired=True)
     _fold(Boltz2Config(backend="colabfold"), msas, chains=(_A, _A))
     assert _slots(sent[0]) == [([_A], rows), ([_A], rows)]
@@ -110,19 +110,19 @@ def test_identical_chains_pair_as_the_reference_pairs_them(sent):
 def test_unpaired_rows_never_pair_and_a_short_chains_rows_are_used(sent):
     short = "MKTL"
     msas = ComplexMSAs(
-        per_chain={0: MSA(aligned_sequences=[_A, *_rows(_A, "C", 2)]), 1: MSA(aligned_sequences=[short, "MRTL"])}
+        per_chain={0: MSA(aligned_sequences=[_A, *homolog_rows(_A, "C", 2)]), 1: MSA(aligned_sequences=[short, "MRTL"])}
     )
     structure = _fold(Boltz2Config(backend="colabfold"), msas, chains=(_A, short))
-    assert _slots(sent[0]) == [([_A, *_rows(_A, "C", 2)], []), ([short, "MRTL"], [])]
+    assert _slots(sent[0]) == [([_A, *homolog_rows(_A, "C", 2)], []), ([short, "MRTL"], [])]
     assert all(chain.ignored_reason is None for chain in structure.msa_conditioning.chains)
 
 
-def test_max_msa_seqs_keeps_the_first_distinct_rows(sent):
+def test_max_msa_seqs_keeps_the_first_distincthomolog_rows(sent):
     """Boltz-2 keeps a chain's first ``max_msa_seqs`` distinct rows, base rows before depth rows."""
-    paired_a = [_A, *_rows(_A, "C", 2)]
-    deep_a = [_A, *_rows(_A, "P", 5)]
+    paired_a = [_A, *homolog_rows(_A, "C", 2)]
+    deep_a = [_A, *homolog_rows(_A, "P", 5)]
     msas = ComplexMSAs(
-        per_chain={0: MSA(aligned_sequences=paired_a), 1: MSA(aligned_sequences=[_B, *_rows(_B, "C", 2)])},
+        per_chain={0: MSA(aligned_sequences=paired_a), 1: MSA(aligned_sequences=[_B, *homolog_rows(_B, "C", 2)])},
         unpaired_per_chain={0: MSA(aligned_sequences=deep_a)},
         paired=True,
     )
@@ -140,24 +140,10 @@ def test_colabfold_refuses_more_rows_than_it_reads():
     assert isinstance(find_backend_error(refusal.value), IncompatibleConfigSettingError)
 
 
-def _worker(monkeypatch):
-    """Load ``standalone_colabfold/inference.py`` with its fold recorded instead of run."""
-    root = Path(__file__).parents[2]
-    monkeypatch.syspath_prepend(str(root / "proto_tools/utils/standalone_helpers_source"))
-    path = root / "proto_tools/tools/structure_prediction/boltz2/standalone_colabfold/inference.py"
-    spec = importlib.util.spec_from_file_location("_boltz2_colabfold_test_worker", path)
-    module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, module)
-    spec.loader.exec_module(module)
-    folds: list[dict] = []
-    monkeypatch.setattr(module, "fold", lambda job, **kwargs: folds.append(kwargs) or [])
-    return module, folds
-
-
 @pytest.mark.parametrize(("subsample", "msa_flags"), [(False, []), (True, ["--max-msa=1024"])])
 def test_worker_passes_every_setting_and_boltz2s_own_sampler(monkeypatch, subsample, msa_flags):
     """cf-af3 defaults to another sampler and reads every MSA row a pass; a subsampled run draws 1,024."""
-    worker, folds = _worker(monkeypatch)
+    worker, folds = load_colabfold_worker(monkeypatch, "boltz2")
     worker.dispatch(
         {
             "job": {},
@@ -267,51 +253,14 @@ def test_colabfold_keeps_its_worker_when_a_fold_setting_changes(caplog):
 
 # ── Feature parity with the reference ───────────────────────────────────────
 
-_CHECKS = Path(__file__).resolve().parent
 _REFERENCE_WORKER = Path(__file__).parents[2] / "proto_tools/tools/structure_prediction/boltz2/standalone/inference.py"
-_C, _D = "MKTAYIAKQRQISFVK", "GWSTELEKHREELK"
-
-
-def _aligned(query: str, tag: str, count: int) -> MSA:
-    return MSA(aligned_sequences=[query, *_rows(query, tag, count)])
+_C, _D = PARITY_C, PARITY_D
 
 
 def _parity_scenarios() -> dict[str, tuple[list[str], ComplexMSAs | None, int]]:
-    """Chains, MSAs and ``max_msa_seqs`` per scenario; every homolog row is distinct, so each is traceable."""
-    paired = {0: _aligned(_C, "C", 5), 1: _aligned(_D, "C", 5)}
-    deep = {0: _aligned(_C, "P", 7), 1: _aligned(_D, "P", 3)}
-    gapped = MSA(aligned_sequences=[_D, "-" * len(_D), *_rows(_D, "C", 3)])
-    repeated = MSA(aligned_sequences=[_C, *_rows(_C, "C", 3), *_rows(_C, "C", 2), _C])
-    return {
-        "monomer": ([_C], ComplexMSAs(per_chain={0: _aligned(_C, "C", 6)}), 8192),
-        "no_msa": ([_C, _D], None, 8192),
-        "heteromer_unpaired": (
-            [_C, _D],
-            ComplexMSAs(per_chain={0: _aligned(_C, "C", 6), 1: _aligned(_D, "C", 3)}),
-            8192,
-        ),
-        "heteromer_paired": ([_C, _D], ComplexMSAs(per_chain=paired, paired=True), 8192),
-        "heteromer_paired_with_depth": (
-            [_C, _D],
-            ComplexMSAs(per_chain=paired, unpaired_per_chain=deep, paired=True),
-            8192,
-        ),
-        "homodimer_paired": ([_C, _C], ComplexMSAs(per_chain={0: paired[0], 1: paired[0]}, paired=True), 8192),
-        "homodimer_unpaired": ([_C, _C], ComplexMSAs(per_chain={0: paired[0], 1: paired[0]}), 8192),
-        "one_chain_without_msa": ([_C, _D], ComplexMSAs(per_chain={0: _aligned(_C, "C", 6)}), 8192),
-        "short_chain": (
-            [_C, "MKTL"],
-            ComplexMSAs(per_chain={0: _aligned(_C, "C", 4), 1: _aligned("MKTL", "C", 3)}),
-            8192,
-        ),
-        "repeated_rows": ([_C], ComplexMSAs(per_chain={0: repeated}), 8192),
-        "all_gap_paired_row": (
-            [_C, _D],
-            ComplexMSAs(per_chain={0: _aligned(_C, "C", 4), 1: gapped}, paired=True),
-            8192,
-        ),
-        "max_msa_seqs_below_depth": ([_C, _D], ComplexMSAs(per_chain=paired, unpaired_per_chain=deep, paired=True), 4),
-    }
+    """The shared scenarios at Boltz-2's default ``max_msa_seqs``, and one that cuts the rows."""
+    scenarios = {name: (*scenario, 8192) for name, scenario in parity_scenarios().items()}
+    return {**scenarios, "max_msa_seqs_below_depth": (*parity_scenarios()["heteromer_paired_with_depth"], 4)}
 
 
 # With no alignment at all cf-af3's featuriser sends no paired flags: its trunk then marks the query row paired, as
@@ -341,25 +290,7 @@ def test_boltz2_msa_rows_match_the_reference(tmp_path):
             "job": str(folder / "job.json"),
             "max_msa_seqs": max_msa_seqs,
         }
-    listing, reference, colabfold = (tmp_path / name for name in ("scenarios.json", "reference.json", "colabfold.json"))
-    listing.write_text(json.dumps(scenarios))
-
-    output = run_in_env(
-        "boltz2",
-        script=str(_CHECKS / "_boltz2_msa_features_env_check.py"),
-        args=[str(_REFERENCE_WORKER), str(listing), str(reference)],
-        timeout=1800,
-    )
-    assert "BOLTZ2_MSA_FEATURES_OK" in output, output
-    output = run_in_env(
-        "boltz2",
-        backend="colabfold",
-        script=str(_CHECKS / "_colabfold_msa_features_env_check.py"),
-        args=[str(listing), str(colabfold)],
-    )
-    assert "COLABFOLD_MSA_FEATURES_OK" in output, output
-
-    expected, built = json.loads(reference.read_text()), json.loads(colabfold.read_text())
+    expected, built = featurised_msa_rows("boltz2", "boltz2", scenarios, tmp_path, [str(_REFERENCE_WORKER)])
     for name in scenarios:
         theirs, ours = expected[name], built[name]
         if name == _NO_PAIRED_FLAGS_SENT:

@@ -139,12 +139,13 @@ _ATP_SMILES = "c1nc(c2c(n1)n(cn2)[C@H]3[C@@H]([C@@H]([C@H](O3)CO[P@@](=O)(O)O[P@
 
 
 @pytest.fixture
-def mock_af3_inference(tmp_path):
-    """Patch ToolInstance.dispatch to capture the input JSON written to disk.
+def mock_af3_inference(tmp_path, monkeypatch):
+    """Patch ToolInstance.dispatch to capture the input JSON the reference backend writes to disk.
 
     The mock runs synchronously inside run_alphafold3's tempfile.TemporaryDirectory
     context, so input_json_path is still live when mock_dispatch reads it.
     """
+    monkeypatch.setenv("PROTO_BACKEND", "reference")  # a Mac's default is colabfold, which takes its job inline
     dummy_cif_file = tmp_path / "dummy_model.cif"
     dummy_cif_file.write_text(synthetic_cif(["A"]))
     mock_metrics = {"avg_plddt": 0.95, "ptm": 0.8}
@@ -427,6 +428,7 @@ def test_alphafold3_benchmark(request):
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend("reference")
 def test_alphafold3_reported_msa_depth_matches_evoformer():
     """The report's 1024-row cap is the installed Evoformer's num_msa."""
     from proto_tools.tools.structure_prediction.alphafold3.alphafold3 import ALPHAFOLD3_NUM_MSA

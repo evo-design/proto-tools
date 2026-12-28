@@ -2,8 +2,10 @@
 
 import pytest
 
+from proto_tools.backends import REFERENCE
 from proto_tools.tools.tool_registry import ToolRegistry, ToolSpec
 from proto_tools.utils.base_config import BaseConfig
+from tests import _selection
 from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.pytest_helpers import (
     EXCLUDED_CATEGORIES,
@@ -255,7 +257,7 @@ def test_all_tools_seed_reproducibility(spec: ToolSpec, tmp_path):
 
 @pytest.mark.extensive
 @pytest.mark.parametrize("spec", _build_seed_test_params())
-def test_all_tools_seed_reproducibility_persistent(spec: ToolSpec, tmp_path):
+def test_all_tools_seed_reproducibility_persistent(spec: ToolSpec, tmp_path, request: pytest.FixtureRequest):
     """Same seed produces identical output across dispatches to a persistent worker."""
     from proto_tools.utils.tool_instance import ToolInstance
 
@@ -274,7 +276,7 @@ def test_all_tools_seed_reproducibility_persistent(spec: ToolSpec, tmp_path):
     inputs, config = build_inputs_and_config(spec, tmp_path, {"seed": 42})
     tool_dir = spec.source_file.parent.name
 
-    with ToolInstance.persist_tool(tool_dir):
+    with ToolInstance.persist_tool(tool_dir, backend=_selection.warm_backend(request.node) or REFERENCE):
         r1 = spec.function(inputs, config)
         assert r1.success, f"First run of {spec.key} failed: {r1.errors}"
         assert_metrics_in_spec(r1)

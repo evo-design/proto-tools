@@ -44,7 +44,7 @@ from proto_tools.modal.fingerprint import schema_hash
 from proto_tools.tools.testing.mock_mps_tool import MockMPSToolConfig
 from proto_tools.tools.testing.mock_mps_tool._backend import MOCK_METAL
 from proto_tools.tools.tool_registry import _CAPTURE_ERRORS_ENV_VAR, ToolRegistry
-from proto_tools.utils import BaseConfig, BaseToolInput, ConfigField, GPUToolConfig, base_config
+from proto_tools.utils import BaseConfig, BaseToolInput, ConfigField, GPUToolConfig, PerBackend, base_config
 from proto_tools.utils.tool_cache import ToolCache, _program_tool_cache
 from tests._gpu_mocks import fake_gpus, install_fake_gpus
 from tests._mock_backend import MOCKBE_SPEC, MOCKBE_STATE
@@ -538,6 +538,71 @@ def test_backends_never_share_a_cache_entry(clean_registry, mock_backend, monkey
         _program_tool_cache.reset(token)
     assert calls == [REFERENCE, "mockbe"]
     assert hit.backend == "mockbe"
+
+
+class _Checkpoint(BaseConfig):
+    """A config whose checkpoint default differs by backend: ``mockbe`` lacks ``v1``."""
+
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu"}, "mockbe": {"cpu"}}
+
+    checkpoint: str = ConfigField(
+        default=PerBackend({REFERENCE: "v1", "mockbe": "v2"}),
+        title="Checkpoint",
+        description="Checkpoint name.",
+        backend_incompatible_values={"mockbe": ("v1",)},
+    )
+
+
+def test_per_backend_default_follows_the_resolved_backend(clean_registry, mock_backend, monkeypatch):
+    seen: list[tuple[str, str]] = []
+
+    @clean_registry.register(
+        key="per-backend-probe",
+        label="per-backend-probe",
+        category="test",
+        input_class=_Input,
+        config_class=_Checkpoint,
+        output_class=_Output,
+        description="A test tool.",
+    )
+    def run(inputs: _Input, config, instance=None) -> _Output:
+        seen.append((config.backend, config.checkpoint))
+        return _Output(doubled=inputs.value * 2)
+
+    probe = clean_registry.get("per-backend-probe").function
+    config = _Checkpoint()
+    probe(_Input(value=1), config)
+    monkeypatch.setenv(BACKEND_ENV_VAR, "mockbe")
+    probe(_Input(value=1), config)  # the reference default does not refuse mockbe
+    probe(_Input(value=1), _Checkpoint(checkpoint="v2"))
+    assert seen == [(REFERENCE, "v1"), ("mockbe", "v2"), ("mockbe", "v2")]
+    assert config.checkpoint == "v1" and "checkpoint" not in config.model_fields_set
+
+
+def test_per_backend_default_never_replaces_a_set_value(mock_backend):
+    assert _Checkpoint(backend="mockbe").checkpoint == "v2"
+    assert _Checkpoint(backend=REFERENCE, checkpoint="v2").checkpoint == "v2"
+    with pytest.raises(ValueError) as caught:
+        _Checkpoint(backend="mockbe", checkpoint="v1")
+    assert find_backend_error(caught.value).settings == {"checkpoint": "v1"}
+
+
+def test_per_backend_defaults_reach_the_schema(mock_backend):
+    field = _Checkpoint.model_json_schema()["properties"]["checkpoint"]
+    assert (field["default"], field["backend_defaults"]) == ("v1", {REFERENCE: "v1", "mockbe": "v2"})
+
+
+def test_per_backend_needs_a_reference_default_and_known_backends(mock_backend):
+    with pytest.raises(TypeError, match="'reference' is required"):
+        PerBackend({"mockbe": "v2"})
+    with pytest.raises(TypeError, match=r"PerBackend names \['mockbe'\]"):
+
+        class _Unlisted(BaseConfig):
+            """``mockbe`` is not a backend of this config."""
+
+            checkpoint: str = ConfigField(
+                default=PerBackend({REFERENCE: "v1", "mockbe": "v2"}), title="Checkpoint", description="Name."
+            )
 
 
 def test_builds_of_one_backend_never_share_a_cache_entry(mock_backend):

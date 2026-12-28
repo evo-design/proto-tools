@@ -6,11 +6,15 @@ Protein structure prediction using Chai1.
 import logging
 import os
 import tempfile
-from dataclasses import replace
+from collections import Counter
+from dataclasses import dataclass, replace
 from typing import Any, ClassVar, cast
 
+import numpy as np
 from pydantic import field_validator
 
+from proto_tools.backends import REFERENCE, BackendDevices
+from proto_tools.backends.colabfold import COLABFOLD
 from proto_tools.utils.progress import progress_bar
 
 logger = logging.getLogger(__name__)
@@ -20,11 +24,13 @@ CHAI1_RECYCLE_SUBSAMPLE_ROWS = 4096
 # chai-lab's row quota for the uniref90 source every written MSA row is tagged with.
 CHAI1_UNIREF90_QUOTA_ROWS = 10_000
 
+from proto_tools.entities.ligands import Fragment
 from proto_tools.entities.structures import MSASubsampling
 from proto_tools.entities.structures.structure import BFactorType, Structure
 from proto_tools.tools.structure_prediction.chai1.helpers import (
     complex_to_fasta,
     count_chai1_tokens,
+    glycan_sugars_and_bonds,
     write_msa_pqt,
 )
 from proto_tools.tools.structure_prediction.chai1.helpers import (
@@ -37,6 +43,7 @@ from proto_tools.tools.structure_prediction.msa_plan import (
     protein_chain_msas,
     unpaired_depth_rows,
 )
+from proto_tools.tools.structure_prediction.prediction_job import AF3JobJSON, InlineMSA, colabfold_job
 from proto_tools.tools.structure_prediction.shared_data_models import (
     Complex,
     MSAStructurePredictionConfig,
@@ -209,10 +216,13 @@ class Chai1Config(MSAStructurePredictionConfig):
         significantly increase runtime.
     """
 
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}, COLABFOLD: {"cuda", "mps"}}
+
     use_esm_embeddings: bool = ConfigField(
         title="Use ESM Embeddings",
         default=True,
         description="Whether to use ESM embeddings for improved predictions",
+        backend_incompatible_values={COLABFOLD: (False,)},
     )
 
     num_trunk_recycles: int = ConfigField(
@@ -220,6 +230,7 @@ class Chai1Config(MSAStructurePredictionConfig):
         default=3,
         ge=0,
         description="Iterative refinement passes through the trunk network. Higher = more accurate but slower.",
+        backend_incompatible_values={COLABFOLD: (0,)},
     )
     num_diffn_timesteps: int = ConfigField(
         title="Number of Diffusion Timesteps",
@@ -243,6 +254,7 @@ class Chai1Config(MSAStructurePredictionConfig):
         title="Low Memory Mode",
         default=True,
         description="Stream features per sample to reduce peak GPU memory at the cost of speed.",
+        ignored_by=(COLABFOLD,),
     )
     recycle_msa_subsample: int = ConfigField(
         title="Recycle MSA Subsample",
@@ -257,6 +269,15 @@ class Chai1Config(MSAStructurePredictionConfig):
         description="Maximum execution time in seconds",
         include_in_key=False,
     )
+
+    def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
+        """Refuse a per-recycle MSA subsample, which ``cf-af3`` never draws for Chai-1."""
+        if backend == COLABFOLD and self.recycle_msa_subsample > 0:
+            return (
+                f"recycle_msa_subsample={self.recycle_msa_subsample} is not implemented for backend "
+                "'colabfold', which draws no MSA rows per recycle for Chai-1"
+            )
+        return super().incompatible_backend_reason(backend, device)
 
     @classmethod
     def minimal(cls, **kwargs: Any) -> "Chai1Config":
@@ -386,39 +407,6 @@ def run_chai1(inputs: Chai1Input, config: Chai1Config, instance: Any = None) -> 
     )
 
 
-def _msa_to_pqt_file(
-    msa: Any,
-    pqt_path: str,
-    query_index: int = 0,
-    source_database: str = "uniref90",
-    paired: bool = False,
-    unpaired_msa: Any = None,
-) -> SentMSA:
-    """Write an MSA object to Chai1's .aligned.pqt Parquet format and return the rows written.
-
-    When ``paired=True``, each paired row (the query's included, as chai_lab's own
-    pipeline writes them) receives a pairing_key equal to its row index so chai_lab
-    matches rows across chains by index (proto-tools'
-    paired MSA is taxonomy-aligned, so equal indices share a taxon). When
-    ``unpaired_msa`` is supplied, its non-query rows are appended with empty pairing
-    keys (``NO_PAIRING_KEY`` in chai_lab), giving full per-chain unpaired depth
-    alongside the paired rows in one pqt.
-    """
-    sequences, seq_ids = extract_msa_sequences(msa, query_index)
-    # Row i's pairing_key is i, the query's included, as chai-lab's own ColabFold pipeline writes them.
-    pairing_keys = [str(i) for i in range(len(sequences))] if paired else None
-    # The deep unpaired rows append with an empty pairing_key (NO_PAIRING_KEY): depth, not matched.
-    depth = unpaired_depth_rows(sequences, unpaired_msa)
-    write_msa_pqt(
-        sequences + [row for row, _id in depth],
-        pqt_path,
-        source_database=source_database,
-        comments=seq_ids + [row_id for _row, row_id in depth],
-        pairing_keys=pairing_keys + [""] * len(depth) if pairing_keys is not None else None,
-    )
-    return SentMSA(rows=len(sequences), unpaired_rows=len(depth), paired=paired)
-
-
 def _generate_fasta_content(comp: Complex) -> str:
     """Generate FASTA content from a typed Complex."""
     return complex_to_fasta(comp.chains)
@@ -446,6 +434,9 @@ def run_chai1_on_complex(
     """
     if seed is None:
         seed = config.seed
+    if config.backend == COLABFOLD:
+        seed = seed if seed is not None else config.get_random_int()
+        return _run_on_colabfold(config, comp, complex_msas, instance, seed)
     # Local GPU execution via venv subprocess
     logger.debug("Using local GPU for Chai1 structure prediction...")
 
@@ -464,50 +455,21 @@ def run_chai1_on_complex(
 
         # Honor MSAs whenever present: auto-generated when use_msa=True, or supplied
         # by the caller (always respected regardless of use_msa).
-        bundle_paired = complex_msas is not None and complex_msas.paired
         pqt_dir = os.path.join(temp_dir, "msa_pqt")
         os.makedirs(pqt_dir, exist_ok=True)
-        # Identical chains share one pqt, so the last chain written for a sequence wins.
-        written: dict[str, SentMSA] = {}
-        chain_hashes: dict[int, str] = {}
-        for chain in protein_chain_msas(comp.chains, complex_msas):
-            base, unpaired, pairs = chain_base_rows(chain, bundle_paired)
-            if base is None:
-                continue
-            seq_hash = chain_hashes[chain.index] = _hash_sequence(chain.chain.sequence.upper())
-            # Pair row-aligned rows across chains; append the deep unpaired MSA for depth.
-            written[seq_hash] = _msa_to_pqt_file(
-                msa=base,
-                pqt_path=os.path.join(pqt_dir, f"{seq_hash}.aligned.pqt"),
-                query_index=0,
-                paired=pairs,
-                unpaired_msa=unpaired,
+        chain_msas = chai1_chain_msas(comp, complex_msas)
+        written = {}
+        for msa in chain_msas.values():
+            written[msa.sequence_hash] = os.path.join(pqt_dir, f"{msa.sequence_hash}.aligned.pqt")
+            write_msa_pqt(
+                msa.rows,
+                written[msa.sequence_hash],
+                comments=msa.ids,
+                pairing_keys=[str(i) for i in range(msa.paired_rows)] + [""] * (len(msa.rows) - msa.paired_rows)
+                if msa.paired_rows
+                else None,
             )
-            if config.verbose:
-                logger.info(f"Assigned MSA to protein chain {chain.index} ({len(base)} sequences)")
-        msa_sent = {index: written[seq_hash] for index, seq_hash in chain_hashes.items()}
-        # chai-lab pairs a key only when every chain with an MSA has it, so a chain sent rows
-        # without pairing keys (only unpaired rows) leaves its key step pairing nothing. The
-        # keyed chains' rows still sit in file order, so they may line up by position anyway;
-        # the report calls them unpaired because no row is matched across chains.
-        unpaired_only = [index for index, record in msa_sent.items() if has_homolog_rows(record) and not record.paired]
-        if unpaired_only:
-            paired = [index for index, record in msa_sent.items() if record.paired]
-            if paired:
-                chain_ids = resolve_chain_ids(comp.chains)
-                kept = ", ".join(chain_ids[index] for index in paired)
-                blocking = ", ".join(chain_ids[index] for index in unpaired_only)
-                has = "chain {} has" if len(unpaired_only) == 1 else "chains {} have"
-                logger.warning(
-                    "Chai-1 will not pair MSA rows across chains %s: %s only unpaired MSA rows, and Chai-1 "
-                    "pairs rows only when every chain with an MSA has paired rows. To keep %s paired, give %s "
-                    "a paired alignment or no MSA.",
-                    kept,
-                    has.format(blocking),
-                    kept,
-                    blocking,
-                )
-            msa_sent = {index: replace(record, paired=False) for index, record in msa_sent.items()}
+        msa_sent = {index: msa.sent for index, msa in chain_msas.items()}
         msa_directory = pqt_dir if written else None
 
         # Prepare input data for inference script
@@ -558,4 +520,244 @@ def run_chai1_on_complex(
             # Every row is tagged uniref90, whose chai-lab quota keeps the first 10,000.
             else MSASubsampling(mode="deterministic", max_rows=CHAI1_UNIREF90_QUOTA_ROWS)
         ),
+    )
+
+
+@dataclass(frozen=True)
+class Chai1ChainMSA:
+    """The MSA rows one protein chain is given, as chai-lab's ``.aligned.pqt`` holds them.
+
+    Attributes:
+        sequence_hash (str): The chain's sequence hash, which names its ``.aligned.pqt``.
+        rows (list[str]): The rows, query first: the base alignment, then the unpaired depth.
+        ids (list[str]): Each row's identifier.
+        paired_rows (int): Leading rows that pair across chains by index; 0 when none pair.
+        sent (SentMSA): What the chain was sent.
+    """
+
+    sequence_hash: str
+    rows: list[str]
+    ids: list[str]
+    paired_rows: int
+    sent: SentMSA
+
+
+def chai1_chain_msas(comp: Complex, complex_msas: Any) -> dict[int, Chai1ChainMSA]:
+    """Return the rows each protein chain is given, keyed by chain index. Both backends send these.
+
+    Chai-1 reads one alignment per distinct sequence, so identical chains share the last such
+    chain's rows. A chain with no rows and no identical chain that has them is left out.
+
+    Args:
+        comp (Complex): The complex to fold.
+        complex_msas (Any): Pre-computed ``ComplexMSAs`` for this complex, or None.
+
+    Returns:
+        dict[int, Chai1ChainMSA]: Each protein chain's rows that has any.
+    """
+    bundle_paired = complex_msas is not None and complex_msas.paired
+    by_hash: dict[str, Chai1ChainMSA] = {}
+    hashes: dict[int, str] = {}
+    for chain in protein_chain_msas(comp.chains, complex_msas):
+        sequence_hash = hashes[chain.index] = _hash_sequence(chain.chain.sequence.upper())
+        base, unpaired, pairs = chain_base_rows(chain, bundle_paired)
+        if base is None:
+            continue
+        sequences, ids = extract_msa_sequences(base, 0)
+        depth = unpaired_depth_rows(sequences, unpaired)
+        by_hash[sequence_hash] = Chai1ChainMSA(
+            sequence_hash=sequence_hash,
+            rows=sequences + [row for row, _id in depth],
+            ids=ids + [row_id for _row, row_id in depth],
+            paired_rows=len(sequences) if pairs else 0,
+            sent=SentMSA(rows=len(sequences), unpaired_rows=len(depth), paired=pairs),
+        )
+    chain_msas = {index: by_hash[h] for index, h in hashes.items() if h in by_hash}
+    return _report_unpaired_blocks(comp, chain_msas)
+
+
+def _report_unpaired_blocks(comp: Complex, chain_msas: dict[int, Chai1ChainMSA]) -> dict[int, Chai1ChainMSA]:
+    """Mark every chain unpaired when one with homologs has no paired rows, and warn which chains lost pairing.
+
+    chai-lab pairs a key only when every chain with an MSA has it, so a chain sent rows without
+    pairing keys leaves its key step pairing nothing. The keyed chains' rows still sit in file
+    order, so they may line up by position anyway; the report calls them unpaired because no row
+    is matched across chains.
+    """
+    sent = {index: msa.sent for index, msa in chain_msas.items()}
+    unpaired_only = [index for index, record in sent.items() if has_homolog_rows(record) and not record.paired]
+    if not unpaired_only:
+        return chain_msas
+    paired = [index for index, record in sent.items() if record.paired]
+    if paired:
+        chain_ids = resolve_chain_ids(comp.chains)
+        kept = ", ".join(chain_ids[index] for index in paired)
+        blocking = ", ".join(chain_ids[index] for index in unpaired_only)
+        has = "chain {} has" if len(unpaired_only) == 1 else "chains {} have"
+        logger.warning(
+            "Chai-1 will not pair MSA rows across chains %s: %s only unpaired MSA rows, and Chai-1 "
+            "pairs rows only when every chain with an MSA has paired rows. To keep %s paired, give %s "
+            "a paired alignment or no MSA.",
+            kept,
+            has.format(blocking),
+            kept,
+            blocking,
+        )
+    return {index: replace(msa, sent=replace(msa.sent, paired=False)) for index, msa in chain_msas.items()}
+
+
+def colabfold_chai1_job(
+    comp: Complex, complex_msas: Any, name: str, seeds: list[int]
+) -> tuple[AF3JobJSON, dict[int, SentMSA]]:
+    """Build the ``cf-af3`` job for one complex, with the rows the reference's ``.aligned.pqt`` files hold.
+
+    A chain that pairs sends its keyed rows as paired and its depth beneath the query as unpaired;
+    ``cf-af3`` then keys the paired rows by index, as the reference does. Every other row is tagged
+    UniRef90, as the reference tags it. Ligands go by SMILES, as chai-lab builds every ligand, and a
+    glycan becomes a ligand of its sugars bonded as chai-lab bonds them.
+
+    Args:
+        comp (Complex): The complex to fold.
+        complex_msas (Any): Pre-computed ``ComplexMSAs`` for this complex, or None.
+        name (str): The job's name.
+        seeds (list[int]): ``modelSeeds``, one per trunk sample.
+
+    Returns:
+        tuple[AF3JobJSON, dict[int, SentMSA]]: The job, and what each protein chain was sent.
+    """
+    chain_msas = chai1_chain_msas(comp, complex_msas)
+    inline = {
+        index: InlineMSA(
+            unpaired=[msa.rows[0], *msa.rows[msa.paired_rows :]] if msa.paired_rows else msa.rows,
+            paired=msa.rows[: msa.paired_rows] if msa.paired_rows else None,
+            header_prefix="UniRef",
+        )
+        for index, msa in chain_msas.items()
+    }
+    job = colabfold_job(comp, name, seeds, inline)
+    chain_ids = resolve_chain_ids(comp.chains)
+    for index, chain in enumerate(comp.chains):
+        if isinstance(chain, Fragment):
+            job["sequences"][index] = {"ligand": {"id": chain_ids[index], "smiles": chain.smiles}}
+        elif chain.entity_type == "glycan":
+            sugars, bonds = glycan_sugars_and_bonds(chain.sequence)
+            job["sequences"][index] = {"ligand": {"id": chain_ids[index], "ccdCodes": sugars}}
+            job.setdefault("bondedAtomPairs", []).extend(
+                [
+                    [chain_ids[index], bond.parent + 1, bond.parent_atom],
+                    [chain_ids[index], bond.child + 1, bond.child_atom],
+                ]
+                for bond in bonds
+            )
+    return job, {index: msa.sent for index, msa in chain_msas.items()}
+
+
+# chai-lab's clash test: atoms closer than this, between two polymer chains...
+_CLASH_DISTANCE = 1.1
+# ...flag the complex when a chain pair has this many...
+_MAX_CLASHES = 100
+# ...or this fraction of either chain's atoms.
+_MAX_CLASH_RATIO = 0.5
+
+
+def _chai1_structure_scores(cif: str) -> tuple[float, bool]:
+    """Return chai-lab's pLDDT (0 to 1) and inter-chain clash flag for a predicted structure.
+
+    The pLDDT is a mean over tokens of each token's atom mean, where an amino acid is one token and
+    every other atom its own. The clash flag is chai-lab's: two polymer chains clash with 100 or more
+    atom pairs closer than 1.1 Angstrom, or as many as half of either chain's atoms.
+    """
+    import gemmi
+
+    structure = gemmi.make_structure_from_block(gemmi.cif.read_string(cif).sole_block())
+    model = structure[0]
+    tokens: list[float] = []
+    atoms_per_chain: Counter[str] = Counter()
+    polymer: set[str] = set()
+    for chain in model:
+        for residue in chain:
+            b_factors = [atom.b_iso for atom in residue]
+            atoms_per_chain[chain.name] += len(b_factors)
+            if gemmi.find_tabulated_residue(residue.name).is_amino_acid():
+                polymer.add(chain.name)
+                tokens.append(float(np.mean(b_factors)))
+            else:
+                tokens.extend(b_factors)
+    search = gemmi.NeighborSearch(model, structure.cell, 5).populate()
+    clashes: Counter[tuple[str, str]] = Counter()
+    for chain in model:
+        if chain.name not in polymer:
+            continue
+        for residue in chain:
+            for atom in residue:
+                for mark in search.find_atoms(atom.pos, "\0", radius=_CLASH_DISTANCE):
+                    other = mark.to_cra(model)
+                    pair = (chain.name, other.chain.name)
+                    if pair[1] in polymer and pair[1] > pair[0] and other.atom.pos.dist(atom.pos) < _CLASH_DISTANCE:
+                        clashes[pair] += 1
+    clash = any(
+        count >= _MAX_CLASHES
+        or count / max(atoms_per_chain[a], 1) >= _MAX_CLASH_RATIO
+        or count / max(atoms_per_chain[b], 1) >= _MAX_CLASH_RATIO
+        for (a, b), count in clashes.items()
+    )
+    return float(np.mean(tokens)) / 100.0, clash
+
+
+def _colabfold_sample_metrics(sample: dict[str, Any], include_pae_matrix: bool) -> dict[str, Any]:
+    """Return Chai-1's metrics for one ``cf-af3`` sample, with chai-lab's pLDDT, clash test and score."""
+    summary, pae = sample["summary"], sample["confidences"]["pae"]
+    avg_plddt, clash = _chai1_structure_scores(sample["structure"])
+    ptm, iptm = float(summary["ptm"]), float(summary.get("iptm") or 0.0)  # chai-lab's ipTM is 0 for one chain
+    metrics: dict[str, Any] = {
+        "avg_plddt": avg_plddt,
+        "ptm": ptm,
+        "iptm": iptm,
+        "avg_pae": float(np.mean(pae)),
+        "confidence_score": 0.2 * ptm + 0.8 * iptm - 100.0 * clash,
+    }
+    if include_pae_matrix:
+        metrics["pae"] = pae
+    return metrics
+
+
+def _run_on_colabfold(config: Chai1Config, comp: Complex, complex_msas: Any, instance: Any, seed: int) -> Structure:
+    """Fold one complex with ``cf-af3 --model=chai1`` and report Chai-1's metrics.
+
+    Each trunk sample is a seed, ``seed + i``, as chai-lab seeds its trunk samples. The worker
+    turns the settings sent here into ``cf-af3`` flags.
+    """
+    seeds = [seed + index for index in range(config.num_trunk_samples)]
+    job, msa_sent = colabfold_chai1_job(comp, complex_msas, "complex", seeds)
+    result = ToolInstance.dispatch(
+        "chai1",
+        {
+            "job": job,
+            "device": config.device,
+            "seeds": seeds,
+            "num_trunk_recycles": config.num_trunk_recycles,
+            "num_diffn_timesteps": config.num_diffn_timesteps,
+            "num_diffn_samples": config.num_diffn_samples,
+        },
+        instance=instance,
+        config=config,
+    )
+    # The best sample by chai-lab's own score, as the reference keeps: cf-af3 ranks by AlphaFold 3's.
+    sample, metrics = max(
+        ((sample, _colabfold_sample_metrics(sample, config.include_pae_matrix)) for sample in result["samples"]),
+        key=lambda scored: scored[1]["confidence_score"],
+    )
+    structure = Structure(
+        structure=sample["structure"],
+        b_factor_type=BFactorType.PLDDT,
+        metrics=Chai1Metrics(**metrics),
+        source="chai1-prediction",
+    )
+    return align_with_input(
+        structure,
+        comp.chains,
+        complex_msas=complex_msas,
+        report_msa=True,
+        msa_sent=msa_sent,
+        msa_subsampling=MSASubsampling(mode="deterministic", max_rows=CHAI1_UNIREF90_QUOTA_ROWS),
     )

@@ -213,6 +213,7 @@ def test_rf3_prediction_benchmark(request: pytest.FixtureRequest) -> None:
 
 @pytest.mark.uses_env
 @pytest.mark.slow
+@pytest.mark.pins_backend("reference")
 def test_rf3_reported_msa_depth_matches_checkpoint_config():
     """Foundry builds RF3's inference pipeline from the checkpoint's first validation transform."""
     from proto_tools.tools.structure_prediction.rf3.rf3_prediction import RF3_N_MSA

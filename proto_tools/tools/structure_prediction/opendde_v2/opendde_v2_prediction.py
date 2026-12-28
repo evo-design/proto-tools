@@ -4,12 +4,16 @@ import json
 import os
 import tempfile
 from logging import getLogger
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
+from proto_tools.backends import REFERENCE, BackendDevices
+from proto_tools.backends.colabfold import COLABFOLD
 from proto_tools.entities.structures import BFactorType, MSASubsampling, Structure
+from proto_tools.tools.structure_prediction.msa_plan import SentMSA
 from proto_tools.tools.structure_prediction.opendde.helpers import (
     build_chain_msa_paths,
     complex_to_opendde_json,
+    fold_on_colabfold,
 )
 from proto_tools.tools.structure_prediction.opendde.opendde import (
     OPENDDE_MSA_DEPTH,
@@ -105,6 +109,8 @@ class OpenDDEV2Config(MSAStructurePredictionConfig):
         timeout (int | None): Max execution time in seconds; ``None`` waits indefinitely. Default: 1200.
     """
 
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}, COLABFOLD: {"cuda", "mps"}}
+
     model_checkpoint: str = ConfigField(
         title="Model / Checkpoint",
         default="opendde_v2",
@@ -115,18 +121,21 @@ class OpenDDEV2Config(MSAStructurePredictionConfig):
         default=1,
         ge=1,
         description="Independent diffusion samples per complex (--sample); best by ranking score is kept.",
+        reload_on_change=(REFERENCE,),
     )
     num_steps: int = ConfigField(
         title="Number of Diffusion Steps",
         default=200,
         ge=1,
         description="Diffusion denoising steps (--step). Higher = more refined but slower.",
+        reload_on_change=(REFERENCE,),
     )
     num_cycles: int = ConfigField(
         title="Number of Recycling Cycles",
         default=10,
         ge=1,
         description="Recycling iterations (--cycle). Higher = more accurate but slower.",
+        reload_on_change=(REFERENCE,),
     )
     timeout: int | None = ConfigField(
         title="Timeout",
@@ -135,6 +144,15 @@ class OpenDDEV2Config(MSAStructurePredictionConfig):
         description="Maximum execution time in seconds.",
         include_in_key=False,
     )
+
+    def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
+        """Refuse any checkpoint but ``opendde_v2``, the one ``cf-af3`` ships a port of."""
+        if backend == COLABFOLD and self.model_checkpoint != "opendde_v2":
+            return (
+                f"model_checkpoint={self.model_checkpoint!r} is not implemented for backend 'colabfold', "
+                "which runs the 'opendde_v2' weights only"
+            )
+        return super().incompatible_backend_reason(backend, device)
 
     def remote_unsupported_reason(self, device: RemoteDevice) -> str | None:  # noqa: ARG002 - registry contract
         """A local checkpoint file exists only on this machine, so no remote worker can read it."""
@@ -247,27 +265,15 @@ def run_opendde_v2_prediction(inputs: OpenDDEV2Input, config: OpenDDEV2Config, i
     )
 
 
-def _predict_complex(
+def _fold_on_reference(
     config: OpenDDEV2Config,
     sp_complex: Complex,
     complex_msas: ComplexMSAs | None,
     instance: Any,
     seed: int,
     dispatch_idx: int,
-) -> Structure:
-    """Fold a single complex with OpenDDE-v2 and return its best-ranked structure.
-
-    Args:
-        config (OpenDDEV2Config): OpenDDE-v2 configuration.
-        sp_complex (Complex): The complex to fold.
-        complex_msas (ComplexMSAs | None): Pre-computed per-chain MSAs for this complex.
-        instance (Any): Optional ToolInstance for persistent execution.
-        seed (int): Per-complex ``modelSeeds`` value passed to OpenDDE.
-        dispatch_idx (int): Position of this complex in the batch (used for the job name).
-
-    Returns:
-        Structure: The best-ranked predicted structure with OpenDDE-v2 metrics attached.
-    """
+) -> tuple[str, dict[str, Any], dict[int, SentMSA]]:
+    """Fold one complex with OpenDDE's own package; returns the best sample's mmCIF, its metrics and the rows sent."""
     # Internal label for OpenDDE's ephemeral output files (temp dir is discarded; results returned via Output).
     job_name = f"opendde_v2_{dispatch_idx}"
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -324,9 +330,40 @@ def _predict_complex(
     if "pae" in formatted_metrics:
         metrics_dict["avg_pae"] = float(formatted_metrics["avg_pae"])
         metrics_dict["pae"] = formatted_metrics["pae"]
+    return output_data["structure_cif_output"], metrics_dict, msa_sent
 
+
+def _predict_complex(
+    config: OpenDDEV2Config,
+    sp_complex: Complex,
+    complex_msas: ComplexMSAs | None,
+    instance: Any,
+    seed: int,
+    dispatch_idx: int,
+) -> Structure:
+    """Fold a single complex with OpenDDE-v2 and return its best-ranked structure.
+
+    Args:
+        config (OpenDDEV2Config): OpenDDE-v2 configuration.
+        sp_complex (Complex): The complex to fold.
+        complex_msas (ComplexMSAs | None): Pre-computed per-chain MSAs for this complex.
+        instance (Any): Optional ToolInstance for persistent execution.
+        seed (int): Per-complex ``modelSeeds`` value passed to OpenDDE.
+        dispatch_idx (int): Position of this complex in the batch (used for the job name).
+
+    Returns:
+        Structure: The best-ranked predicted structure with OpenDDE-v2 metrics attached.
+    """
+    if config.backend == COLABFOLD:
+        cif_output, metrics_dict, msa_sent = fold_on_colabfold(
+            "opendde_v2", config, sp_complex, complex_msas, seed, instance
+        )
+    else:
+        cif_output, metrics_dict, msa_sent = _fold_on_reference(
+            config, sp_complex, complex_msas, instance, seed, dispatch_idx
+        )
     structure = Structure(
-        structure=output_data["structure_cif_output"],
+        structure=cif_output,
         # OpenDDE 2.0 writes per-atom pLDDT (0-100) into the B-factors on every run
         b_factor_type=BFactorType.PLDDT,
         metrics=OpenDDEV2Metrics(**metrics_dict),

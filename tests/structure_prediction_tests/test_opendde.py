@@ -179,6 +179,7 @@ def test_opendde_partial_supplied_bundle_gives_every_chain_an_msa_path(tmp_path)
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend("reference")
 def test_opendde_does_not_search_for_a_partial_supplied_bundle(tmp_path):
     """OpenDDE's own need_msa_search stays False on the JSON we write for a target-only MSA."""
     from proto_tools.utils import run_in_env
@@ -424,6 +425,7 @@ def test_opendde_run_builds_structure_with_metrics(monkeypatch):
         "ranking_score": 0.77,
         "has_clash": False,
     }
+    monkeypatch.setenv("PROTO_BACKEND", "reference")  # a Mac's default is colabfold
     monkeypatch.setattr(
         "proto_tools.tools.structure_prediction.opendde.opendde.ToolInstance.dispatch",
         _fake_dispatch_factory(captured, metrics=metrics),
@@ -479,6 +481,7 @@ def test_opendde_iptm_surfaced_when_present(monkeypatch):
         "ranking_score": 0.5,
         "has_clash": False,
     }
+    monkeypatch.setenv("PROTO_BACKEND", "reference")  # a Mac's default is colabfold
     monkeypatch.setattr(
         "proto_tools.tools.structure_prediction.opendde.opendde.ToolInstance.dispatch",
         _fake_dispatch_factory(captured, metrics=metrics),
@@ -501,6 +504,7 @@ def test_opendde_atom_confidence_opt_out(monkeypatch, include_pae_matrix, b_fact
     metrics = {"avg_plddt": 80.0, "ptm": 0.7, "iptm": 0.0, "gpde": 2.0, "ranking_score": 0.5, "has_clash": False}
     if include_pae_matrix:
         metrics.update(avg_pae=0.75, pae=[[0.0, 1.5], [1.5, 0.0]])
+    monkeypatch.setenv("PROTO_BACKEND", "reference")  # a Mac's default is colabfold
     monkeypatch.setattr(
         "proto_tools.tools.structure_prediction.opendde.opendde.ToolInstance.dispatch",
         _fake_dispatch_factory(captured, metrics=metrics),
@@ -529,6 +533,7 @@ def test_opendde_pae_attached_when_requested(monkeypatch):
         "avg_pae": 0.75,
         "pae": pae,
     }
+    monkeypatch.setenv("PROTO_BACKEND", "reference")  # a Mac's default is colabfold
     monkeypatch.setattr(
         "proto_tools.tools.structure_prediction.opendde.opendde.ToolInstance.dispatch",
         _fake_dispatch_factory(captured, metrics=metrics),
@@ -559,6 +564,7 @@ def test_opendde_pae_absent_by_default(monkeypatch):
         "ranking_score": 0.7,
         "has_clash": False,
     }
+    monkeypatch.setenv("PROTO_BACKEND", "reference")  # a Mac's default is colabfold
     monkeypatch.setattr(
         "proto_tools.tools.structure_prediction.opendde.opendde.ToolInstance.dispatch",
         _fake_dispatch_factory(captured, metrics=metrics),
@@ -578,6 +584,7 @@ def test_opendde_supplied_msas_force_use_msa_true(monkeypatch, tmp_path):
     OpenDDE's infer_dataloader skips MSA featurization entirely when use_msa is false,
     so passing false with supplied paths silently folds single-sequence.
     """
+    monkeypatch.setenv("PROTO_BACKEND", "reference")  # a Mac's default is colabfold
     captured: dict = {}
     metrics = {
         "avg_plddt": 90.0,
@@ -609,6 +616,7 @@ def test_opendde_supplied_msas_force_use_msa_true(monkeypatch, tmp_path):
 
 def test_opendde_no_msa_single_sequence_sets_use_msa_false(monkeypatch):
     """No supplied MSAs and use_msa=False → OpenDDE folds single-sequence (--use_msa false)."""
+    monkeypatch.setenv("PROTO_BACKEND", "reference")  # a Mac's default is colabfold
     captured: dict = {}
     metrics = {
         "avg_plddt": 90.0,
@@ -695,6 +703,7 @@ def test_opendde_benchmark(request):
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend("reference")
 def test_opendde_reported_msa_depth_matches_data_config():
     from proto_tools.tools.structure_prediction.opendde.opendde import OPENDDE_MSA_DEPTH
     from proto_tools.utils import run_in_env
