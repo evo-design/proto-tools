@@ -291,8 +291,9 @@ class _UnregisteredConfig(BaseConfig):
 @pytest.fixture
 def guard(monkeypatch):
     """Install the guard for a fake test with ``run``, under ``--backend requested``."""
-    # mock_metal's hardware check accepts only an Apple silicon Mac
-    monkeypatch.setattr("proto_tools.tools.testing.mock_mps_tool._backend.platform_key", lambda: "darwin-arm64")
+    # An Apple silicon Mac: mock_metal's hardware check accepts it, and resolution prefers mock_metal there
+    for module in ("proto_tools.tools.testing.mock_mps_tool._backend", "proto_tools.utils.base_config"):
+        monkeypatch.setattr(f"{module}.platform_key", lambda: "darwin-arm64")
 
     def install(
         run: b.BackendRun, requested: str | None, toolkits: frozenset[str] = frozenset(), tool_tier: bool = False
