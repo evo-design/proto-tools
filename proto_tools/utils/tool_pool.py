@@ -16,6 +16,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from proto_tools.backends import REFERENCE
 from proto_tools.utils.base_config import RANDOM_SEED_UPPER_BOUND
 from proto_tools.utils.device import (
     ACCELERATOR_KINDS,
@@ -150,7 +151,7 @@ def _devices_of_kind(devices: list[str], device: str) -> list[str]:
 
 
 def _compute_worker_layout(
-    tool_key: str,
+    worker_prefix: str,
     config: Any,
     gpu_devices: list[str],
     cpus_budget: int,
@@ -177,7 +178,8 @@ def _compute_worker_layout(
       scheduler (the default for every CPU tool unless it explicitly opts in).
 
     Args:
-        tool_key (str): Tool registry key, used to derive worker names.
+        worker_prefix (str): Prefix of every worker name: the tool registry key, plus
+            ``__<backend>`` for a backend with its own folder.
         config (Any): Tool config — read for ``gpus_per_instance`` and
             ``cpus_per_instance``.
         gpu_devices (list[str]): Resolved GPU device strings from the pool.
@@ -198,7 +200,7 @@ def _compute_worker_layout(
                 slots.append(
                     WorkerSlot(
                         device_id=device_str,
-                        worker_name=f"{tool_key}-pool-{device_str.replace(':', '_').replace(',', '_')}",
+                        worker_name=f"{worker_prefix}-pool-{device_str.replace(':', '_').replace(',', '_')}",
                         device_override=device_str,
                     )
                 )
@@ -216,7 +218,7 @@ def _compute_worker_layout(
             slots.append(
                 WorkerSlot(
                     device_id=device_str,
-                    worker_name=f"{tool_key}-pool-{device_str.replace(':', '_').replace(',', '_')}",
+                    worker_name=f"{worker_prefix}-pool-{device_str.replace(':', '_').replace(',', '_')}",
                     device_override=device_str,
                 )
             )
@@ -238,7 +240,7 @@ def _compute_worker_layout(
     return [
         WorkerSlot(
             device_id=f"cpu#{i}",
-            worker_name=f"{tool_key}-pool-cpu-{i}",
+            worker_name=f"{worker_prefix}-pool-cpu-{i}",
             device_override="cpu",
             env_overrides=cpu_thread_env,
         )
@@ -465,7 +467,12 @@ class ToolPool:
 
         # Build the worker layout. Empty list = tool didn't opt in to fan-out
         # (gpus_per_instance==0 and cpus_per_instance is None) → single direct call.
-        slots = _compute_worker_layout(tool_key, config, _devices_of_kind(self._gpu_devices, config.device), self.cpus)
+        # A backend with its own folder runs its own workers, so its slots get their own names.
+        backend = ToolInstance._env_backend(spec.toolkit_dir.name, config.backend or REFERENCE)
+        worker_prefix = tool_key if backend == REFERENCE else f"{tool_key}__{backend}"
+        slots = _compute_worker_layout(
+            worker_prefix, config, _devices_of_kind(self._gpu_devices, config.device), self.cpus
+        )
 
         if not slots:
             token = _pool_executing.set(True)
@@ -523,6 +530,7 @@ class ToolPool:
                     if slot.env_overrides is not None:
                         ToolInstance.get(
                             tool_key,
+                            backend=backend,
                             instance_name=slot.worker_name,
                             env_overrides=slot.env_overrides,
                         )

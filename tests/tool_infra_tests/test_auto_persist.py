@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pydantic import Field
 
+from proto_tools.backends import REFERENCE
 from proto_tools.tools.tool_registry import ToolRegistry
 from proto_tools.utils import BaseConfig, ConfigField
 from proto_tools.utils.tool_instance import (
@@ -29,6 +30,8 @@ def _make_fake_instance(toolkit: str = "pyrosetta") -> ToolInstance:
     """Construct a ToolInstance bypassing __init__ so no subprocess is spawned."""
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = toolkit
+    inst.backend = REFERENCE
+    inst.qualified_name = toolkit
     inst.device = "cpu"
     inst._instance_lock = threading.RLock()
     inst._worker = None

@@ -14,7 +14,7 @@ don't use the bridge at all (they fall back to stdlib ``logging`` if they need
 to log, and most don't log).
 
 This module enforces the convention with three parametrized rules applied to
-every ``.py`` file under ``proto_tools/tools/*/*/standalone/``:
+every ``.py`` file in a toolkit's backend folders (``standalone/``, ``standalone_<backend>/``):
 
 1. **No standalone may call ``logging.getLogger(__name__)`` or
    ``getLogger(__name__)``** at module level.
@@ -37,6 +37,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.style_consistency_tests.helpers import toolkit_backend_folders
+
 _TOOLS_DIR = Path(__file__).resolve().parent.parent.parent / "proto_tools" / "tools"
 _HELPERS_DIR = (
     Path(__file__).resolve().parent.parent.parent
@@ -48,13 +50,11 @@ _HELPERS_DIR = (
 
 
 def _discover_standalone_scripts() -> list[Path]:
-    """Find every Python file under ``proto_tools/tools/*/*/standalone/``.
+    """Find every Python file in a toolkit's backend folders (``standalone/``, ``standalone_<backend>/``).
 
     Skips ``__init__.py`` (package markers, no logger).
     """
-    scripts: list[Path] = []
-    for pattern in ("standalone/*.py", "standalone/**/*.py"):
-        scripts.extend(_TOOLS_DIR.rglob(pattern))
+    scripts = [script for folder in toolkit_backend_folders(_TOOLS_DIR) for script in folder.rglob("*.py")]
     # Skip __init__.py and auto-generated standalone_helpers/ copies (source tree is the authoritative version; tested separately).
     return sorted(s for s in set(scripts) if s.name != "__init__.py" and "standalone_helpers" not in s.parts)
 

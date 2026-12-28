@@ -145,6 +145,7 @@ proto_tools/tools/{category}/{toolkit}/
     uv_version.txt         # optional uv pin override (default: UV_VERSION)
     env_vars.txt           # optional environment passthrough/blocklist
     platforms.yaml         # optional verified platforms, build notes and incompatible platforms for this backend (default: linux-x86_64)
+  standalone_<backend>/    # optional, an alternative backend's worker and env; same contract as standalone/
 ```
 
 Treat the toolkit directory as the shared home for docs, citations, licenses,

@@ -143,6 +143,7 @@ omit = [
     "*/tests/*",
     "*/tool_envs/*",
     "*/standalone/*",
+    "proto_tools/tools/*/*/standalone_*/*",
     "*/examples/*",
     "proto_tools/tools/*/*/*.py",
     "proto_tools/modal/*/*_deployment/*_service.py",
@@ -353,6 +354,7 @@ ignore = [
 "**/standalone_helpers/__init__.py" = ["F401", "TID252"]
 "**/standalone_helpers/*.py" = ["TID252"]
 "**/standalone/*.py" = ["T20", "S", "PLW0602", "PLW0603", "E402", "PLW1510"]
+"proto_tools/tools/*/*/standalone_*/*.py" = ["T20", "S", "PLW0602", "PLW0603", "E402", "PLW1510"]
 "proto_tools/utils/install_binary.py" = ["T20", "S101", "S603", "S607"]
 "proto_tools/utils/device.py" = ["T20", "PLW1510", "S603", "S607"]
 "proto_tools/utils/proto_home.py" = ["T20"]

@@ -1,7 +1,8 @@
 """Test backend and accelerator resolution with a small PyTorch model that also runs on the Apple GPU.
 
 The tool implements ``reference`` on cpu and cuda, and ``mock_metal`` on cpu and mps, so it stands
-in for a toolkit with a native Metal backend. On an Apple silicon Mac a default call resolves to
+in for a toolkit with a native Metal backend. ``mock_metal`` runs its own pure-Python worker in its
+own environment, from ``standalone_mock_metal/``. On an Apple silicon Mac a default call resolves to
 ``mock_metal`` on mps. Elsewhere it resolves to ``reference`` on cuda, or falls back to cpu.
 """
 

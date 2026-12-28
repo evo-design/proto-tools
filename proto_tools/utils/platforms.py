@@ -1,7 +1,8 @@
 """The platforms each toolkit is verified on, per backend.
 
 Each backend of a toolkit has its own ``platforms.yaml`` in that backend's folder, ``standalone/``
-for ``reference``, even when the toolkit runs in a shared environment. It maps each platform key
+for ``reference`` and ``standalone_<backend>/`` for another backend, even when the folder uses a
+shared environment. It maps each platform key
 (see :func:`proto_tools.backends.platform_key`) the toolkit is verified to build and run on to
 nothing, or to a ``build_note`` logged when the environment builds there. A platform the toolkit
 cannot run on maps to an ``incompatible`` reason instead. A missing file means ``linux-x86_64`` only.
@@ -18,7 +19,7 @@ from pathlib import Path
 
 import yaml
 
-from proto_tools.backends import platform_key
+from proto_tools.backends import platform_key, standalone_dir_name
 
 PLATFORMS_FILE = "platforms.yaml"
 
@@ -164,9 +165,9 @@ def strict_platforms() -> bool:
 def toolkit_platforms_dir(toolkit: str, backend: str) -> Path | None:
     """Return the folder holding ``toolkit``'s ``platforms.yaml`` for ``backend``, or None for an unknown toolkit.
 
-    Every backend runs the toolkit's ``standalone/`` worker today, so every backend's folder is
-    ``standalone/``, or the toolkit's ``PROTO_<TOOLKIT>_STANDALONE_DIR`` override when set. A backend
-    with its own folder returns that folder here.
+    That is the backend's folder, ``standalone_<backend>/``, or ``standalone/`` for ``reference`` and
+    for a backend without its own folder, which runs the reference worker. The backend's override
+    variable replaces the folder when set.
 
     Args:
         toolkit (str): The toolkit's directory name.
@@ -178,12 +179,11 @@ def toolkit_platforms_dir(toolkit: str, backend: str) -> Path | None:
     # Lazy import: tool_instance imports base_config, which imports this module.
     from proto_tools.utils.tool_instance import ToolInstance
 
-    del backend  # every backend runs the toolkit's standalone/ worker for now
-    override = ToolInstance._standalone_override_dir(toolkit)
+    override = ToolInstance._standalone_override_dir(toolkit, backend)
     if override is not None:
         return override
     tool_dir = ToolInstance._find_tool_dir(toolkit)
-    return None if tool_dir is None else tool_dir / "standalone"
+    return None if tool_dir is None else tool_dir / standalone_dir_name(ToolInstance._env_backend(toolkit, backend))
 
 
 def verified_here(tool_key: str | None, backend: str) -> bool:

@@ -9,6 +9,30 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
+# ── Toolkit backend folders ─────────────────────────────────────────────────
+
+
+def backend_folder_names() -> frozenset[str]:
+    """Return the folder name of every registered backend: ``standalone`` and each ``standalone_<backend>``."""
+    from proto_tools.backends import backend_names, standalone_dir_name
+    from proto_tools.tools import ToolRegistry
+
+    ToolRegistry.list_all()  # toolkits register their backends as they load
+    return frozenset(standalone_dir_name(backend) for backend in backend_names())
+
+
+def toolkit_backend_folders(tools_dir: Path) -> list[Path]:
+    """Return every toolkit's backend folders under ``tools_dir``: ``standalone/`` and each ``standalone_<backend>/``."""
+    names = backend_folder_names()
+    return sorted(path for path in tools_dir.glob("*/*/standalone*") if path.is_dir() and path.name in names)
+
+
+def backend_folder_id(folder: Path) -> str:
+    """Return a test id for a backend folder: the toolkit, plus ``/standalone_<backend>`` for another backend."""
+    toolkit = folder.parent.name
+    return toolkit if folder.name == "standalone" else f"{toolkit}/{folder.name}"
+
+
 # ── Existing helpers ────────────────────────────────────────────────────────
 
 

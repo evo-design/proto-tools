@@ -113,7 +113,7 @@ def _should_capture_errors() -> bool:
     return os.environ.get(_CAPTURE_ERRORS_ENV_VAR, "0") == "1"
 
 
-from proto_tools.backends import GpuOnlyError
+from proto_tools.backends import REFERENCE, GpuOnlyError
 from proto_tools.utils import BaseConfig, GPUToolConfig, run_preprocess
 from proto_tools.utils.base_config import RANDOM_SEED_UPPER_BOUND
 from proto_tools.utils.deadlines import DeadlineExceededError, deadline, sleep_within_deadline
@@ -1569,7 +1569,9 @@ class ToolRegistry:
                 resolved_instance: ToolInstance | None = _resolve_instance_or_raise(instance, toolkit)
                 needs_scope = has_standalone_env and (has_custom_preprocess or resolved_instance is not None)
                 auto_persist_ctx: contextlib.AbstractContextManager[None] = (
-                    ToolInstance._auto_persist_scope(toolkit, instance=resolved_instance)
+                    ToolInstance._auto_persist_scope(
+                        toolkit, backend=config.backend or REFERENCE, instance=resolved_instance
+                    )
                     if needs_scope
                     else contextlib.nullcontext()
                 )

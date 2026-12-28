@@ -2,12 +2,11 @@
 
 A backend is an engine a tool runs on. Every tool runs on `reference`, its upstream
 implementation. A toolkit can implement others, such as a faster native engine for the same model.
-This note covers the config layer: how a config names its backends, says what each one supports,
-and how a call picks one. Routing a call to a non-reference backend's own environment is not built
-yet; today every backend runs the toolkit's `standalone/` worker.
+This note covers how a config names its backends, says what each one supports, how a call picks
+one, and where each backend's worker and environment live.
 
 Code: `proto_tools/backends/` (registry, errors), `proto_tools/utils/base_config.py` (config
-layer), and the backend step in `ToolRegistry`'s wrapper.
+layer), the backend step in `ToolRegistry`'s wrapper, and `ToolInstance` (folders, envs, workers).
 
 ## The registry
 
@@ -15,14 +14,36 @@ layer), and the backend step in `ToolRegistry`'s wrapper.
 
 | Field | Meaning |
 |---|---|
-| `name` | Identifier used in `config.backend` and `PROTO_BACKEND`. A lowercase identifier. |
+| `name` | Identifier used in `config.backend` and `PROTO_BACKEND`. A lowercase identifier without `__`, other than `helpers`. |
 | `hardware_reason(device)` | Why this machine cannot run it on `device`, or None. Checks the machine itself, such as a driver or GPU architecture. Device kind is checked separately. |
 | `preferred_on` | Platform keys (`platform_key()`, e.g. `darwin-arm64`) where an unset backend tries this one before `reference`. |
+| `aliases` | Other names accepted for it wherever a backend is named, e.g. `colabfold-metal` for `colabfold_metal`. Lowercase, hyphens allowed. |
 
 `register_backend(spec)` adds one and `get_backend(name)` returns it. Registering the same spec
 again is a no-op, and a different spec under a taken name raises. `reference` is registered with no
 hardware requirement. Which devices a backend runs on is a property of each tool, so it lives on
 the config.
+
+A backend that several toolkits implement is defined once in `proto_tools/backends/<name>.py`, and
+a backend only one toolkit implements in that toolkit's `_backend.py`. Either way its aliases sit on
+its spec, so every toolkit that implements it accepts them. An alias names one backend everywhere:
+`register_backend` refuses an alias that is already a backend's name or alias, and a name that is
+already an alias.
+
+A backend name is valid for a tool only when the tool implements it, by name or alias. An alias is
+stored as the backend's name, in `config.backend` and wherever an instance records its backend.
+Anything else fails: `"<tool>: invalid backend 'mock_metla'; valid backends: reference, mock_metal
+(aliases: mock-metal)"`. That holds for `config.backend` and for the toolkit entry points
+`ToolInstance`, `get`, `persist_tool`, `run_in_env` and `eject-standalone --backend`, which accept
+the backends any of the toolkit's tools implements. The schema's `backend` choices list the aliases
+after the names.
+
+`PROTO_BACKEND` is looser, since it applies to every tool in the process. A name that is neither a
+backend nor an alias raises. A tool that does not implement the named backend logs a warning and
+resolves its backend automatically (step 2 of resolution below). So `PROTO_BACKEND=mock-metal`
+runs `mock_metal` in every tool that implements it and leaves the others on their own choice.
+Since an alias names one backend, one alias cannot stand for different backends on different
+platforms.
 
 ## Configs
 
@@ -155,6 +176,39 @@ backends' own refusal.
 `GPUToolConfig.cpu_warning()` returns the advice logged for a cpu run, or None where cpu is
 reasonable (IgLM, Cherimoya, small ESM2 checkpoints). Each message is logged once per process.
 
+## Folders and environments
+
+Each backend of a toolkit runs from a folder in the toolkit directory. `reference` runs from
+`standalone/`. Another backend runs from `standalone_<backend>/` when the toolkit has one, and from
+`standalone/` otherwise, with the reference worker and env. Every folder works the same way. It holds the backend's worker script (`inference.py` or `run.py`) and its own
+`platforms.yaml`. It either defines its own environment (`setup.sh`, `python_version.txt`,
+`requirements.txt`, `env_vars.txt`, ...) or holds `shared_env.txt` naming a shared env. See
+`notes/tool-environments.md` for the contract.
+
+Names follow the folder:
+
+| Folder | Instance key and own env | Override variable |
+|---|---|---|
+| `standalone/` | `<toolkit>` (`<toolkit>_env`) | `PROTO_<TOOLKIT>_STANDALONE_DIR` |
+| `standalone_<backend>/` | `<toolkit>__<backend>` (`<toolkit>__<backend>_env`) | `PROTO_<TOOLKIT>__<BACKEND>_STANDALONE_DIR` |
+
+A shared env keeps the shared env's own name, whichever folder names it. An override builds as
+`<name>__override_<digest>`, and an out-of-tree toolkit appends `__ext_<digest>`, so
+`<toolkit>__<backend>__ext_<digest>`. The double underscore cannot collide with an underscore in a
+toolkit or backend name, because backend names never contain `__`.
+
+`ToolInstance` takes the backend (`ToolInstance(toolkit, backend=...)`, also on `get`,
+`persist_tool` and `run_in_env`). A backend without its own folder gives the reference instance,
+under the same key. So a toolkit with a `standalone_<backend>/` keeps one worker per folder alive at
+once, and switching backends is a config change. `dispatch` reads the backend from
+`config.backend`, which the wrapper resolves before the tool runs. The pool names its workers per
+folder, and DeviceManager records each worker under its instance's key. An instance passed with
+`instance=`, or cached under the name given to `get(instance_name=...)`, must run the call's
+backend, or the call raises.
+
+`eject-standalone <toolkit> --backend <backend>` copies a backend's folder for an override. A
+remote device always runs `reference`.
+
 ## Refusals
 
 Every refusal is a typed `ValueError` from `proto_tools.backends`:
@@ -178,8 +232,13 @@ skip.
 ## Adding a backend
 
 1. Register a `BackendSpec`, with a `hardware_reason` for any machine requirement beyond the
-   device kind, in a module the config imports.
+   device kind and any `aliases`, in a module the config imports: `proto_tools/backends/<name>.py`
+   for a backend several toolkits share, or the toolkit's `_backend.py`.
 2. Add it, with the device kinds it runs on, to the `supported_backend_devices` of each config
    that implements it.
 3. Mark the values it does not implement with `backend_incompatible_values`, and list values it
    does not implement together in `backend_incompatible_combinations`.
+4. Give each toolkit that implements it a `standalone_<backend>/` folder with its worker, its
+   `platforms.yaml`, and its own env or a `shared_env.txt`. A toolkit that leaves the folder out runs
+   the backend from `standalone/`. `test_backend_folders.py` refuses a folder named for no
+   registered backend. The mock MPS toolkit's `standalone_mock_metal/` is a small example.

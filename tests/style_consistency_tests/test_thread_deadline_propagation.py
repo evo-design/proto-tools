@@ -11,9 +11,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.style_consistency_tests.helpers import backend_folder_names
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _TOOLS_DIR = _REPO_ROOT / "proto_tools" / "tools"
-_EXCLUDE_PARTS = ("standalone", "tool_envs")
+_EXCLUDE_PARTS = backend_folder_names() | {"tool_envs"}
 _EXECUTORS = {"ThreadPoolExecutor"}
 _SUBMIT_METHODS = {"submit", "map"}
 

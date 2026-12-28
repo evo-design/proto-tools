@@ -14,6 +14,12 @@ undeclared without replacing the worker (see ``_reload_changes``). Standalone
 scripts should leave these checks to ToolInstance. Mark every config field
 that affects model initialization with ``reload_on_change=True``.
 
+An instance runs one backend of its toolkit. A backend with its own
+``standalone_<backend>/`` folder gets its own worker, environment and cache
+key, ``<toolkit>__<backend>``. Any other backend runs the reference instance,
+keyed by the toolkit alone. ``dispatch()`` reads the backend from
+``config.backend``, which the ``@tool`` wrapper resolves for each call.
+
 Usage::
 
     # Default - safe, no leak (device comes from config → input_dict)
@@ -49,6 +55,7 @@ import contextvars
 import datetime
 import errno
 import hashlib
+import importlib
 import itertools
 import json
 import logging
@@ -67,7 +74,13 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from proto_tools.backends import REFERENCE
+from proto_tools.backends import (
+    REFERENCE,
+    backend_names,
+    canonical_backend,
+    invalid_backend_reason,
+    standalone_dir_name,
+)
 from proto_tools.utils.base_config import DEFAULT_TIMEOUT, BaseConfig
 from proto_tools.utils.dependency_caps import write_env_caps
 from proto_tools.utils.device import is_accelerator, parse_device_string, resolve_device
@@ -509,7 +522,7 @@ class ToolInstance:
     _tool_dir_cache: ClassVar[dict[str, Path] | None] = None
     _build_failures: ClassVar[dict[str, str]] = {}
     _env_build_locks: ClassVar[dict[str, threading.Lock]] = {}
-    # Toolkits already warned about running on a platform their env is not verified on.
+    # Qualified names already warned about running on a platform their env is not verified on.
     _platform_warned: ClassVar[set[str]] = set()
 
     # ------------------------------------------------------------------
@@ -520,10 +533,11 @@ class ToolInstance:
         cls,
         toolkit: str,
         *,
+        backend: str = REFERENCE,
         instance_name: str | None = None,
         env_overrides: dict[str, str] | None = None,
     ) -> "ToolInstance":
-        """Return (or create) a ToolInstance for *toolkit*.
+        """Return (or create) a ToolInstance for *toolkit* on *backend*.
 
         Passing ``instance_name="K"`` registers the instance in the shared
         cache under ``"K"`` so later ``dispatch(..., instance="K")`` calls
@@ -534,9 +548,10 @@ class ToolInstance:
             toolkit (str): Worker-group folder name (e.g. ``"esm2"``, ``"progen2"``).
                 Accepts either a toolkit or a registered tool_key; tool_keys are
                 normalized to their toolkit.
+            backend (str): Backend whose worker the instance runs (see ``__init__``).
             instance_name (str | None): Explicit cache key. When None, the instance
-                is cached under *toolkit* so that different operations on the same
-                model share one worker.
+                is cached under its qualified name (see ``_qualified_name``) so that
+                different operations on the same model share one worker.
             env_overrides (dict[str, str] | None): Per-instance env vars passed
                 to the worker subprocess on spawn. Only applied when this call
                 actually creates the instance — if the cache already holds an
@@ -544,19 +559,24 @@ class ToolInstance:
                 ToolPool's CPU fan-out to pin per-worker thread budgets.
         """
         toolkit = cls._normalize_toolkit(toolkit)
-        key = instance_name if instance_name is not None else toolkit
+        backend = cls._resolve_backend_name(toolkit, backend)
+        key = instance_name if instance_name is not None else cls._qualified_name(toolkit, backend)
         with _lock:
             cache = _active_cache()
             if key in cache:
                 logger.debug("Returning cached ToolInstance for key=%r", key)
+                if instance_name is not None:  # the default key is the qualified name, so only a name can mismatch
+                    cls._check_instance_matches(cache[key], toolkit, backend)
                 return cache[key]
         # Create outside lock - __init__ is lightweight now (no venv build)
-        new_inst = cls(toolkit, env_overrides=env_overrides)
+        new_inst = cls(toolkit, backend=backend, env_overrides=env_overrides)
         with _lock:
             cache = _active_cache()
             # Double-check - another thread may have created it
             if key in cache:
                 logger.debug("Returning cached ToolInstance for key=%r", key)
+                if instance_name is not None:  # the default key is the qualified name, so only a name can mismatch
+                    cls._check_instance_matches(cache[key], toolkit, backend)
                 return cache[key]
             logger.debug("Creating new ToolInstance for %r (key=%r)", toolkit, key)
             cache[key] = new_inst
@@ -624,13 +644,15 @@ class ToolInstance:
                 (cached instance, persist-mode auto-create, or one-shot).
             script_path (Path | str | None): Override the default standalone script.
             config (BaseConfig | None): Tool configuration object. When provided,
-                verbose, timeout, and reload_on are derived automatically.
+                verbose, timeout, reload_on, and the backend are derived from it.
 
         Raises:
             ValueError: If ``instance`` is a string not present in
                 ``_instances`` and no persist context is active.
         """
         toolkit = cls._normalize_toolkit(toolkit)
+        # The @tool wrapper stamps the resolved backend on the config before the tool runs
+        backend = (config.backend if config is not None else None) or REFERENCE
         # Read effective_timeout() so tools can derive the cap from other fields.
         if config is not None:
             verbose = config.verbose
@@ -643,6 +665,7 @@ class ToolInstance:
         # Path 1: caller passed a ToolInstance object directly - use as-is.
         if isinstance(instance, ToolInstance):
             logger.debug("dispatch(%s): using provided ToolInstance", toolkit)
+            cls._check_instance_matches(instance, toolkit, backend)
             return instance.run(
                 input_dict,
                 script_path=script_path,
@@ -656,6 +679,7 @@ class ToolInstance:
             resolved = _resolve_instance_or_raise(instance, toolkit)
             if resolved is not None:
                 logger.debug("dispatch(%s): reusing cached instance (key=%r)", toolkit, instance)
+                cls._check_instance_matches(resolved, toolkit, backend)
                 return resolved.run(
                     input_dict,
                     script_path=script_path,
@@ -665,17 +689,18 @@ class ToolInstance:
                 )
             # Inside persist mode with an unresolved string: create + register under it.
             logger.debug("dispatch(%s): persist mode, auto-caching instance (key=%r)", toolkit, instance)
-            return cls.get(toolkit, instance_name=instance).run(
+            return cls.get(toolkit, backend=backend, instance_name=instance).run(
                 input_dict,
                 script_path=script_path,
                 verbose=verbose,
                 timeout=timeout,
                 reload_on=reload_on,
             )
-        # Path 3: instance is None - toolkit-keyed default.
-        cached = _lookup_instance(toolkit)
+        # Path 3: instance is None - the default key for this toolkit and backend.
+        key = cls._qualified_name(toolkit, backend)
+        cached = _lookup_instance(key)
         if cached is not None:
-            logger.debug("dispatch(%s): reusing cached instance (key=%r)", toolkit, toolkit)
+            logger.debug("dispatch(%s): reusing cached instance (key=%r)", toolkit, key)
             return cached.run(
                 input_dict,
                 script_path=script_path,
@@ -684,8 +709,8 @@ class ToolInstance:
                 reload_on=reload_on,
             )
         if _persist_mode.get():
-            logger.debug("dispatch(%s): persist mode, auto-caching instance (key=%r)", toolkit, toolkit)
-            return cls.get(toolkit).run(
+            logger.debug("dispatch(%s): persist mode, auto-caching instance (key=%r)", toolkit, key)
+            return cls.get(toolkit, backend=backend).run(
                 input_dict,
                 script_path=script_path,
                 verbose=verbose,
@@ -697,6 +722,7 @@ class ToolInstance:
         return cls._oneshot(
             toolkit,
             input_dict,
+            backend=backend,
             script_path=script_path,
             verbose=verbose,
             timeout=timeout,
@@ -708,6 +734,7 @@ class ToolInstance:
         toolkit: str,
         input_dict: dict[str, Any],
         *,
+        backend: str = REFERENCE,
         script_path: Path | str | None = None,
         verbose: int = 0,
         timeout: int | None = None,
@@ -720,11 +747,12 @@ class ToolInstance:
         Args:
             toolkit (str): Model-level folder name (e.g. ``"esm2"``).
             input_dict (dict[str, Any]): JSON-serializable input for the standalone script.
+            backend (str): Backend whose worker runs the call.
             script_path (Path | str | None): Override the default standalone script.
             verbose (int): Verbosity level on the 0/1/2/3 scale; see :class:`BaseConfig`.
             timeout (int | None): Maximum execution time in seconds.
         """
-        inst = cls(toolkit)
+        inst = cls(toolkit, backend=backend)
         effective_script = Path(script_path) if script_path else inst.script_path
         device = input_dict.get("device")
         if device:
@@ -759,6 +787,7 @@ class ToolInstance:
         cls,
         toolkit: str,
         *,
+        backend: str = REFERENCE,
         instance_name: str | None = None,
         env_overrides: dict[str, str] | None = None,
     ) -> Generator["ToolInstance", None, None]:
@@ -777,29 +806,32 @@ class ToolInstance:
             toolkit (str): Worker-group folder name (e.g. ``"esmfold"``).
                 Accepts either a toolkit or a registered tool_key; tool_keys are
                 normalized to their toolkit.
-            instance_name (str | None): Explicit cache key. When None, uses toolkit.
+            backend (str): Backend whose worker the instance runs (see ``__init__``).
+            instance_name (str | None): Explicit cache key. When None, uses the qualified name.
             env_overrides (dict[str, str] | None): Per-instance env vars passed
                 to the worker subprocess on spawn. Only applied when this call
                 creates the instance.
         """
         toolkit = cls._normalize_toolkit(toolkit)
+        backend = cls._resolve_backend_name(toolkit, backend)
         if instance_name is not None:
             # Named: always cache under the given name
-            inst = cls.get(toolkit, instance_name=instance_name, env_overrides=env_overrides)
+            inst = cls.get(toolkit, backend=backend, instance_name=instance_name, env_overrides=env_overrides)
             try:
                 yield inst
             finally:
                 cls.shutdown_instance(instance_name)
         else:
-            # Anonymous: atomically check-and-claim the toolkit slot
+            # Anonymous: atomically check-and-claim the default slot
+            key = cls._qualified_name(toolkit, backend)
             with _lock:
                 cache = _active_cache()
-                if toolkit not in cache:
-                    inst = cls(toolkit, env_overrides=env_overrides)
-                    cache[toolkit] = inst
+                if key not in cache:
+                    inst = cls(toolkit, backend=backend, env_overrides=env_overrides)
+                    cache[key] = inst
                     if not hasattr(inst, "_cache_keys"):
                         inst._cache_keys = set()
-                    inst._cache_keys.add(toolkit)
+                    inst._cache_keys.add(key)
                     owns_slot = True
                 else:
                     owns_slot = False
@@ -807,7 +839,7 @@ class ToolInstance:
                 try:
                     yield inst
                 finally:
-                    cls.shutdown_instance(toolkit)
+                    cls.shutdown_instance(key)
             else:
                 # Slot taken: don't cache (user must pass instance=)
                 logger.warning(
@@ -819,9 +851,9 @@ class ToolInstance:
                     "to give it a unique cache key. It runs a separate worker, "
                     "so unless GPU sharing is enabled it evicts the cached "
                     "instance's worker from a GPU they both want.",
-                    toolkit,
+                    key,
                 )
-                inst = cls(toolkit, env_overrides=env_overrides)
+                inst = cls(toolkit, backend=backend, env_overrides=env_overrides)
                 try:
                     yield inst
                 finally:
@@ -880,11 +912,29 @@ class ToolInstance:
             _persist_mode.reset(token)
 
     @classmethod
+    def _check_instance_matches(cls, instance: "ToolInstance", toolkit: str, backend: str) -> None:
+        """Raise unless ``instance`` runs ``toolkit``'s worker for ``backend``.
+
+        Raises:
+            ValueError: If ``instance`` runs another toolkit, or another backend's worker.
+        """
+        if instance.toolkit != toolkit:
+            raise ValueError(
+                f"ToolInstance toolkit mismatch: instance.toolkit={instance.toolkit!r} != outer toolkit={toolkit!r}"
+            )
+        if instance.backend != cls._env_backend(toolkit, backend):
+            raise ValueError(
+                f"ToolInstance backend mismatch: instance.backend={instance.backend!r} runs a different worker "
+                f"than backend={backend!r}; create the instance with backend={backend!r}"
+            )
+
+    @classmethod
     @contextmanager
     def _auto_persist_scope(
         cls,
         toolkit: str,
         *,
+        backend: str = REFERENCE,
         instance: "ToolInstance | None" = None,
     ) -> Generator[None, None, None]:
         """Internal: seed a thread-local overlay so preprocess + dispatch share one worker.
@@ -893,26 +943,25 @@ class ToolInstance:
         or an explicit ``instance=`` is passed. Inner same-toolkit dispatches
         find the seeded instance via ``dispatch`` Path 2 and reuse it.
 
-        No-op (nesting-safe) if *toolkit* is already visible via the overlay
-        or the shared cache. A caller-provided *instance* is seeded but not
-        shut down on exit (caller owns it); a fresh instance is created and
-        shut down on exit.
+        No-op (nesting-safe) if the instance for *toolkit* on *backend* is
+        already visible via the overlay or the shared cache. A caller-provided
+        *instance* is seeded but not shut down on exit (caller owns it); a fresh
+        instance is created and shut down on exit.
 
         Raises:
-            ValueError: If ``instance.toolkit`` does not match *toolkit*.
+            ValueError: If ``instance`` runs another toolkit, or another backend's worker.
         """
         toolkit = cls._normalize_toolkit(toolkit)
-        if instance is not None and instance.toolkit != toolkit:
-            raise ValueError(
-                f"ToolInstance toolkit mismatch: instance.toolkit={instance.toolkit!r} != outer toolkit={toolkit!r}"
-            )
-        if _lookup_instance(toolkit) is not None:
+        if instance is not None:
+            cls._check_instance_matches(instance, toolkit, backend)
+        key = cls._qualified_name(toolkit, backend)
+        if _lookup_instance(key) is not None:
             yield
             return
 
-        scoped_inst = instance if instance is not None else cls(toolkit)
+        scoped_inst = instance if instance is not None else cls(toolkit, backend=backend)
         overlay = _auto_persist_overlay.get() or {}
-        token = _auto_persist_overlay.set({**overlay, toolkit: scoped_inst})
+        token = _auto_persist_overlay.set({**overlay, key: scoped_inst})
         try:
             yield
         finally:
@@ -923,8 +972,8 @@ class ToolInstance:
                         cache = _active_cache()
                         if not hasattr(scoped_inst, "_cache_keys"):
                             scoped_inst._cache_keys = set()
-                        if cache.setdefault(toolkit, scoped_inst) is scoped_inst:
-                            scoped_inst._cache_keys.add(toolkit)
+                        if cache.setdefault(key, scoped_inst) is scoped_inst:
+                            scoped_inst._cache_keys.add(key)
                         else:
                             # Slot already claimed (e.g. a concurrent call) — drop ours.
                             scoped_inst.shutdown()
@@ -934,13 +983,16 @@ class ToolInstance:
     # ------------------------------------------------------------------
     # Init
     # ------------------------------------------------------------------
-    def __init__(self, toolkit: str, *, env_overrides: dict[str, str] | None = None) -> None:
+    def __init__(self, toolkit: str, *, backend: str = REFERENCE, env_overrides: dict[str, str] | None = None) -> None:
         """Initialize ToolInstance.
 
         Args:
             toolkit (str): Either a toolkit (folder name like ``"pyrosetta"``)
                 or a registered tool_key (``"pyrosetta-energy"``). Tool keys are
                 auto-normalized to their toolkit via the registry.
+            backend (str): Backend whose worker this instance runs. A backend
+                without its own ``standalone_<backend>/`` folder runs the
+                reference worker, so the instance is the reference instance.
             env_overrides (dict[str, str] | None): Per-instance env vars
                 forwarded to the worker subprocess on spawn (final layer,
                 wins over every other source). Used by ToolPool's CPU
@@ -949,12 +1001,15 @@ class ToolInstance:
         # Accept either a toolkit or a tool_key for ergonomic flexibility.
         toolkit = self._normalize_toolkit(toolkit)
         self.toolkit = self._validate_toolkit(toolkit)
+        # The backend whose folder this instance runs, and the name it is cached and recorded under.
+        self.backend = self._env_backend(toolkit, self._resolve_backend_name(toolkit, backend))
+        self.qualified_name = self._qualified_name(toolkit, self.backend)
         self.device = "cpu"
 
         env_root = self._get_tool_envs_root()
         env_root.mkdir(parents=True, exist_ok=True)
 
-        env_def_dir, env_name = self._resolve_env_def(toolkit)
+        env_def_dir, env_name = self._resolve_env_def(toolkit, self.backend)
         self.env_name = env_name
         self.env_path = env_root / f"{env_name}_env"
         if len(str(self.env_path)) > MAX_ENV_PREFIX_LEN:
@@ -964,7 +1019,7 @@ class ToolInstance:
                 f"binaries. Set PROTO_HOME to a shorter path."
             )
         self.setup_script = env_def_dir / "setup.sh"
-        self.script_path = self._find_script(toolkit)
+        self.script_path = self._find_script(toolkit, self.backend)
         self._tool_env_vars = _parse_env_vars_file(env_def_dir / "env_vars.txt")
         self._env_overrides = env_overrides
 
@@ -1003,8 +1058,8 @@ class ToolInstance:
         if getattr(self, "_env_ready", False):
             return
         self._check_platform()
-        if self.toolkit in self._build_failures:
-            tail = self._build_failures[self.toolkit]
+        if self.qualified_name in self._build_failures:
+            tail = self._build_failures[self.qualified_name]
             sentinel = self._parse_asset_sentinel(tail)
             if sentinel is not None:
                 toolkit, asset_kind = sentinel
@@ -1023,8 +1078,8 @@ class ToolInstance:
                 self._env_build_locks[self.env_name] = threading.Lock()
         with self._env_build_locks[self.env_name], self._env_build_process_lock():
             # Another thread may have recorded a failure before this one acquired the lock.
-            if self.toolkit in self._build_failures:
-                tail = self._build_failures[self.toolkit]
+            if self.qualified_name in self._build_failures:
+                tail = self._build_failures[self.qualified_name]
                 sentinel = self._parse_asset_sentinel(tail)
                 if sentinel is not None:
                     toolkit, asset_kind = sentinel
@@ -1101,8 +1156,8 @@ class ToolInstance:
                     # Recording a failure makes every later call in this process fail without retrying, which
                     # is right for a build that will fail the same way again. A transient OS error says
                     # nothing about this toolkit, so it is raised without being remembered.
-                    if self.toolkit not in self._build_failures and not _is_transient_os_error(exc):
-                        self._build_failures[self.toolkit] = str(exc)
+                    if self.qualified_name not in self._build_failures and not _is_transient_os_error(exc):
+                        self._build_failures[self.qualified_name] = str(exc)
                     raise
             # Under the build lock, so a rebuild can't replace the env mid-read and processes starting together warm
             # it once: the rest find it cached.
@@ -1110,7 +1165,7 @@ class ToolInstance:
         self._env_ready = True
 
     def _check_platform(self) -> None:
-        """Note once per toolkit that its env is not verified on this platform, or raise in strict mode.
+        """Note once per toolkit and backend that the env is not verified on this platform, or raise in strict mode.
 
         A platform its ``platforms.yaml`` marks incompatible warns; an untested one logs at INFO.
 
@@ -1119,14 +1174,17 @@ class ToolInstance:
                 verified on this platform.
         """
         strict = strict_platforms()
-        if not strict and self.toolkit in self._platform_warned:
+        if not strict and self.qualified_name in self._platform_warned:
             return
-        platforms_dir = toolkit_platforms_dir(self.toolkit, REFERENCE)
-        if platforms_dir is None or (warning := unverified_platform_warning(self.toolkit, platforms_dir)) is None:
+        platforms_dir = toolkit_platforms_dir(self.toolkit, self.backend)
+        if (
+            platforms_dir is None
+            or (warning := unverified_platform_warning(self.qualified_name, platforms_dir)) is None
+        ):
             return
         if strict:
             raise warning
-        self._platform_warned.add(self.toolkit)
+        self._platform_warned.add(self.qualified_name)
         if incompatible_here(platforms_dir):
             warnings.warn(warning, stacklevel=3)
         else:
@@ -1255,8 +1313,8 @@ class ToolInstance:
         """Return the name of this instance's DeviceManager allocation, fixing it on first use.
 
         An instance owns at most one worker process, so it gets a dedicated allocation record: its
-        cache key when it has one, otherwise a unique ``<toolkit>#<n>``. Falling back to the
-        toolkit name would let an uncached instance (a nested ``persist_tool``, a direct
+        cache key when it has one, otherwise a unique ``<qualified name>#<n>``. Falling back to the
+        qualified name would let an uncached instance (a nested ``persist_tool``, a direct
         ``ToolInstance(toolkit)``) share a cached instance's record. DeviceManager would then
         record one worker even though two workers use the GPU, so it would skip eviction.
         On an ``Exclusive_Process`` GPU, the second worker would fail to create a CUDA context. The name never changes once
@@ -1268,7 +1326,9 @@ class ToolInstance:
         """
         if self._dm_name is None:
             self._dm_name = (
-                next(iter(self._cache_keys)) if self._cache_keys else f"{self.toolkit}#{next(_uncached_allocation_ids)}"
+                next(iter(self._cache_keys))
+                if self._cache_keys
+                else f"{self.qualified_name}#{next(_uncached_allocation_ids)}"
             )
         return self._dm_name
 
@@ -2627,13 +2687,136 @@ class ToolInstance:
         return Path(__file__).parent.parent / "shared_envs"
 
     @classmethod
-    def _standalone_override_dir(cls, toolkit: str) -> Path | None:
-        """Return a user override standalone dir from ``PROTO_<TOOLKIT>_STANDALONE_DIR``.
+    def _resolve_backend_name(cls, toolkit: str, backend: str) -> str:
+        """Return the backend ``backend`` names for ``toolkit``: itself, or the backend it is an alias of.
 
-        The variable lets a user replace a tool's packaged ``standalone/`` env
-        definition with an editable copy (see ``proto-tools
-        eject-standalone``), e.g. to patch ``setup.sh`` for a specific cluster or
-        project. Returns ``None`` when the variable is unset.
+        Args:
+            toolkit (str): The toolkit's directory name.
+            backend (str): A backend name or alias.
+
+        Returns:
+            str: The backend's name.
+
+        Raises:
+            ValueError: If ``toolkit`` implements no backend of that name or alias.
+        """
+        if backend == REFERENCE:
+            return REFERENCE
+        # Listing the toolkit's backends registers them, and their aliases with them
+        valid = cls._toolkit_backends(toolkit)
+        if (canonical := canonical_backend(backend)) not in valid:
+            raise ValueError(f"{toolkit}: {invalid_backend_reason(backend, valid)}")
+        return canonical
+
+    @classmethod
+    def _toolkit_backends(cls, toolkit: str) -> list[str]:
+        """Return the backends any of ``toolkit``'s tools implements, ``reference`` first.
+
+        A toolkit's tools, and the backends they import, register when its package is imported, so a
+        toolkit with no registered tool yet is imported first.
+        """
+        from proto_tools.tools.tool_registry import ToolRegistry
+
+        tool_dir = cls._find_tool_dir(cls._validate_toolkit(toolkit))
+        assert tool_dir is not None
+        tool_dir = tool_dir.resolve()
+
+        def implemented() -> set[str]:
+            return {
+                backend
+                for spec in ToolRegistry.list_all()
+                if spec.toolkit_dir.resolve() == tool_dir
+                for backend in getattr(spec.config_model, "supported_backend_devices", ())
+            }
+
+        names = implemented()
+        package_root = Path(__file__).resolve().parent.parent.parent
+        if not names and tool_dir.is_relative_to(package_root):
+            importlib.import_module(".".join(tool_dir.relative_to(package_root).parts))
+            names = implemented()
+        return [name for name in backend_names() if name in names | {REFERENCE}]
+
+    @classmethod
+    def _env_backend(cls, toolkit: str, backend: str) -> str:
+        """Return the backend whose folder ``toolkit`` runs ``backend`` from.
+
+        That is ``backend`` itself when the toolkit has a ``standalone_<backend>/`` folder, and
+        ``reference`` otherwise, since a backend without a folder runs the reference worker and env.
+
+        Args:
+            toolkit (str): The toolkit's directory name.
+            backend (str): Backend name.
+
+        Returns:
+            str: ``backend`` or ``reference``.
+        """
+        if backend == REFERENCE:
+            return REFERENCE
+        tool_dir = cls._find_tool_dir(toolkit)
+        return backend if tool_dir is not None and (tool_dir / standalone_dir_name(backend)).is_dir() else REFERENCE
+
+    @classmethod
+    def _qualified_name(cls, toolkit: str, backend: str = REFERENCE) -> str:
+        """Return the name of ``toolkit``'s instance for ``backend``.
+
+        It is the toolkit, plus ``__<backend>`` when the backend has its own folder (see
+        ``_env_backend``). It is the instance's default cache key, its own env's name, and the stem
+        of its override variable. The double underscore cannot collide with an underscore inside a
+        toolkit or backend name, since backend names never contain one.
+
+        Args:
+            toolkit (str): The toolkit's directory name.
+            backend (str): Backend name.
+
+        Returns:
+            str: ``<toolkit>`` or ``<toolkit>__<backend>``.
+        """
+        env_backend = cls._env_backend(toolkit, backend)
+        return toolkit if env_backend == REFERENCE else f"{toolkit}__{env_backend}"
+
+    @classmethod
+    def _standalone_override_var(cls, toolkit: str, backend: str = REFERENCE) -> str:
+        """Return the variable that overrides ``toolkit``'s folder for ``backend``.
+
+        Args:
+            toolkit (str): The toolkit's directory name.
+            backend (str): Backend name.
+
+        Returns:
+            str: ``PROTO_<TOOLKIT>_STANDALONE_DIR``, or ``PROTO_<TOOLKIT>__<BACKEND>_STANDALONE_DIR`` for
+                a backend with its own folder.
+        """
+        # toolkit is the underscored folder name here, but sanitize hyphens
+        # defensively so the result is always a valid shell variable name.
+        return f"PROTO_{cls._qualified_name(toolkit, backend).upper().replace('-', '_')}_STANDALONE_DIR"
+
+    @classmethod
+    def _eject_command(cls, toolkit: str, backend: str = REFERENCE) -> str:
+        """Return the ``proto-tools eject-standalone`` command that copies ``toolkit``'s folder for ``backend``.
+
+        Args:
+            toolkit (str): The toolkit's directory name.
+            backend (str): Backend name.
+
+        Returns:
+            str: The command line.
+        """
+        env_backend = cls._env_backend(toolkit, backend)
+        flag = "" if env_backend == REFERENCE else f" --backend {env_backend}"
+        return f"proto-tools eject-standalone {toolkit}{flag}"
+
+    @classmethod
+    def _standalone_override_dir(cls, toolkit: str, backend: str = REFERENCE) -> Path | None:
+        """Return a user override folder from the variable ``_standalone_override_var`` names.
+
+        The variable lets a user replace a backend's packaged env definition
+        (``standalone/`` or ``standalone_<backend>/``) with an editable copy (see
+        ``proto-tools eject-standalone``), e.g. to patch ``setup.sh`` for a
+        specific cluster or project. Returns ``None`` when the variable is unset.
+
+        Args:
+            toolkit (str): The toolkit's directory name.
+            backend (str): Backend name.
 
         Raises:
             ValueError: If the variable is set but the path is not an existing
@@ -2641,24 +2824,23 @@ class ToolInstance:
                 ``python_version.txt``). The message names the variable, the
                 resolved path, and how to produce a valid directory.
         """
-        # toolkit is the underscored folder name here, but sanitize hyphens
-        # defensively so the result is always a valid shell variable name.
-        var = f"PROTO_{toolkit.upper().replace('-', '_')}_STANDALONE_DIR"
+        var = cls._standalone_override_var(toolkit, backend)
         raw = os.environ.get(var)
         if not raw:
             return None
+        eject = cls._eject_command(toolkit, backend)
         path = Path(raw).expanduser()
         if not path.is_dir():
             raise ValueError(
                 f"{var}={raw!r} is set but no directory exists there. Create one with "
-                f"`proto-tools eject-standalone {toolkit}` and point {var} at it, or unset {var}."
+                f"`{eject}` and point {var} at it, or unset {var}."
             )
         missing = [f for f in ("setup.sh", "python_version.txt") if not (path / f).is_file()]
         if missing:
             raise ValueError(
                 f"{var} points to {path}, but a standalone override directory must contain "
                 f"setup.sh and python_version.txt (missing: {missing}). "
-                f"`proto-tools eject-standalone {toolkit}` produces a valid starting point."
+                f"`{eject}` produces a valid starting point."
             )
         # Report implementation files left by older ejects because editing them has no effect.
         stray = [f for f in ("run.py", "inference.py") if (path / f).is_file()]
@@ -2674,23 +2856,28 @@ class ToolInstance:
         return path.resolve()
 
     @classmethod
-    def _resolve_env_def(cls, toolkit: str) -> tuple[Path, str]:
-        """Resolve a tool's environment-definition directory and env name.
+    def _resolve_env_def(cls, toolkit: str, backend: str = REFERENCE) -> tuple[Path, str]:
+        """Resolve a backend's environment-definition directory and env name.
 
-        Honors a ``PROTO_<TOOLKIT>_STANDALONE_DIR`` override when set (validated by
+        Honors the backend's override variable when set (validated by
         ``_standalone_override_dir``); the override builds under an isolated env
-        name so it never clobbers the packaged env and per-project overrides do
-        not collide on disk. Otherwise delegates to ``_packaged_env_def``.
+        name, ``<qualified name>__override_<digest>``, so it never clobbers the
+        packaged env and per-project overrides do not collide on disk. Otherwise
+        delegates to ``_packaged_env_def``.
+
+        Args:
+            toolkit (str): The toolkit's directory name.
+            backend (str): Backend name.
 
         Returns:
             tuple[Path, str]: ``(env_def_dir, env_name)``. ``env_path`` is
                 ``env_root / f"{env_name}_env"``.
         """
-        override = cls._standalone_override_dir(toolkit)
+        override = cls._standalone_override_dir(toolkit, backend)
         if override is not None:
             digest = hashlib.sha256(str(override).encode()).hexdigest()[:8]
-            return override, f"{toolkit}__override_{digest}"
-        return cls._packaged_env_def(toolkit)
+            return override, f"{cls._qualified_name(toolkit, backend)}__override_{digest}"
+        return cls._packaged_env_def(toolkit, backend)
 
     # The only Python an override may carry: env config, not tool implementation.
     _EJECTABLE_PY = frozenset({"binary_config.py"})
@@ -2716,56 +2903,69 @@ class ToolInstance:
         return skipped
 
     @classmethod
-    def eject_standalone(cls, toolkit: str, dest_root: Path) -> Path:
-        """Copy a tool's packaged standalone env-def dir to ``dest_root/<toolkit>/``.
+    def eject_standalone(cls, toolkit: str, dest_root: Path, backend: str = REFERENCE) -> Path:
+        """Copy a backend's packaged env-def dir to ``dest_root/<qualified name>/``.
 
-        Gives the user an editable, working-directory copy of the files the tool's
-        environment is *built* from (``setup.sh``, ``python_version.txt``,
+        Gives the user an editable, working-directory copy of the files the
+        backend's environment is *built* from (``setup.sh``, ``python_version.txt``,
         ``requirements.txt``, ``env_vars.txt``, ``binary_config.py``, ...), as the
-        starting point for a ``PROTO_<TOOLKIT>_STANDALONE_DIR`` override. Always copies
-        the *packaged* definition (resolving shared envs and ``toolkit:`` references),
-        ignoring any active override.
+        starting point for an override (see ``_standalone_override_var``). Always
+        copies the *packaged* definition (resolving shared envs and ``toolkit:``
+        references), ignoring any active override.
 
         The override changes only the environment definition. Exclude tool
         implementation files such as ``run.py``, ``inference.py``, and their
         imports because editing copied versions would have no effect.
 
+        Args:
+            toolkit (str): Toolkit or tool identifier.
+            dest_root (Path): Directory the copy is placed in.
+            backend (str): Backend whose folder to copy.
+
         Returns:
-            Path: The destination directory (``dest_root/<toolkit>``).
+            Path: The destination directory (``dest_root/<qualified name>``).
 
         Raises:
             ValueError: If the toolkit is unknown.
             FileExistsError: If the destination already exists.
         """
         toolkit = cls._validate_toolkit(cls._normalize_toolkit(toolkit))
-        src, _ = cls._packaged_env_def(toolkit, follow_overrides=False)
-        dest = (Path(dest_root) / toolkit).resolve()
+        backend = cls._resolve_backend_name(cls._normalize_toolkit(toolkit), backend)
+        src, _ = cls._packaged_env_def(toolkit, backend, follow_overrides=False)
+        dest = (Path(dest_root) / cls._qualified_name(toolkit, backend)).resolve()
         if dest.exists():
             raise FileExistsError(f"{dest} already exists; remove it or pass a different --dir.")
         shutil.copytree(src, dest, ignore=cls._eject_ignore)
-        # A shared env def holds no platforms.yaml; keep the toolkit's own so the override stays verified
+        # A shared env def holds no platforms.yaml; keep the backend folder's own so the override stays verified
         tool_dir = cls._find_tool_dir(toolkit)
-        platforms = None if tool_dir is None else tool_dir / "standalone" / PLATFORMS_FILE
+        folder = standalone_dir_name(cls._env_backend(toolkit, backend))
+        platforms = None if tool_dir is None else tool_dir / folder / PLATFORMS_FILE
         if platforms is not None and platforms.is_file() and not (dest / PLATFORMS_FILE).exists():
             shutil.copy2(platforms, dest / PLATFORMS_FILE)
         return dest
 
     @classmethod
-    def _packaged_env_def(cls, toolkit: str, *, follow_overrides: bool = True) -> tuple[Path, str]:
-        """Resolve the environment-definition directory and env name a toolkit ships with.
+    def _packaged_env_def(
+        cls, toolkit: str, backend: str = REFERENCE, *, follow_overrides: bool = True
+    ) -> tuple[Path, str]:
+        """Resolve the environment-definition directory and env name a toolkit ships with for a backend.
 
-        If the tool's standalone dir contains ``shared_env.txt``, the env def
-        comes from ``shared_envs/<name>/`` and the env name is ``<name>``;
-        multiple tools opting into the same shared env will share one physical
-        env on disk (see ``_shared_env_def`` for an out-of-tree toolkit's shared
-        envs and ``toolkit:`` references). Otherwise the env def is the tool's
-        ``standalone/`` directory and the env name is the tool's directory name,
-        with an ``__ext_{digest}`` suffix for an out-of-tree toolkit (see
-        ``_external_package``). The toolkit's ``PROTO_<TOOLKIT>_STANDALONE_DIR``
-        override is never consulted here.
+        The backend's folder is ``standalone/`` for ``reference`` and
+        ``standalone_<backend>/`` for a backend that has one; any other backend
+        uses ``standalone/`` (see ``_env_backend``). If the folder contains
+        ``shared_env.txt``, the env def comes from ``shared_envs/<name>/`` and the
+        env name is ``<name>``, whichever folder names it; multiple folders opting
+        into the same shared env share one physical env on disk (see
+        ``_shared_env_def`` for an out-of-tree toolkit's shared envs and
+        ``toolkit:`` references). Otherwise the env def is the folder itself and
+        the env name is the qualified name (see ``_qualified_name``), with an
+        ``__ext_{digest}`` suffix for an out-of-tree toolkit (see
+        ``_external_package``). The backend's override variable is never
+        consulted here.
 
         Args:
             toolkit (str): The tool's directory name (e.g. ``"esm3"``).
+            backend (str): Backend name.
             follow_overrides (bool): Whether a ``toolkit:<name>`` reference resolves to the env
                 ``<name>`` runs in, honoring its override, rather than the env ``<name>`` ships with.
 
@@ -2785,7 +2985,7 @@ class ToolInstance:
         if tool_dir is None:
             raise ValueError(f"Unknown tool {toolkit!r}; valid: {sorted(cls._get_tool_dirs())}")
 
-        standalone_dir = tool_dir / "standalone"
+        standalone_dir = tool_dir / standalone_dir_name(cls._env_backend(toolkit, backend))
         marker = standalone_dir / "shared_env.txt"
         local_setup = standalone_dir / "setup.sh"
 
@@ -2810,8 +3010,9 @@ class ToolInstance:
 
         if not local_setup.is_file():
             raise ValueError(f"No setup.sh found for tool {toolkit!r} (looked in {standalone_dir})")
+        name = cls._qualified_name(toolkit, backend)
         package = cls._external_package(toolkit, tool_dir)
-        return standalone_dir, toolkit if package is None else f"{toolkit}{cls._external_suffix(package)}"
+        return standalone_dir, name if package is None else f"{name}{cls._external_suffix(package)}"
 
     @classmethod
     def _shared_env_def(
@@ -2938,11 +3139,11 @@ class ToolInstance:
         return f"__ext_{hashlib.sha256(str(owner).encode()).hexdigest()[:8]}"
 
     @classmethod
-    def _find_script(cls, toolkit: str) -> Path:
-        """Find the main standalone script (inference.py or run.py)."""
+    def _find_script(cls, toolkit: str, backend: str = REFERENCE) -> Path:
+        """Find a backend's worker script (inference.py or run.py) in its folder (see ``_env_backend``)."""
         tool_dir = cls._find_tool_dir(toolkit)
         if tool_dir is not None:
-            standalone_dir = tool_dir / "standalone"
+            standalone_dir = tool_dir / standalone_dir_name(cls._env_backend(toolkit, backend))
             # Prefer inference.py, then run.py
             for name in ("inference.py", "run.py"):
                 candidate = standalone_dir / name
@@ -3078,13 +3279,13 @@ class ToolInstance:
 
     def _fix_env_hint(self) -> str:
         """Guidance appended to env-build failures, pointing at the ``fix-env`` skill."""
-        var = f"PROTO_{self.toolkit.upper().replace('-', '_')}_STANDALONE_DIR"
+        var = self._standalone_override_var(self.toolkit, self.backend)
         return (
-            f"\n\nThis is an environment-build failure: {self.toolkit}'s standalone setup "
+            f"\n\nThis is an environment-build failure: {self.qualified_name}'s standalone setup "
             "(setup.sh, etc.) is fully editable to match any hardware/software. "
             "Use the proto-tools `fix-env` skill — eject, patch, and iterate until it builds:\n"
-            f"  proto-tools eject-standalone {self.toolkit}\n"
-            f'  export {var}="$PWD/proto_standalone/{self.toolkit}"\n'
+            f"  {self._eject_command(self.toolkit, self.backend)}\n"
+            f'  export {var}="$PWD/proto_standalone/{self.qualified_name}"\n'
             "  # re-run with PROTO_ENV_VERBOSE=1, edit setup.sh, re-run."
         )
 
@@ -3289,7 +3490,7 @@ class ToolInstance:
             shutil.copy2(self.env_path / "setup.log", previous / restored_log.name)
             log_line = [f"Last failed log: {restored_log}"]
         # The last line of the build's output usually names the error
-        detail = self._build_failures.get(self.toolkit) or str(exc)
+        detail = self._build_failures.get(self.qualified_name) or str(exc)
         error = next((line.strip() for line in reversed(detail.splitlines()) if line.strip()), type(exc).__name__)
         status_file = previous / "STATUS.txt"
         kept = [line for line in status_file.read_text().splitlines() if not line.startswith("Last failed ")]
@@ -3316,7 +3517,7 @@ class ToolInstance:
         env on PATH, and writes STATUS.txt to record success or failure.
         """
         status_file = self.env_path / "STATUS.txt"
-        if (platforms_dir := toolkit_platforms_dir(self.toolkit, REFERENCE)) and (note := build_note(platforms_dir)):
+        if (platforms_dir := toolkit_platforms_dir(self.toolkit, self.backend)) and (note := build_note(platforms_dir)):
             logger.warning("Building %s's environment: %s", self.toolkit, note)
 
         # Ensure micromamba is available
@@ -3357,7 +3558,7 @@ class ToolInstance:
                 e.returncode,
                 detail,
             )
-            self._build_failures[self.toolkit] = detail
+            self._build_failures[self.qualified_name] = detail
             raise RuntimeError(
                 f"{self.toolkit}: micromamba create failed (exit {e.returncode}): "
                 f"{detail or '<no output>'}{self._fix_env_hint()}"
@@ -3369,7 +3570,7 @@ class ToolInstance:
             subprocess.run(["chmod", "+x", str(self.setup_script)], check=True, capture_output=True)
         except subprocess.CalledProcessError as e:
             detail = self._called_process_detail(e)
-            self._build_failures[self.toolkit] = detail
+            self._build_failures[self.qualified_name] = detail
             raise RuntimeError(
                 f"{self.toolkit}: failed to chmod +x {self.setup_script} (exit {e.returncode}): "
                 f"{detail or '<no output>'}{self._fix_env_hint()}"
@@ -3425,7 +3626,7 @@ class ToolInstance:
             cwd=self.setup_script.parent,
             env=env,
             log_path=self.env_path / "setup.log",
-            toolkit=self.toolkit,
+            toolkit=self.qualified_name,
         )
 
         if returncode == 0:
@@ -3454,7 +3655,7 @@ class ToolInstance:
                 f"Timestamp: {datetime.datetime.now()}\n\n"
                 f"OUTPUT:\n{combined_output or ''}\n"
             )
-            self._build_failures[self.toolkit] = tail
+            self._build_failures[self.qualified_name] = tail
 
             # Asset-not-provisioned signalled by the setup.sh sentinel:
             # raise the typed exception so the test layer converts it to a skip

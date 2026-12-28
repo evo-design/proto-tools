@@ -23,6 +23,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from proto_tools.backends import REFERENCE
 from proto_tools.mcp import tools as impl
 from proto_tools.mcp.device import DeviceUnavailableError, resolve_device
 from proto_tools.tools.tool_registry import ToolRegistry, ToolSpec
@@ -459,10 +460,11 @@ def _cmd_agent_context(_args: argparse.Namespace) -> int:
 
 def _cmd_eject_standalone(args: argparse.Namespace) -> int:
     """Copy a tool's standalone env-def dir into the working tree for overriding."""
-    dest = ToolInstance.eject_standalone(args.tool, Path(args.dir))
-    # dest.name is the normalized toolkit (folder name), which may differ from
-    # args.tool (e.g. a tool key); the override var is keyed on the folder name.
-    var = f"PROTO_{dest.name.upper().replace('-', '_')}_STANDALONE_DIR"
+    # The override var is keyed on the folder name, which may differ from args.tool (e.g. a tool key).
+    toolkit = ToolInstance._normalize_toolkit(args.tool)
+    backend = ToolInstance._resolve_backend_name(toolkit, args.backend)
+    dest = ToolInstance.eject_standalone(toolkit, Path(args.dir), backend)
+    var = ToolInstance._standalone_override_var(toolkit, backend)
     print(f"Copied {dest.name} standalone env definition to {dest}")
     print("Edit setup.sh (and the other files) there, then point proto-tools at it:")
     print(f"  export {var}={dest}")
@@ -729,6 +731,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--dir",
         default="./proto_standalone",
         help="Destination root; the copy lands in <dir>/<toolkit>/ (default: ./proto_standalone).",
+    )
+    p_eject.add_argument(
+        "--backend",
+        default=REFERENCE,
+        help="Backend whose folder to copy; a backend with its own folder lands in <dir>/<toolkit>__<backend>/.",
     )
     p_eject.set_defaults(func=_cmd_eject_standalone)
 

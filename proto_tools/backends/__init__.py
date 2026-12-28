@@ -13,7 +13,8 @@ See ``notes/backends.md``.
 from __future__ import annotations
 
 import platform
-from collections.abc import Callable, Mapping
+import re
+from collections.abc import Callable, Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import Any, TypeAlias
@@ -42,11 +43,15 @@ __all__ = [
     "IncompatibleDeviceError",
     "NoCompatibleBackendError",
     "NoVisibleDeviceError",
+    "backend_choices",
     "backend_names",
+    "canonical_backend",
     "find_backend_error",
     "get_backend",
+    "invalid_backend_reason",
     "platform_key",
     "register_backend",
+    "standalone_dir_name",
 ]
 
 REFERENCE = "reference"
@@ -106,6 +111,8 @@ class BackendSpec:
             backend on a local device string such as ``"cuda:0"``, or None when it can.
         preferred_on (frozenset[str]): Platform keys (see :func:`platform_key`) where an
             unspecified backend resolves to this one ahead of ``reference``.
+        aliases (frozenset[str]): Other names accepted for the backend wherever a backend is named,
+            e.g. ``colabfold-metal`` for ``colabfold_metal``. Each names this backend everywhere.
     """
 
     name: str
@@ -113,9 +120,14 @@ class BackendSpec:
     description: str
     hardware_reason: Callable[[str], str | None] = _runs_anywhere
     preferred_on: frozenset[str] = field(default_factory=frozenset)
+    aliases: frozenset[str] = field(default_factory=frozenset)
 
 
 _BACKENDS: dict[str, BackendSpec] = {}
+# Each alias, with the backend it names
+_ALIASES: dict[str, str] = {}
+# An alias is typed, never used in a path, so it may hold hyphens and dots
+_ALIAS_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
 
 
 def register_backend(spec: BackendSpec) -> None:
@@ -128,19 +140,33 @@ def register_backend(spec: BackendSpec) -> None:
     imported again. Callables compare by where they are defined.
 
     Raises:
-        ValueError: If a different backend of that name is already registered, or the name is not a
-            lowercase identifier usable in a directory or environment variable name.
+        ValueError: If a different backend of that name is already registered, the name is not a
+            lowercase identifier usable in a directory or environment variable name, or the name or
+            an alias is already a backend's name or alias.
     """
     if (registered := _BACKENDS.get(spec.name)) is not None:
         if _identity(registered) == _identity(spec):
             return
         raise ValueError(f"Backend {spec.name!r} is already registered")
-    if not spec.name.isidentifier() or spec.name != spec.name.lower() or spec.name == "helpers":
+    if not spec.name.isidentifier() or spec.name != spec.name.lower() or spec.name == "helpers" or "__" in spec.name:
         raise ValueError(
             f"Backend name {spec.name!r} must be a lowercase identifier other than 'helpers' "
-            "(standalone_helpers/ is the published helper package)"
+            "(standalone_helpers/ is the published helper package), without '__' (it separates the "
+            "backend from the toolkit in environment names)"
         )
+    if spec.name in _ALIASES:
+        raise ValueError(f"Backend name {spec.name!r} is already the alias of backend {_ALIASES[spec.name]!r}")
+    for alias in spec.aliases:
+        if not _ALIAS_RE.fullmatch(alias):
+            raise ValueError(f"Alias {alias!r} of backend {spec.name!r} must be lowercase, without spaces")
+        if alias == spec.name or alias in _BACKENDS:
+            raise ValueError(f"Alias {alias!r} of backend {spec.name!r} is already a backend")
+        if alias in _ALIASES:
+            raise ValueError(
+                f"Alias {alias!r} of backend {spec.name!r} is already the alias of backend {_ALIASES[alias]!r}"
+            )
     _BACKENDS[spec.name] = spec
+    _ALIASES.update(dict.fromkeys(spec.aliases, spec.name))
 
 
 def _identity(spec: BackendSpec) -> tuple[Any, ...]:
@@ -166,6 +192,55 @@ def get_backend(name: str) -> BackendSpec:
         raise ValueError(f"Unknown backend {name!r}; registered: {sorted(_BACKENDS)}") from None
 
 
+def canonical_backend(name: str) -> str:
+    """Return the backend ``name`` refers to: the backend it is an alias of, or else ``name`` itself.
+
+    Args:
+        name (str): A backend name or alias.
+
+    Returns:
+        str: The backend's name.
+    """
+    return _ALIASES.get(name, name)
+
+
+def backend_choices(backends: Iterable[str]) -> list[str]:
+    """Return ``backends``, then their aliases: every name a caller may pass for one of them.
+
+    Args:
+        backends (Iterable[str]): Backend names.
+
+    Returns:
+        list[str]: The names, then the aliases of each in turn, sorted per backend.
+    """
+    names = list(backends)
+    return names + [alias for name in names for alias in sorted(_aliases_of(name))]
+
+
+def invalid_backend_reason(name: str, valid: Iterable[str]) -> str:
+    """Return the reason a call naming ``name`` is refused when only ``valid`` backends are accepted.
+
+    Args:
+        name (str): The name the caller passed.
+        valid (Iterable[str]): The backends accepted there, in the order to list them.
+
+    Returns:
+        str: For example ``"invalid backend 'mock_metla'; valid backends: reference, mock_metal
+            (aliases: mock-metal)"``.
+    """
+    listed = []
+    for backend in valid:
+        aliases = sorted(_aliases_of(backend))
+        listed.append(f"{backend} (aliases: {', '.join(aliases)})" if aliases else backend)
+    return f"invalid backend {name!r}; valid backends: {', '.join(listed)}"
+
+
+def _aliases_of(backend: str) -> frozenset[str]:
+    """Return the aliases of ``backend``, none for a name no backend has."""
+    spec = _BACKENDS.get(backend)
+    return spec.aliases if spec is not None else frozenset()
+
+
 def backend_names() -> list[str]:
     """Return every registered backend name, ``reference`` first.
 
@@ -173,6 +248,18 @@ def backend_names() -> list[str]:
         list[str]: Backend names.
     """
     return [REFERENCE, *sorted(name for name in _BACKENDS if name != REFERENCE)]
+
+
+def standalone_dir_name(backend: str) -> str:
+    """Return the name of a toolkit's folder for ``backend``: ``standalone`` or ``standalone_<backend>``.
+
+    Args:
+        backend (str): Backend name.
+
+    Returns:
+        str: The folder name inside a toolkit directory.
+    """
+    return "standalone" if backend == REFERENCE else f"standalone_{backend}"
 
 
 def platform_key() -> str:

@@ -26,5 +26,6 @@ register_backend(
         description="A test stand-in for a native Metal backend.",
         hardware_reason=_apple_silicon_only,
         preferred_on=frozenset({_APPLE_SILICON}),
+        aliases=frozenset({"mock-metal"}),
     )
 )

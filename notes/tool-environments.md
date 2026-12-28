@@ -239,8 +239,8 @@ Both variables default to off, so setup output stays quiet unless a caller opts 
 
 When a tool's packaged `standalone/` setup does not work on your machine (a cluster needs a different CUDA wheel, a pinned version has to change, an install step needs patching) you can override the whole env definition without editing the installed package. This works identically whether proto-tools was installed editable (`pip install -e`) or as a regular wheel, since the override points at a directory you control rather than at the package. Use the following command and environment variable together.
 
-- `proto-tools eject-standalone <toolkit> [--dir DIR]` copies the tool's packaged env-def directory (resolving shared envs) into `DIR/<toolkit>/` (default `./proto_standalone/<toolkit>/`), giving you an editable copy of every file the env is built from (`setup.sh`, `python_version.txt`, `requirements.txt`, `env_vars.txt`, `binary_config.py`, ...). It always copies the packaged baseline, ignoring any active override.
-- `PROTO_<TOOLKIT>_STANDALONE_DIR=<path>` makes `ToolInstance._resolve_env_def` use `<path>` as the env-def dir instead of the packaged one. `<TOOLKIT>` is the toolkit's **folder name** uppercased (e.g. `esm2` → `PROTO_ESM2_STANDALONE_DIR`), not a tool registration key like `esm2-embed`. `eject-standalone` accepts either form and prints the exact variable to export. The override builds under an isolated env name (`<toolkit>__override_<hash>_env`), so it never overwrites the packaged environment and two projects pointing at different override dirs get separate envs on disk. Editing the override's files triggers the usual setup-hash rebuild. An out-of-tree toolkit's env is likewise namespaced, as `<toolkit>__ext_<hash>_env` (see `external-toolkits.md`).
+- `proto-tools eject-standalone <toolkit> [--dir DIR] [--backend BACKEND]` copies the tool's packaged env-def directory (resolving shared envs) into `DIR/<toolkit>/` (default `./proto_standalone/<toolkit>/`), or a backend folder's into `DIR/<toolkit>__<backend>/`, giving you an editable copy of every file the env is built from (`setup.sh`, `python_version.txt`, `requirements.txt`, `env_vars.txt`, `binary_config.py`, ...). It always copies the packaged baseline, ignoring any active override.
+- `PROTO_<TOOLKIT>_STANDALONE_DIR=<path>` makes `ToolInstance._resolve_env_def` use `<path>` as the env-def dir instead of the packaged one. `<TOOLKIT>` is the toolkit's **folder name** uppercased (e.g. `esm2` → `PROTO_ESM2_STANDALONE_DIR`), not a tool registration key like `esm2-embed`. `eject-standalone` accepts either form and prints the exact variable to export. The override builds under an isolated env name (`<toolkit>__override_<hash>_env`), so it never overwrites the packaged environment and two projects pointing at different override dirs get separate envs on disk. Editing the override's files triggers the usual setup-hash rebuild. A backend folder `standalone_<backend>/` takes `PROTO_<TOOLKIT>__<BACKEND>_STANDALONE_DIR` and builds as `<toolkit>__<backend>__override_<hash>_env`. An out-of-tree toolkit's env is likewise namespaced, as `<toolkit>__ext_<hash>_env` (see `external-toolkits.md`).
 
 **What the override changes.** The override changes *how the environment is built* (which wheels, which CUDA build, which install steps), never what the tool computes. `run.py`, `inference.py`, and the modules they import are not ejected and are always loaded from the installed package, so a tool's results stay attributable to the version of proto-tools that produced them. `binary_config.py` is the one Python file that is ejected, because it configures the binary install rather than the computation. If an override directory left over from an older release still contains `run.py` or `inference.py`, proto-tools logs a warning that the file is ignored.
 
@@ -404,7 +404,7 @@ It uses the same keyed format and platform lookup as `python_version.txt`; value
 
 ## Verified platforms
 
-Each backend of a toolkit has an optional `platforms.yaml` listing the platforms that toolkit is verified to build and run on with that backend, keyed by `platform_key()` (`linux-x86_64`, `linux-aarch64`, `darwin-arm64`). A missing file means `linux-x86_64` only. The file lives in the backend's folder, which is `standalone/` for `reference`. A toolkit in a shared env keeps its own file there beside `shared_env.txt`, because two models can share a working env while only one of them runs on a platform. Shared env directories hold none. A `PROTO_<TOOLKIT>_STANDALONE_DIR` override is read in place of `standalone/`. The mock toolkits under `tools/testing/` list all three platforms.
+Each backend of a toolkit has an optional `platforms.yaml` listing the platforms that toolkit is verified to build and run on with that backend, keyed by `platform_key()` (`linux-x86_64`, `linux-aarch64`, `darwin-arm64`). A missing file means `linux-x86_64` only. The file lives in the backend's folder (see [Backend Folders](#backend-folders)): `standalone/` for `reference`, `standalone_<backend>/` for a backend with its own folder, and `standalone/` for a backend without one. A folder in a shared env keeps its own file there beside `shared_env.txt`, because two models can share a working env while only one of them runs on a platform. Shared env directories hold none. The folder's override is read in place of the folder. The mock toolkits under `tools/testing/` list all three platforms.
 
 ```yaml
 linux-x86_64:
@@ -420,13 +420,37 @@ A build note is user-facing and general. It names what is compiled and ends with
 
 A platform the toolkit cannot run on maps to an `incompatible` reason instead, such as a dependency distributed only for other platforms. Mark one only after the failure is understood and cannot be fixed in setup; a build bug is fixed, not marked. The reason is user-facing and general like a build note. An incompatible platform is unverified, so it gets the warning below, which names the reason.
 
-On a platform it marks incompatible, `ToolInstance` warns with `UnverifiedPlatformWarning` before it builds or launches the env, once per toolkit per process. On any other platform it does not verify, it logs the same message at INFO instead. Either way the build proceeds, and this covers tool calls and `run_in_env`. The warning reaches the logs and the output's `warnings`. With `PROTO_STRICT_PLATFORMS=1` it raises the warning instead, before any build, and always re-raises regardless of the error-capture policy. Only `ToolInstance` reads the variable, before it starts a worker, so workers never see it.
+On a platform it marks incompatible, `ToolInstance` warns with `UnverifiedPlatformWarning` before it builds or launches the env, once per toolkit and backend folder per process. On any other platform it does not verify, it logs the same message at INFO instead. Either way the build proceeds, and this covers tool calls and `run_in_env`. The warning reaches the logs and the output's `warnings`. With `PROTO_STRICT_PLATFORMS=1` it raises the warning instead, before any build, and always re-raises regardless of the error-capture policy. Only `ToolInstance` reads the variable, before it starts a worker, so workers never see it.
 
-Backend resolution tries an explicit `backend` or `PROTO_BACKEND` first, then the other candidates whose env is verified on this platform, in their usual order, and keeps the rest as a last resort. Every backend runs the toolkit's `standalone/` worker today. A backend with its own folder will name it in `toolkit_platforms_dir` in `proto_tools/utils/platforms.py`, and its `platforms.yaml` goes in that folder. A tool without an env is verified everywhere.
+Backend resolution tries an explicit `backend` or `PROTO_BACKEND` first, then the other candidates whose env is verified on this platform, in their usual order, and keeps the rest as a last resort. `toolkit_platforms_dir` in `proto_tools/utils/platforms.py` finds each backend's folder. A tool without an env is verified everywhere.
 
-To verify a toolkit on a new platform, run its tests there with `--try-unverified-platforms` (see `notes/testing.md`), then add the platform to its `platforms.yaml`, with a `build_note` when the build is slow. `tests/style_consistency_tests/test_platforms_files.py` checks that every file lists only known keys and sits in a toolkit's `standalone/`.
+To verify a toolkit on a new platform, run its tests there with `--try-unverified-platforms` (see `notes/testing.md`), then add the platform to its `platforms.yaml`, with a `build_note` when the build is slow. `tests/style_consistency_tests/test_platforms_files.py` checks that every file lists only known keys and sits in a toolkit's backend folder.
 
 Each toolkit README's `## Hardware Compatibility` section is generated from these files. Run `scripts/generate_hardware_tables.py` after changing one; `tests/style_consistency_tests/test_hardware_tables.py` fails while a section is missing or stale.
+
+## Backend Folders
+
+Each backend of a toolkit (see `notes/backends.md`) runs from its own folder in the toolkit directory. `reference` runs from `standalone/`, and another backend from `standalone_<backend>/`, named for the registered backend. A backend without a folder runs from `standalone/`, with the reference worker and env. Every folder follows the same contract:
+
+- It holds the backend's worker script, `inference.py` or `run.py`, found the same way in every folder.
+- It holds its own optional `platforms.yaml`.
+- It either defines its own env (`setup.sh`, `python_version.txt`, and optionally `requirements.txt`, `uv_version.txt`, `env_vars.txt`, `binary_config.py`) or holds `shared_env.txt` naming a [shared env](#shared-environments), never both.
+
+```
+mock_mps_tool/
+├── standalone/                 # reference: torch env, mock_mps_tool_env
+│   ├── inference.py
+│   ├── setup.sh
+│   ├── python_version.txt
+│   └── platforms.yaml
+└── standalone_mock_metal/      # mock_metal: its own small env, mock_mps_tool__mock_metal_env
+    ├── inference.py
+    ├── setup.sh
+    ├── python_version.txt
+    └── platforms.yaml
+```
+
+A folder's own env is named for the toolkit, plus `__<backend>` for a backend folder: `<toolkit>_env` for `standalone/` and `<toolkit>__<backend>_env` for `standalone_<backend>/`. A shared env keeps its own name, whichever folder names it. The envs of several backends sit side by side under `proto_tool_envs/`, and one worker per folder can run at once. `PROTO_<TOOLKIT>__<BACKEND>_STANDALONE_DIR` overrides a backend folder as `PROTO_<TOOLKIT>_STANDALONE_DIR` overrides `standalone/` (see [Overriding a tool's standalone env](#overriding-a-tools-standalone-env-proto_toolkit_standalone_dir)). Its env is `<toolkit>__<backend>__override_<hash>_env`. The style tests read every backend folder, and `test_backend_folders.py` fails on a `standalone_<name>/` that names no registered backend. A toolkit's source hash covers all of its folders (see `notes/versioning.md`).
 
 ## Shared Environments
 
@@ -453,7 +477,7 @@ proto_tools/
                 └── inference.py     # ESM C-specific dispatch
 ```
 
-**How it resolves:** When a tool's `standalone/` contains a `shared_env.txt` marker, `ToolInstance._resolve_env_def()` reads the marker, looks up `proto_tools/shared_envs/<name>/`, and uses that directory's `setup.sh` / `requirements.txt` / `python_version.txt` / `env_vars.txt` for env construction. The on-disk env path becomes `PROTO_HOME/proto_tool_envs/<name>_env/` so all tools opting into the same shared env collide on the same physical directory and skip redundant setup.
+**How it resolves:** When a backend folder (`standalone/` or `standalone_<backend>/`) contains a `shared_env.txt` marker, `ToolInstance._resolve_env_def()` reads the marker, looks up `proto_tools/shared_envs/<name>/`, and uses that directory's `setup.sh` / `requirements.txt` / `python_version.txt` / `env_vars.txt` for env construction. The on-disk env path becomes `PROTO_HOME/proto_tool_envs/<name>_env/` so all tools opting into the same shared env collide on the same physical directory and skip redundant setup.
 
 **`inference.py` always lives per-tool.** Only env-construction inputs are shared, and each tool ships its own dispatch logic.
 

@@ -7,8 +7,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.style_consistency_tests.helpers import toolkit_backend_folders
+
 _PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "proto_tools"
-_SCRIPTS = sorted([*_PACKAGE_ROOT.glob("tools/*/*/standalone/setup.sh"), *_PACKAGE_ROOT.glob("shared_envs/*/setup.sh")])
+_SCRIPTS = sorted(
+    [
+        *(d / "setup.sh" for d in toolkit_backend_folders(_PACKAGE_ROOT / "tools") if (d / "setup.sh").is_file()),
+        *_PACKAGE_ROOT.glob("shared_envs/*/setup.sh"),
+    ]
+)
 _EMPTY_ARRAY = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)=\(\)", re.MULTILINE)
 
 

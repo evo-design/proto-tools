@@ -13,6 +13,7 @@ from contextlib import ExitStack, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from proto_tools.backends import REFERENCE
 from proto_tools.utils.device import is_accelerator, resolve_device
 from proto_tools.utils.device_manager import DeviceManager
 from proto_tools.utils.download_progress import ProgressDeadline
@@ -35,6 +36,7 @@ logger = logging.getLogger(__name__)
 def run_in_env(
     toolkit: str,
     *,
+    backend: str = REFERENCE,
     code: str | None = None,
     script: Path | str | None = None,
     args: Sequence[str] = (),
@@ -42,7 +44,7 @@ def run_in_env(
     timeout: int = 600,
     verbose: int = 1,
 ) -> str:
-    """Run Python inside ``toolkit``'s isolated environment and return its stdout.
+    """Run Python inside the isolated environment of ``toolkit``'s ``backend`` and return its stdout.
 
     Exactly one of ``code`` or ``script`` must be provided. The environment is built if
     it does not yet exist (build time is not counted against ``timeout``). In-env
@@ -59,6 +61,8 @@ def run_in_env(
 
     Args:
         toolkit (str): Toolkit whose environment to run in (for example ``"esm2"``).
+        backend (str): Backend whose environment to run in. A backend without its own folder uses
+            the reference environment.
         code (str | None): A Python source string to execute.
         script (Path | str | None): Path to a Python script to execute.
         args (Sequence[str]): Command-line arguments passed to the code/script as ``sys.argv[1:]``.
@@ -77,7 +81,7 @@ def run_in_env(
     if (code is None) == (script is None):
         raise ValueError("run_in_env requires exactly one of code= or script=.")
 
-    instance = ToolInstance(toolkit)
+    instance = ToolInstance(toolkit, backend=backend)
     instance._ensure_env()
 
     standalone_dir = str(instance.script_path.parent)

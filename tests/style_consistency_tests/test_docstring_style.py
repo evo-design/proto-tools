@@ -24,6 +24,7 @@ _SOURCE_DIRS = ["proto_tools"]
 
 _EXCLUDE_PATTERNS = [
     "proto_tools/tools/*/standalone/*",
+    "proto_tools/tools/*/standalone_*/*",
     "tool_envs/*",
 ]
 

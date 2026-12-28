@@ -37,7 +37,10 @@ from proto_tools.backends import (
     IncompatibleDeviceError,
     NoCompatibleBackendError,
     NoVisibleDeviceError,
+    backend_choices,
+    canonical_backend,
     get_backend,
+    invalid_backend_reason,
     platform_key,
 )
 from proto_tools.utils.device import (
@@ -509,7 +512,7 @@ class BaseConfig(BaseModel):
         json_schema = handler.resolve_ref_schema(handler(core_schema))
         for option in json_schema.get("properties", {}).get("backend", {}).get("anyOf", []):
             if option.get("type") == "string":
-                option["enum"] = list(cls.supported_backend_devices)
+                option["enum"] = backend_choices(cls.supported_backend_devices)
         # Sorted, since a frozenset's order depends on PYTHONHASHSEED
         json_schema["supported_backend_devices"] = {
             backend: sorted(kinds) for backend, kinds in cls.supported_backend_devices.items()
@@ -580,10 +583,7 @@ class BaseConfig(BaseModel):
         tool = type(self).tool_key
         if backend not in self.supported_backend_devices:
             return BackendUnavailableError(
-                tool,
-                backend,
-                f"backend {backend!r} is not implemented by this tool, which implements "
-                f"{list(self.supported_backend_devices)}",
+                tool, backend, invalid_backend_reason(backend, self.supported_backend_devices)
             )
         if (reason := self.incompatible_backend_reason(backend, device)) is not None:
             conflict = self._settings_conflict(backend, device)
@@ -642,12 +642,14 @@ class BaseConfig(BaseModel):
         return with_kind(device, kind) if spec.kind == "gpu" else device
 
     def _env_backend(self) -> str | None:
-        """Return the backend ``PROTO_BACKEND`` names when ``backend`` is unset and this tool has it, else None.
+        """Return the backend ``PROTO_BACKEND`` names, or is an alias of, when ``backend`` is unset and this tool has it.
+
+        Returns None otherwise.
 
         Raises:
             ValueError: If ``PROTO_BACKEND`` names no registered backend.
         """
-        name = os.environ.get(BACKEND_ENV_VAR, "").strip()
+        name = canonical_backend(os.environ.get(BACKEND_ENV_VAR, "").strip())
         if self.backend is not None or not name:
             return None
         get_backend(name)
@@ -889,6 +891,15 @@ class BaseConfig(BaseModel):
         if env_var is None or not (value is None or isinstance(value, str)):
             return value
         return (value or "").strip() or _credential_from_env(env_var)
+
+    @field_validator("backend")
+    @classmethod
+    def _canonical_backend(cls, value: str | None) -> str | None:
+        """Store an alias of a backend this tool implements as that backend's name."""
+        if value is None:
+            return None
+        canonical = canonical_backend(value)
+        return canonical if canonical in cls.supported_backend_devices else value
 
     @model_validator(mode="after")
     def _validate_backend(self) -> "BaseConfig":

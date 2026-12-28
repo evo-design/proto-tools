@@ -22,6 +22,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from proto_tools.backends import REFERENCE
 from proto_tools.tools.structure_prediction.esmfold2.esmfold2 import ESMFold2Config
 from proto_tools.tools.structure_prediction.esmfold2.esmfold2_inversion_gradient import (
     ESMFold2InversionGradientConfig,
@@ -65,6 +66,8 @@ def _make_fake_instance(
     """
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = toolkit
+    inst.backend = REFERENCE
+    inst.qualified_name = toolkit
     inst.env_name = toolkit
     inst.device = device
     if _tmp_dir is not None:
@@ -249,6 +252,7 @@ def test_dispatch_runs_oneshot_when_no_cache(mock_init: MagicMock, mock_oneshot:
     mock_oneshot.assert_called_once_with(
         "esm2",
         {"op": "score", "device": "cuda"},
+        backend=REFERENCE,
         script_path=None,
         verbose=False,
         timeout=DEFAULT_TIMEOUT,
@@ -1192,6 +1196,7 @@ def test_dispatch_reads_timeout_from_config(mock_init: MagicMock, mock_oneshot: 
     mock_oneshot.assert_called_once_with(
         "esm2",
         {"op": "score"},
+        backend=REFERENCE,
         script_path=None,
         verbose=cfg.verbose,
         timeout=60,
@@ -1368,6 +1373,8 @@ def test_failure_writes_status_and_raises(tmp_path: Path):
     """_create_env() should write FAILED status and raise on setup.sh failure."""
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = "fake_tool"
+    inst.backend = REFERENCE
+    inst.qualified_name = "fake_tool"
     inst.device = "cpu"
     inst.env_path = tmp_path / "fake_env"
     inst.setup_script = tmp_path / "setup.sh"
@@ -1415,6 +1422,8 @@ def _rebuild_case(tmp_path: Path, setup_returncode: int, raises: BaseException |
     """Rebuild a working env whose setup files changed, with setup.sh exiting ``setup_returncode`` or raising."""
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = "fake_tool"
+    inst.backend = REFERENCE
+    inst.qualified_name = "fake_tool"
     inst.device = "cpu"
     inst.env_path = tmp_path / "fake_env"
     inst.setup_script = tmp_path / "setup.sh"
@@ -1544,6 +1553,8 @@ def test_micromamba_create_failure_surfaces_detail_and_hint(tmp_path: Path):
     """
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = "esm2"
+    inst.backend = REFERENCE
+    inst.qualified_name = "esm2"
     inst.device = "cpu"
     inst.env_path = tmp_path / "fake_env"  # absent -> skip rmtree branch
     inst.setup_script = tmp_path / "setup.sh"
@@ -1949,6 +1960,8 @@ def test_run_oneshot_reads_output(tmp_path: Path):
 
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = "test"
+    inst.backend = REFERENCE
+    inst.qualified_name = "test"
     inst.device = "cpu"
     # Use current Python as the "venv" python
     python_dir = Path(sys.executable).parent
@@ -1968,6 +1981,8 @@ def _make_oneshot_instance(toolkit: str, script: Path) -> ToolInstance:
     """Build a real-execution ToolInstance pointed at the current Python."""
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = toolkit
+    inst.backend = REFERENCE
+    inst.qualified_name = toolkit
     inst.device = "cpu"
     inst.env_path = Path(sys.executable).parent.parent
     inst.script_path = script

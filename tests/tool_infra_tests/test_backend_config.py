@@ -353,7 +353,7 @@ def test_override_composes_with_markers(mock_backend):
 
 
 def test_backend_the_tool_does_not_implement_is_refused(mock_backend):
-    with pytest.raises(ValueError, match="backend 'mockbe' is not implemented by this tool") as caught:
+    with pytest.raises(ValueError, match=r"invalid backend 'mockbe'; valid backends: reference \[") as caught:
         _ReferenceOnly(backend="mockbe")
     assert type(find_backend_error(caught.value)) is BackendUnavailableError
 
@@ -912,7 +912,7 @@ def test_table_is_checked_when_the_class_is_defined(table, match):
 def test_table_reaches_the_schema_sorted_and_the_schema_hash_ignores_it(clean_registry, monkeypatch):
     schema = MockMPSToolConfig.model_json_schema()
     assert schema["supported_backend_devices"] == {REFERENCE: ["cpu", "cuda"], MOCK_METAL: ["cpu", "mps"]}
-    assert {"type": "string", "enum": [REFERENCE, MOCK_METAL]} in schema["properties"]["backend"]["anyOf"]
+    assert {"type": "string", "enum": [REFERENCE, MOCK_METAL, "mock-metal"]} in schema["properties"]["backend"]["anyOf"]
     _register(clean_registry, "backend-hash-tool", _Config, uses_gpu=True)
     before = schema_hash("backend-hash-tool")
     narrowed = MappingProxyType({REFERENCE: frozenset({"cpu"}), "mockbe": frozenset({"cpu"})})

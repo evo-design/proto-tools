@@ -25,6 +25,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.style_consistency_tests.helpers import backend_folder_id, toolkit_backend_folders
+
 _TOOLS_DIR = Path(__file__).resolve().parent.parent.parent / "proto_tools" / "tools"
 _SHARED_ENVS_DIR = Path(__file__).resolve().parent.parent.parent / "proto_tools" / "shared_envs"
 
@@ -40,15 +42,15 @@ _MAMBA_TOKENS = {"$MAMBA_BIN", "${MAMBA_BIN}", "micromamba", "mamba", "conda"}
 
 
 def _discover_setup_scripts() -> list[Path]:
-    """Find every ``setup.sh`` under a toolkit's ``standalone/`` or a shared env."""
-    scripts = list(_TOOLS_DIR.rglob("standalone/setup.sh"))
+    """Find every ``setup.sh`` in a toolkit's backend folder or a shared env."""
+    scripts = [d / "setup.sh" for d in toolkit_backend_folders(_TOOLS_DIR) if (d / "setup.sh").is_file()]
     scripts.extend(_SHARED_ENVS_DIR.rglob("setup.sh"))
     return sorted(scripts)
 
 
 _ALL_SETUP_SCRIPTS = _discover_setup_scripts()
 
-_ID = lambda p: p.parent.parent.name if p.parent.name == "standalone" else p.parent.name  # noqa: E731
+_ID = lambda p: backend_folder_id(p.parent) if p.parent.name.startswith("standalone") else p.parent.name  # noqa: E731
 
 
 def _logical_lines(source: str) -> list[str]:
