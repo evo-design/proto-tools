@@ -28,6 +28,7 @@ from proto_tools.tools.structure_prediction.chai1.helpers import (
 )
 from tests._structure_fixtures import synthetic_cif
 from tests.structure_prediction_tests._colabfold_helpers import (
+    allow_mocked_colabfold,
     featurised_msa_rows,
     homolog_rows,
     load_colabfold_worker,
@@ -193,6 +194,7 @@ def test_the_best_sample_is_kept_by_chai_labs_score(monkeypatch):
             ]
         }
 
+    allow_mocked_colabfold(monkeypatch)
     monkeypatch.setattr("proto_tools.tools.structure_prediction.chai1.chai1.ToolInstance.dispatch", fake_dispatch)
     complex_ = Complex(chains=[Chain(sequence="G", entity_type="protein"), Chain(sequence="G", entity_type="protein")])
     result = run_chai1(Chai1Input(complexes=[complex_]), Chai1Config(backend="colabfold", use_msa=False))

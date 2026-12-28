@@ -27,6 +27,7 @@ from proto_tools.tools.structure_prediction.protenix.protenix import (
 )
 from tests._structure_fixtures import synthetic_cif
 from tests.structure_prediction_tests._colabfold_helpers import (
+    allow_mocked_colabfold,
     featurised_msa_rows,
     homolog_rows,
     load_colabfold_worker,
@@ -70,6 +71,7 @@ def sent(monkeypatch):
             ]
         }
 
+    allow_mocked_colabfold(monkeypatch)
     monkeypatch.setattr("proto_tools.tools.structure_prediction.protenix.protenix.ToolInstance.dispatch", fake_dispatch)
     return calls
 

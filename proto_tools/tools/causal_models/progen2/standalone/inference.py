@@ -59,7 +59,7 @@ def _cached_snapshot(repo_id: str) -> str | None:
     from huggingface_hub.utils import LocalEntryNotFoundError
 
     try:
-        return snapshot_download(repo_id, local_files_only=True)
+        return str(snapshot_download(repo_id, local_files_only=True))
     except LocalEntryNotFoundError:  # from_pretrained downloads it, and fresh files need no warming
         return None
 

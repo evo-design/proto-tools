@@ -5,6 +5,7 @@ Shared pieces for the tests of structure predictors on the ``colabfold`` backend
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import sys
@@ -135,3 +136,14 @@ def load_colabfold_worker(monkeypatch: pytest.MonkeyPatch, toolkit: str) -> tupl
     folds: list[dict] = []
     monkeypatch.setattr(module, "fold", lambda job, **kwargs: folds.append(kwargs) or [])
     return module, folds
+
+
+def allow_mocked_colabfold(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Expose one fake CUDA GPU and bypass colabfold's hardware probe for mocked-dispatch tests."""
+    import proto_tools.backends as backends
+    from proto_tools.backends.colabfold import COLABFOLD
+    from tests._gpu_mocks import install_fake_gpus
+
+    install_fake_gpus(monkeypatch, 1)
+    spec = backends.get_backend(COLABFOLD)
+    monkeypatch.setitem(backends._BACKENDS, COLABFOLD, dataclasses.replace(spec, hardware_reason=lambda _device: None))

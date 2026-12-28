@@ -19,6 +19,7 @@ from proto_tools.tools.structure_prediction.mol1.helpers import complex_to_mol1_
 from proto_tools.tools.structure_prediction.mol1.mol1_prediction import _write_msas, colabfold_mol1_job
 from tests._structure_fixtures import synthetic_cif
 from tests.structure_prediction_tests._colabfold_helpers import (
+    allow_mocked_colabfold,
     featurised_msa_rows,
     homolog_rows,
     load_colabfold_worker,
@@ -62,6 +63,7 @@ def sent(monkeypatch):
             ]
         }
 
+    allow_mocked_colabfold(monkeypatch)
     monkeypatch.setattr(
         "proto_tools.tools.structure_prediction.mol1.mol1_prediction.ToolInstance.dispatch", fake_dispatch
     )

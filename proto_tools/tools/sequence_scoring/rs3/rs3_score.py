@@ -154,7 +154,7 @@ class RS3ScoreOutput(BaseToolOutput):
                             result.sequence,
                             result.protospacer,
                             result.pam,
-                            result.metrics.score,
+                            result.metrics["score"],
                             self.tracr_rna,
                             self.model_version,
                         ]
