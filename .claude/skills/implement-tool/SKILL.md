@@ -469,6 +469,7 @@ fi
 - `proto_install_pytorch [spec] [extras...]` — install PyTorch via RECOMMENDED_TORCH_SPEC, with optional version-matched extras (e.g., `torchvision`)
 - `proto_install_jax [TOOL_PREFIX]` — install JAX with tool-specific overrides
 - `proto_install_cuda_toolkit [constraint] [extras...]` — micromamba CUDA toolkit
+- `proto_cuda_build_env` — call after `proto_install_cuda_toolkit` when setup.sh compiles CUDA code (flash-attn, torch C++/CUDA extensions). It points the compiler at the env's own CUDA toolkit. Pass `cuda-nvcc` and a matching `gcc`/`gxx` to `proto_install_cuda_toolkit` first
 - `proto_resolve_weights_dir <toolkit>` — set `$WEIGHTS_DIR` via PROTO_MODEL_CACHE
 - `proto_check_gated_hf_repo <repo_id> <license_url> [probe_file]` — validate HF access
 

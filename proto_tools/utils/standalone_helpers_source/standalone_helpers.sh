@@ -13,8 +13,14 @@
 #
 # Available functions:
 #   proto_install_pytorch [torch_spec]
+#   proto_torch_spec <torch_spec>          -> prints the spec to install
+#   proto_uv_override_file <requirement>... -> prints an overrides file path
 #   proto_install_jax [TOOL_PREFIX]
 #   proto_install_cuda_toolkit [constraint] [extra_packages...]
+#   proto_use_cuda_env_ptxas
+#   proto_cuda_build_env
+#   proto_install_mkdssp <link>
+#   proto_build_dalphaball <dest>
 #   proto_resolve_weights_dir <toolkit>     -> sets $WEIGHTS_DIR
 #   proto_check_gated_hf_repo <repo_id> <license_url> [probe_file]
 #   proto_download_gdrive <file_id> <dest>
@@ -51,6 +57,55 @@ proto_install_pytorch() {
 
 
 # ---------------------------------------------------------------------------
+# proto_torch_spec <torch_spec>
+#
+# Print the torch spec to install for a toolkit that pins torch. An index that
+# serves no torch as old as an exact pin (cu130 starts at 2.9) exports
+# RECOMMENDED_TORCH_FLOOR from compute_deps.py; a "pkg==X" or "pkg==X.*" pin
+# older than that floor's major.minor becomes "pkg==<floor>". Every other spec,
+# and every spec on an index without a floor, prints unchanged.
+#
+# Example:
+#   BORZOI_TORCH_SPEC=$(proto_torch_spec "torch==2.7.1")  # torch==2.9.1 on cu130
+#
+# Reference: tools/sequence_scoring/borzoi/standalone/setup.sh
+# ---------------------------------------------------------------------------
+proto_torch_spec() {
+    python - "$1" "${RECOMMENDED_TORCH_FLOOR:-}" <<'PY'
+import re
+import sys
+
+spec, floor = sys.argv[1], sys.argv[2]
+pin = re.fullmatch(r"([A-Za-z0-9_.-]+)==(\d+(?:\.\d+)*)(\.\*)?", spec)
+older = pin and floor and tuple(map(int, pin[2].split(".")))[:2] < tuple(map(int, floor.split(".")))[:2]
+print(f"{pin[1]}=={floor}" if older else spec)
+PY
+}
+
+
+# ---------------------------------------------------------------------------
+# proto_uv_override_file <requirement>...
+#
+# Write the requirements, one per line, to a file inside the env and print its
+# path, for `uv pip install --override`. An override replaces what any package
+# declares for that dependency (e.g. a torch cap that has no wheel here); a
+# 'name; sys_platform == "never"' line drops the dependency. Overrides leave
+# UV_CONSTRAINT alone, so the dependency caps still apply.
+#
+# Example:
+#   uv pip install -r requirements.txt --override "$(proto_uv_override_file torch)"
+#
+# Reference: tools/structure_prediction/chai1/standalone/setup.sh
+# ---------------------------------------------------------------------------
+proto_uv_override_file() {
+    local file
+    file=$(mktemp "$VENV_PATH/uv_override.XXXXXX")
+    printf '%s\n' "$@" > "$file"
+    echo "$file"
+}
+
+
+# ---------------------------------------------------------------------------
 # proto_install_jax [TOOL_PREFIX]
 #
 # Install JAX with the centralized recommendation. Accepts an optional tool
@@ -83,29 +138,46 @@ proto_install_jax() {
 
 
 # ---------------------------------------------------------------------------
-# proto_install_cuda_toolkit [constraint] [extra_packages...]
+# proto_install_cuda_toolkit [constraint] [--no-cudnn] [extra_packages...]
 #
 # Install CUDA toolkit locally via micromamba. Installs cuda-toolkit,
 # cuda-cudart-dev, and cudnn by default. Accepts optional constraint
-# override and extra packages.
+# override and extra packages. --no-cudnn skips cudnn, for toolkits whose
+# torch wheels bring their own. The first argument is always the constraint;
+# pass "" to auto-detect it before any other argument.
 #
 # Example:
 #   proto_install_cuda_toolkit                         # auto-detect version
 #   proto_install_cuda_toolkit "12.4.*"                # pin CUDA version
 #   proto_install_cuda_toolkit "" cuda-nvcc "gcc=12.*" # add extra packages
+#   proto_install_cuda_toolkit "" --no-cudnn           # auto-detect, skip cudnn
+#
+# Follow it with proto_cuda_build_env when setup compiles CUDA extensions.
 #
 # Reference: tools/inverse_folding/fampnn/standalone/setup.sh
 # ---------------------------------------------------------------------------
 proto_install_cuda_toolkit() {
     local cuda_constraint="${1:-}"
     shift 2>/dev/null || true
-    local extra_packages=("$@")
+    local cudnn="cudnn" arg
+    local extra_packages=()
+    for arg in "$@"; do
+        if [ "$arg" = "--no-cudnn" ]; then
+            cudnn=""
+        else
+            extra_packages+=("$arg")
+        fi
+    done
 
     if [ -z "$cuda_constraint" ]; then
         local cuda_major="${DETECTED_CUDA_VERSION:-12}"
-        # Cap >= 13 to 12.8 — conda-forge cuda-* packages don't yet ship CUDA 13.
-        if [ "$cuda_major" -ge 13 ] 2>/dev/null; then
-            echo "proto_install_cuda_toolkit: detected CUDA ${cuda_major}; capping to 12.8 (no conda-forge cuda-13 packages yet)"
+        # Match the toolkit to the torch build: torch's extension builder rejects an nvcc of
+        # another CUDA major. cu130 torch (linux-aarch64, driver 580+) gets CUDA 13.0; elsewhere
+        # a CUDA 13 driver still runs cu128 torch, so it gets 12.8.
+        if [[ "${RECOMMENDED_TORCH_INDEX:-}" == */cu130 ]]; then
+            cuda_constraint="13.0"
+        elif [ "$cuda_major" -ge 13 ] 2>/dev/null; then
+            echo "proto_install_cuda_toolkit: detected CUDA ${cuda_major}; capping to 12.8 to match cu128 torch"
             cuda_constraint="12.8"
         else
             cuda_constraint="${cuda_major}.*"
@@ -120,8 +192,10 @@ proto_install_cuda_toolkit() {
         "cuda-version=${cuda_constraint}"
         "cuda-toolkit=${cuda_constraint}"
         "cuda-cudart-dev=${cuda_constraint}"
-        "cudnn"
     )
+    if [ -n "$cudnn" ]; then
+        packages+=("$cudnn")
+    fi
     if [ ${#extra_packages[@]} -gt 0 ]; then
         packages+=("${extra_packages[@]}")
     fi
@@ -133,7 +207,133 @@ proto_install_cuda_toolkit() {
         tail -5 "$cuda_log" >&2
         exit 1
     fi
+    # Triton's bundled ptxas can predate CUDA 13 GPUs and reject their architecture, so cu130 envs use this one.
+    if [[ "$cuda_constraint" == 13* && "${RECOMMENDED_TORCH_INDEX:-}" == */cu130 ]]; then
+        proto_use_cuda_env_ptxas
+    fi
 }
+
+
+# ---------------------------------------------------------------------------
+# proto_cuda_build_env
+#
+# Make the cuda_env from proto_install_cuda_toolkit usable for compiling CUDA
+# extensions (flash-attn, torch cpp_extension). Exports CUDA_HOME and
+# CUDA_TARGETS_INCLUDE, links the target headers into $CUDA_HOME/include (the
+# only place torch's cpp_extension looks), repairs a dangling libcudart.so, and
+# puts the env's nvcc, headers and libraries first on the build paths. Install
+# cuda-nvcc and a gcc/gxx that nvcc accepts as extra packages first.
+#
+# Example:
+#   proto_install_cuda_toolkit "12.1" "cuda-nvcc=12.1" "gcc=12.*" "gxx=12.*"
+#   proto_cuda_build_env
+#
+# Reference: tools/causal_models/evo1/standalone/setup.sh
+# ---------------------------------------------------------------------------
+proto_cuda_build_env() {
+    export CUDA_HOME="$VENV_PATH/cuda_env"
+    local target item cudart
+    target=$(ls "$CUDA_HOME/targets/" 2>/dev/null | head -1 || true)
+    if [ -z "$target" ]; then
+        echo "ERROR: proto_cuda_build_env: no CUDA target directory under $CUDA_HOME/targets/" >&2
+        exit 1
+    fi
+    export CUDA_TARGETS_INCLUDE="$CUDA_HOME/targets/$target/include"
+
+    mkdir -p "$CUDA_HOME/include"
+    for item in "$CUDA_TARGETS_INCLUDE"/*; do
+        [ -e "$item" ] || continue
+        [ -e "$CUDA_HOME/include/$(basename "$item")" ] || ln -s "$item" "$CUDA_HOME/include/"
+    done
+
+    # micromamba can leave libcudart.so pointing at a version it did not install
+    if [ -L "$CUDA_HOME/lib/libcudart.so" ] && [ ! -e "$CUDA_HOME/lib/libcudart.so" ]; then
+        cudart=$(ls "$CUDA_HOME/lib"/libcudart.so.[0-9]* 2>/dev/null | head -1 || true)
+        [ -z "$cudart" ] || ln -sf "$(basename "$cudart")" "$CUDA_HOME/lib/libcudart.so"
+    fi
+
+    export PATH="$VENV_PATH/bin:$CUDA_HOME/bin:$PATH"
+    export CPATH="${CPATH:+$CPATH:}$CUDA_HOME/include:$CUDA_TARGETS_INCLUDE"
+    export CXXFLAGS="${CXXFLAGS:-} -I$CUDA_HOME/include -I$CUDA_TARGETS_INCLUDE"
+    export LDFLAGS="${LDFLAGS:-} -L$CUDA_HOME/lib"
+    export LIBRARY_PATH="${LIBRARY_PATH:+$LIBRARY_PATH:}$CUDA_HOME/lib"
+    export LD_LIBRARY_PATH="$CUDA_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    echo "CUDA_HOME=$CUDA_HOME (target $target); nvcc: $(command -v nvcc || echo missing); gcc: $(command -v gcc || echo missing)"
+}
+
+
+# ---------------------------------------------------------------------------
+# proto_use_cuda_env_ptxas
+#
+# Point Triton at the env's cuda_env ptxas (from proto_install_cuda_toolkit)
+# instead of the one it bundles, which can predate the GPU, reject its
+# architecture and fail every Triton kernel. A .pth line sets
+# TRITON_PTXAS_PATH at interpreter start-up with setdefault, so a caller's
+# own setting still wins.
+#
+# Reference: tools/causal_models/evo1/standalone/setup.sh
+# ---------------------------------------------------------------------------
+proto_use_cuda_env_ptxas() {
+    local ptxas="$VENV_PATH/cuda_env/bin/ptxas" site
+    "$ptxas" --version >/dev/null
+    site=$(python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")
+    echo "import os; os.environ.setdefault('TRITON_PTXAS_PATH', '$ptxas')" > "$site/proto_triton_ptxas.pth"
+}
+
+
+# ---------------------------------------------------------------------------
+# proto_install_mkdssp <link>
+#
+# Install DSSP 4.6.0 (mkdssp) from conda-forge into its own prefix inside the
+# env and symlink it at <link> (symlinked, since a copy loses its RPATH). For
+# toolkits whose bundled dssp binary is x86_64-only.
+#
+# Its own prefix because that build needs zlib>=1.3.2 while PyRosetta 2023.11,
+# the only linux-aarch64 build, pins zlib 1.2.13: installing it into the env
+# silently removes PyRosetta. The 4.6.1 builds' mkdssp needs a libmcfp symbol
+# no libmcfp release has; the 4.6.0 _0 build predates that dependency.
+#
+# Reference: tools/binder_design/bindcraft/standalone/setup.sh
+# ---------------------------------------------------------------------------
+proto_install_mkdssp() {
+    local link="$1" prefix="$VENV_PATH/dssp_env"
+    "$MAMBA_BIN" create -y -p "$prefix" -c conda-forge "dssp=4.6.0=*_0"
+    mkdir -p "$(dirname "$link")"
+    ln -sf "$prefix/bin/mkdssp" "$link"
+    # Fail setup here rather than mid-design if mkdssp cannot load its libraries.
+    "$link" --version >/dev/null
+}
+
+
+# ---------------------------------------------------------------------------
+# proto_build_dalphaball <dest>
+#
+# Build DAlphaBall (the alpha-shape SASA helper Rosetta's BUNS filter runs)
+# from source into <dest>, for toolkits whose bundled binary is x86_64-only.
+# Its gfortran/gmp toolchain gets its own prefix inside the env, and the binary
+# carries a DT_RPATH to it (which, unlike RUNPATH, outranks LD_LIBRARY_PATH),
+# so the env's own solve is untouched.
+#
+# Reference: tools/binder_design/bindcraft/standalone/setup.sh
+# ---------------------------------------------------------------------------
+# The body runs in a subshell, so its EXIT trap removes the clone on any exit
+# without replacing the calling setup.sh's own trap, and its variables stay
+# private without `local` (which the trap would outlive).
+proto_build_dalphaball() (
+    dest="$1" prefix="$VENV_PATH/dalphaball_env"
+    "$MAMBA_BIN" create -y -p "$prefix" -c conda-forge gfortran gmp
+    # Exits even where a caller's `if` or `||` turns off errexit, so the trap is only set on a
+    # path mktemp just created.
+    src=$(mktemp -d) || exit 1
+    trap 'rm -rf -- "$src"' EXIT
+    git clone https://github.com/outpace-bio/DAlphaBall.git "$src"
+    git -C "$src" checkout 7b9dc05fa2a40f7ea36c6d89973d150eaed459d9
+    # The Makefile defaults FC to f77, which conda's gfortran does not provide.
+    make -C "$src/src" FC="$prefix/bin/gfortran" CFLAGS="-I$prefix/include" \
+        LDFLAGS="-L$prefix/lib -Wl,-rpath,$prefix/lib -Wl,--disable-new-dtags"
+    mkdir -p "$(dirname "$dest")"
+    install -m 755 "$src/src/DAlphaBall.gcc" "$dest"
+)
 
 
 # ---------------------------------------------------------------------------

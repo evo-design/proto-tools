@@ -63,7 +63,7 @@ fi
 
 echo "Creating conda environment with micromamba..."
 "$MAMBA_BIN" create -p "$VENV_PATH/conda_deps" -y -c conda-forge -c bioconda \
-    "${MAMBA_EXTRA_ARGS[@]}" \
+    ${MAMBA_EXTRA_ARGS[@]+"${MAMBA_EXTRA_ARGS[@]}"} \
     python=3.8 \
     scikit-learn=0.22.1 \
     "numpy<1.24" h5py dill networkx pyyaml regex requests biopython pandas scipy joblib python-levenshtein \

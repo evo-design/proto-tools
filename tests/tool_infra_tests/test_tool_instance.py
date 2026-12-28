@@ -1855,6 +1855,80 @@ def test_rebuilding_a_cpu_build_for_the_gpu_says_why_once(tmp_path: Path, monkey
     assert (inst.env_path / "STATUS.txt").read_text().startswith("SUCCESS")  # the failed rebuild restored the CPU env
 
 
+def _cuda_host(driver: str) -> dict[str, str]:
+    """What detect_compute_environment reports on a CUDA host with this driver major."""
+    return {"DETECTED_COMPUTE_PLATFORM": "cuda", "DETECTED_DRIVER_VERSION": driver}
+
+
+_CU130_BUILD = "Compute platform: cuda\nDriver: 580\nTorch CUDA build: cu130\nJAX CUDA build: cuda13\n"
+_CU128_BUILD = "Compute platform: cuda\nDriver: 570\nTorch CUDA build: cu128\nJAX CUDA build: cuda12\n"
+
+
+@pytest.mark.parametrize(
+    ("built", "now", "ok"),
+    [
+        (_CU130_BUILD, _cuda_host("570"), False),
+        (
+            "Compute platform: cuda\nDriver: 580\nTorch CUDA build: cu126\nJAX CUDA build: cuda13\n",
+            _cuda_host("570"),
+            False,
+        ),  # torch runs here, JAX cuda13 does not
+        (_CU130_BUILD, _cuda_host("580"), True),
+        (_CU130_BUILD, _cuda_host("0"), True),  # driver unknown
+        (_CU130_BUILD, {"DETECTED_COMPUTE_PLATFORM": "cpu"}, True),
+        ("Compute platform: cuda\n", _cuda_host("535"), True),  # built before the build was recorded
+        (
+            "Compute platform: cuda\nDriver: 580\nTorch index: cu130\n",
+            _cuda_host("570"),
+            True,
+        ),  # recommended, not installed
+    ],
+)
+def test_an_env_built_for_a_newer_driver_is_rebuilt_only_where_it_cannot_run(
+    tmp_path: Path, monkeypatch, built, now, ok
+):
+    """Only an older driver than the build's, too old for its CUDA build, makes the env stale."""
+    inst = _built_env(tmp_path, monkeypatch, platform_line=built)
+    monkeypatch.setattr("proto_tools.utils.compute_deps.detect_compute_environment", lambda: now)
+
+    with patch("proto_tools.utils.tool_instance.subprocess.run", return_value=MagicMock(returncode=0)):
+        assert inst._is_env_ok() is ok
+
+
+def test_a_raised_driver_minimum_never_rebuilds_an_env_on_its_own_build_driver(tmp_path: Path, monkeypatch):
+    """A proto-tools update that raises a build's minimum driver leaves envs on the driver they were built on."""
+    inst = _built_env(tmp_path, monkeypatch, platform_line=_CU128_BUILD)
+    monkeypatch.setattr("proto_tools.utils.compute_deps.detect_compute_environment", lambda: _cuda_host("570"))
+    monkeypatch.setattr("proto_tools.utils.compute_deps.min_driver_for", lambda _build: 575)
+
+    with patch("proto_tools.utils.tool_instance.subprocess.run", return_value=MagicMock(returncode=0)):
+        assert inst._is_env_ok() is True
+
+
+def test_a_cuda_build_records_the_cuda_builds_it_installed(tmp_path: Path):
+    """STATUS.txt records the torch and JAX CUDA builds in the env, not the ones the host recommended."""
+    from proto_tools.utils.tool_instance import _build_status_lines
+
+    site = tmp_path / "lib" / "python3.12" / "site-packages"
+    (site / "torch").mkdir(parents=True)
+    (site / "torch" / "version.py").write_text("__version__ = '2.7.1+cu126'\ncuda: Optional[str] = '12.6'\n")
+    (site / "jax_cuda13_plugin-0.7.0.dist-info").mkdir()
+    env = {
+        "DETECTED_COMPUTE_PLATFORM": "cuda",
+        "DETECTED_DRIVER_VERSION": "580",
+        "RECOMMENDED_TORCH_INDEX": "https://download.pytorch.org/whl/cu130",
+        "RECOMMENDED_JAX_VARIANT": "cuda12",
+    }
+    assert _build_status_lines(env, tmp_path) == (
+        "Compute platform: cuda\nDriver: 580\nTorch CUDA build: cu126\nJAX CUDA build: cuda13\n"
+    )
+
+    (site / "torch" / "version.py").write_text("__version__ = '2.7.1+cpu'\ncuda: Optional[str] = None\n")
+    (site / "jax_cuda13_plugin-0.7.0.dist-info").rmdir()
+    assert _build_status_lines(env, tmp_path) == "Compute platform: cuda\nDriver: 580\n"
+    assert _build_status_lines({"DETECTED_COMPUTE_PLATFORM": "cpu"}, tmp_path) == "Compute platform: cpu\n"
+
+
 # ── _run_oneshot() output tests ──────────────────────────────────────────
 
 

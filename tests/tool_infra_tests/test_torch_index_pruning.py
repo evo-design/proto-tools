@@ -66,6 +66,7 @@ _INDEX_URL_FLAG = re.compile(r"--(?:extra-)?index-url[=\s]+[\"']?(\S*?)[\"']?(?:
 _INDEX_STRATEGY_FLAG = re.compile(r"--index-strategy[=\s]+([\w-]+)")
 _VARIANT_IN_URL = re.compile(r"download\.pytorch\.org/whl/(cu\d+|cpu|rocm[\d.]*)")
 _ENV_DEFAULT = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*:-(.*)\}$", re.DOTALL)
+_TORCH_SPEC_CALL = re.compile(r"^\$\(proto_torch_spec\s+(.+)\)$", re.DOTALL)
 
 # uv's message when a required distribution is absent from every index it is willing to consult.
 _PRUNED_SIGNATURE = re.compile(
@@ -131,6 +132,9 @@ def _strip_quotes(token: str) -> str:
 def _resolve_shell_default(expr: str) -> str:
     """Reduce a nested ``${VAR:-default}`` expansion to its innermost default.
 
+    A ``$(proto_torch_spec "pin")`` call resolves to its pin, which it returns on every index
+    that still serves that release.
+
     Args:
         expr (str): Shell expansion such as ``"${A:-${B:-torch==2.6.*}}"``.
 
@@ -138,7 +142,7 @@ def _resolve_shell_default(expr: str) -> str:
         str: The innermost default, e.g. ``"torch==2.6.*"``.
     """
     current = _strip_quotes(expr.strip())
-    while (match := _ENV_DEFAULT.fullmatch(current)) is not None:
+    while (match := _ENV_DEFAULT.fullmatch(current) or _TORCH_SPEC_CALL.fullmatch(current)) is not None:
         current = _strip_quotes(match.group(1).strip())
     return current
 

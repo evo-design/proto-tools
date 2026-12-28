@@ -13,6 +13,8 @@ Three related concerns live together here:
 
 import functools
 import os
+import subprocess
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -95,25 +97,59 @@ def parse_cuda_visible_devices(raw: str | None) -> list[str] | None:
     return honoured
 
 
+# Exits 0 only when the CUDA driver reports GPU 0 as integrated (CU_DEVICE_ATTRIBUTE_INTEGRATED = 18).
+_INTEGRATED_GPU_QUERY = """
+import ctypes, sys
+cuda = ctypes.CDLL("libcuda.so.1")
+device, integrated = ctypes.c_int(), ctypes.c_int()
+failed = (
+    cuda.cuInit(0)
+    or cuda.cuDeviceGet(ctypes.byref(device), 0)
+    or cuda.cuDeviceGetAttribute(ctypes.byref(integrated), 18, device)
+)
+sys.exit(0 if not failed and integrated.value else 1)
+"""
+
+
+@functools.cache
+def gpu_shares_system_memory() -> bool:
+    """Report whether GPU 0 is an integrated GPU, whose memory is the host's RAM.
+
+    The driver is asked in a short-lived child process, so the caller never calls ``cuInit``
+    and can still fork without exec afterwards (DataLoader workers, multiprocessing). Any
+    failure, including a missing driver, reads as a discrete GPU.
+    """
+    try:
+        query = subprocess.run(  # noqa: S603 -- fixed script run by this interpreter
+            [sys.executable, "-I", "-c", _INTEGRATED_GPU_QUERY], capture_output=True, timeout=60, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return query.returncode == 0
+
+
 def _apply_jax_subprocess_env(env: dict[str, str]) -> dict[str, str]:
     """Apply JAX environment settings based on subprocess GPU visibility.
 
     CLI subprocesses are ephemeral (run one job and exit), so JAX preallocation
     is fine and even beneficial for performance. This undoes the preallocation
-    restrictions set by persistent_worker.py for the long-lived worker process.
+    restrictions set by persistent_worker.py for the long-lived worker process,
+    except on an integrated GPU: there the preallocated 75% is taken from host RAM,
+    and the host's OOM killer terminates the subprocess.
 
     Args:
         env (dict[str, str]): Environment variables dict to modify in-place.
 
     - If CUDA_VISIBLE_DEVICES grants GPU access: remove preallocation restrictions
-      so JAX can fully utilize the allocated GPU(s).
+      so JAX can fully utilize the allocated GPU(s), unless the GPU shares system memory.
     - If CUDA_VISIBLE_DEVICES is empty (CPU-only): set JAX_PLATFORMS=cpu to
       prevent JAX from probing for GPUs.
     """
     if parse_cuda_visible_devices(env.get("CUDA_VISIBLE_DEVICES", "")):
         # Subprocess has GPU access; allow JAX preallocation (ephemeral process)
-        env.pop("XLA_PYTHON_CLIENT_PREALLOCATE", None)
-        env.pop("XLA_PYTHON_CLIENT_ALLOCATOR", None)
+        if not gpu_shares_system_memory():
+            env.pop("XLA_PYTHON_CLIENT_PREALLOCATE", None)
+            env.pop("XLA_PYTHON_CLIENT_ALLOCATOR", None)
         env.pop("JAX_PLATFORMS", None)
     else:
         # No GPUs; force CPU-only so JAX doesn't probe for devices

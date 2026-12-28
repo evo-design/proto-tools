@@ -54,6 +54,7 @@ import json
 import logging
 import os
 import platform
+import re
 import shutil
 import signal
 import subprocess
@@ -157,6 +158,61 @@ def _is_transient_os_error(exc: BaseException) -> bool:
         else:
             current = None if current.__suppress_context__ else current.__context__
     return False
+
+
+_TORCH_CUDA_LINE = re.compile(r"^cuda\b[^=]*=\s*['\"](\d+)\.(\d+)", re.MULTILINE)
+_JAX_CUDA_PLUGIN = re.compile(r"jax_cuda(\d+)_plugin-")
+
+
+def _installed_cuda_builds(env_path: Path) -> dict[str, str | None]:
+    """Return the torch and JAX CUDA builds installed in an env, such as ``cu126`` and ``cuda13``.
+
+    Reads what the env holds rather than what the host recommended, since a toolkit can pin its own
+    build. A package absent or built without CUDA gives None.
+
+    Args:
+        env_path (Path): The env's prefix.
+
+    Returns:
+        dict[str, str | None]: The ``Torch CUDA build`` and ``JAX CUDA build`` STATUS.txt fields.
+    """
+    torch_build = jax_build = None
+    for site in env_path.glob("lib/python*/site-packages"):
+        version_py = site / "torch" / "version.py"
+        if torch_build is None and version_py.is_file():
+            match = _TORCH_CUDA_LINE.search(version_py.read_text(errors="replace"))
+            torch_build = f"cu{match[1]}{match[2]}" if match else None
+        if jax_build is None:
+            jax_build = next(
+                (
+                    f"cuda{m[1]}"
+                    for d in site.glob("jax_cuda*_plugin-*.dist-info")
+                    if (m := _JAX_CUDA_PLUGIN.match(d.name))
+                ),
+                None,
+            )
+    return {"Torch CUDA build": torch_build, "JAX CUDA build": jax_build}
+
+
+def _build_status_lines(env: dict[str, str], env_path: Path) -> str:
+    """Return the STATUS.txt lines recording the compute build an env was set up for.
+
+    A CUDA build also records the driver it was built on and the torch and JAX CUDA builds it
+    installed, which :meth:`ToolInstance._driver_too_old_reason` reads.
+
+    Args:
+        env (dict[str, str]): The setup environment, holding ``detect_compute_environment``'s values.
+        env_path (Path): The env's prefix, read for its installed CUDA builds.
+
+    Returns:
+        str: The lines, each ending in a newline.
+    """
+    platform = env.get("DETECTED_COMPUTE_PLATFORM", "cpu")
+    fields: dict[str, str | None] = {"Compute platform": platform}
+    if platform == "cuda":
+        fields["Driver"] = env.get("DETECTED_DRIVER_VERSION")
+        fields.update(_installed_cuda_builds(env_path))
+    return "".join(f"{name}: {value}\n" for name, value in fields.items() if value)
 
 
 def _status_field(status: str, name: str) -> str | None:
@@ -979,8 +1035,10 @@ class ToolInstance:
                                 _status_field(status, "Last failed error"),
                                 _status_field(status, "Last failed log"),
                             )
-                        # A CPU build being rebuilt for the GPU is reported by _create_env, which every rebuild runs
-                        elif unchanged and self._built_without_gpu_now_visible(status):
+                        # A rebuild for the GPU or this driver is reported by _create_env, which every rebuild runs
+                        elif unchanged and (
+                            self._built_without_gpu_now_visible(status) or self._driver_too_old_reason(status)
+                        ):
                             pass
                         elif problem is not None:
                             logger.info(
@@ -3015,8 +3073,36 @@ class ToolInstance:
             stale = any(self.env_path.glob("lib/python*/site-packages/torch-*+cpu.dist-info"))
         return stale
 
+    def _driver_too_old_reason(self, status: str) -> str | None:
+        """Return why the env cannot run on this machine's driver, or None when it can.
+
+        Stale only when this driver is older than the build driver and too old for one of the env's
+        CUDA builds (older than the oldest driver ``compute_deps`` hands that build to). Keeps the env
+        when it cannot tell: an unreadable driver, no GPU, or no recorded build.
+
+        Args:
+            status (str): The env's STATUS.txt.
+
+        Returns:
+            str | None: The reason, or None when the env runs here.
+        """
+        from proto_tools.utils import compute_deps
+
+        now = compute_deps.detect_compute_environment()
+        built_on = _status_field(status, "Driver")
+        if now["DETECTED_COMPUTE_PLATFORM"] != "cuda" or built_on is None:
+            return None
+        driver = int(now["DETECTED_DRIVER_VERSION"])
+        if driver == 0 or driver >= int(built_on):
+            return None
+        for build in (_status_field(status, "Torch CUDA build"), _status_field(status, "JAX CUDA build")):
+            needs = compute_deps.min_driver_for(build) if build else None
+            if needs is not None and driver < needs:
+                return f"it was built for {build}, which needs NVIDIA driver {needs}+, and this machine has driver {driver}"
+        return None
+
     def _is_env_ok(self) -> bool:
-        """Check STATUS.txt, the Python executable, the setup hash, the compute platform, and the weights."""
+        """Check STATUS.txt, the Python executable, the setup hash, the compute build, and the weights."""
         status_file = self.env_path / "STATUS.txt"
         if not status_file.exists():
             return False
@@ -3038,7 +3124,7 @@ class ToolInstance:
             # Compare stored hash to current setup files
             if _status_field(status, "Setup hash") != self._setup_hash():
                 return False
-            if self._built_without_gpu_now_visible(status):
+            if self._built_without_gpu_now_visible(status) or self._driver_too_old_reason(status):
                 return False
             # Weights setup.sh downloaded may have been deleted since (e.g. a scratch purge)
             return weights_problem(self.env_path) is None
@@ -3105,6 +3191,8 @@ class ToolInstance:
                         "Rebuilding %s for the GPU: it was built where no GPU was visible, so it has CPU-only packages",
                         self.toolkit,
                     )
+                elif reason := self._driver_too_old_reason(status):
+                    logger.warning("Rebuilding %s: %s", self.toolkit, reason)
                 logger.info("Moving environment at %s aside to %s while it rebuilds", self.env_path, previous)
                 shutil.rmtree(previous, ignore_errors=True)
                 self.env_path.rename(previous)
@@ -3291,8 +3379,7 @@ class ToolInstance:
         if returncode == 0:
             write_manifest(self.env_path, self.toolkit)
             status_file.write_text(
-                f"SUCCESS\nSetup hash: {self._setup_hash()}\n"
-                f"Compute platform: {env.get('DETECTED_COMPUTE_PLATFORM', 'cpu')}\n"
+                f"SUCCESS\nSetup hash: {self._setup_hash()}\n{_build_status_lines(env, self.env_path)}"
             )
             logger.debug("Environment setup completed for %s", self.toolkit)
             self._clean_package_archives(mamba_bin)

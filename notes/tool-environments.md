@@ -26,10 +26,19 @@ Tools with PyTorch/JAX dependencies use **centralized hardware detection** (`uti
 | `DETECTED_DRIVER_VERSION` | `"570"` | NVIDIA driver major version |
 | `DETECTED_CUDA_VERSION` | `"12"` | CUDA toolkit major version |
 | `RECOMMENDED_TORCH_SPEC` | `"torch>=2.8,<3"` | PyTorch version constraint for detected driver |
+| `RECOMMENDED_TORCH_INDEX` | `"https://download.pytorch.org/whl/cu128"` | PyTorch wheel index for detected driver and CPU architecture |
 | `RECOMMENDED_JAX_SPEC` | `"jax[cuda12]>=0.4.20,<1"` | JAX version constraint with CUDA plugin |
 | `RECOMMENDED_JAX_VARIANT` | `"cuda12"` | JAX CUDA variant (cuda12, cuda13) |
+| `RECOMMENDED_TORCH_FLOOR` | `"2.9.1"` | First torch on an index that serves no older release; set only for cu130 |
+| `FLASH_ATTN_CUDA_ARCHS` | `"120"` | linux-aarch64 only: limits flash-attn source builds to this GPU's architecture (see below) |
+
+flash-attn publishes no prebuilt wheels for some platforms (such as linux-aarch64), so setup compiles it from source there. By default the build ignores `TORCH_CUDA_ARCH_LIST` and compiles kernels for four GPU architectures, several times the work needed. On linux-aarch64, proto-tools sets `FLASH_ATTN_CUDA_ARCHS` to the detected GPU's architecture family, so the build compiles only the kernels that GPU runs. A toolkit that lists it under `[passthrough]` in `env_vars.txt` lets a user's own value replace the detected one.
 
 Every tool env is created with `pip` and `uv` (pinned by `UV_VERSION` in `proto_tools/utils/tool_instance.py`, or by the tool's optional `uv_version.txt`, as described in [uv Version Override](#uv-version-override)), so `setup.sh` calls `uv pip install` directly and never installs uv itself.
+
+The torch index depends on CPU architecture as well as driver. PyTorch's wheels for one CUDA version can support different GPUs on different CPU architectures. For example, the linux-aarch64 cu128 and cu129 wheels cannot compile GPU kernels at runtime for the newest GPU architectures, so ordinary torch operations fail on first use. `compute_deps.py` checks a per-architecture table before the general one and moves such machines to an index that supports their GPUs. Today that table moves linux-aarch64 with driver 580+ to cu130 torch (2.9+). `proto_install_cuda_toolkit` matches the CUDA toolkit's major version to the torch build, because torch refuses to build extensions with an nvcc of another major version.
+
+Triton compiles its kernels with the `ptxas` bundled in its wheel. When that `ptxas` is older than the GPU, it rejects the GPU's architecture and every Triton kernel fails. `proto_use_cuda_env_ptxas` points Triton at the env's own CUDA toolkit `ptxas` instead. `proto_install_cuda_toolkit` calls it where the bundled `ptxas` is known to lag (today, CUDA 13 toolkits paired with cu130 torch). An env that installs its own CUDA toolkit calls it itself. It sets `TRITON_PTXAS_PATH` with `setdefault`, so a caller's own value still wins.
 
 ### Standard PyTorch Setup Pattern
 
@@ -97,6 +106,10 @@ Some tools have hard version pins for ABI compatibility with pre-built wheels (f
 - `evo2`: `torch==2.11.0+cu129` (vLLM 0.26.0 CUDA 12.9 wheel compatibility)
 - `borzoi`: `torch==2.7.1` (flash-attn wheel compatibility)
 
+Write such a pin as `$(proto_torch_spec "torch==2.7.1")`. It prints the pin unchanged, unless the
+index serves nothing that old (`RECOMMENDED_TORCH_FLOOR` is set and newer than the pin), in which
+case it prints `torch==<floor>`. Only `==X.Y.Z` and `==X.Y.*` pins move; ranges pass through.
+
 PyTorch prunes old wheels from `download.pytorch.org/whl/<variant>`, so a pinned torch can stop
 resolving even when this repository has not changed. uv's default `first-index` strategy will not fall back to PyPI.
 Affected pins pass `--index-strategy unsafe-best-match` on the install line.
@@ -121,6 +134,19 @@ or using the environment on another machine does not rebuild it.
 `$MAMBA_BIN install` lines are not constrained.
 
 A break in a single tool is capped in that tool's `setup.sh` instead, as Mol-1 does with `triton<3.9`. Add such constraints to `UV_CONSTRAINT`: a `--constraint` flag replaces it, which drops the caps.
+
+### Overriding a Package's Own Pins
+
+uv honors every version limit a package declares, so a package whose metadata is stricter than its code can block an install. An upper bound on torch pulls in a torch that may not exist for this GPU or platform, and a dependency with no wheel for this platform fails the install. `proto_uv_override_file` writes override requirements that replace those declarations. To drop a dependency, override it with a marker that never matches:
+
+```bash
+uv pip install -r requirements.txt --override "$(proto_uv_override_file torch 'tensorflow-cpu; sys_platform == "never"')"
+```
+
+It writes one requirement per argument to a file inside the env and prints its path. `--override`
+adds to `UV_CONSTRAINT` rather than replacing it, so the dependency caps still apply. An override
+that conflicts with a cap fails the install. An ejected setup (`PROTO_<TOOLKIT>_STANDALONE_DIR`)
+sources the same helpers.
 
 ### Compatibility Matrices
 
@@ -203,7 +229,9 @@ When `ToolInstance._create_env()` runs `standalone/setup.sh` to build a tool's v
 
 Regardless of either flag, the combined output is always written to `<env_path>/setup.log` during setup, so you can inspect it after the fact from any env that still has its files on disk.
 
-A working env whose setup files changed (or that was built without a GPU and now sees one) is moved to `<env_path>.previous` while it rebuilds. If the rebuild fails, the working env is restored and the failure is recorded in it: the failed build's log is kept as `<env_path>/failed_setup.log`, and STATUS.txt gains `Last failed rebuild`, `Last failed setup hash`, `Last failed error` and `Last failed log` lines. The next session that rebuilds with the same setup files warns that they previously failed. A successful rebuild starts from a fresh env, so both are dropped.
+Setup records in STATUS.txt the driver an env was built on and the torch and JAX CUDA builds it installed (`Driver: 580`, `Torch CUDA build: cu130`, `JAX CUDA build: cuda13`). Without this record, an env reused from shared storage on a node with an older driver fails at runtime. proto-tools rebuilds the env, with a warning, when this machine's driver is older than the build driver and too old for one of its builds. It keeps the env when it cannot tell: an unreadable driver, no GPU, or an env built before this record existed. So on shared storage, a node with an older driver rebuilds once, and that env also runs on the newer nodes.
+
+A working env whose setup files changed (or that was built without a GPU and now sees one, or for a newer driver than this machine has) is moved to `<env_path>.previous` while it rebuilds. If the rebuild fails, the working env is restored and the failure is recorded in it: the failed build's log is kept as `<env_path>/failed_setup.log`, and STATUS.txt gains `Last failed rebuild`, `Last failed setup hash`, `Last failed error` and `Last failed log` lines. The next session that rebuilds with the same setup files warns that they previously failed. A successful rebuild starts from a fresh env, so both are dropped.
 
 Both variables default to off, so setup output stays quiet unless a caller opts in. See `tests/tool_infra_tests/test_tool_instance.py::test_run_setup_script_*` for the behavior contract.
 
@@ -282,8 +310,9 @@ Tools that JIT-compile CUDA C++ extensions install a compatible GCC from conda-f
 **Why sysroot 2.17 for GCC 12 tools:** conda-forge GCC packages pull in the latest sysroot by default, but sysroot 2.34+ adds `_Float32`/`_Float16` typedefs in `<stdlib.h>` that nvcc 12.1's EDG parser rejects, so pinning to glibc 2.17 avoids this.
 
 **Pattern:**
-1. Add `gcc`/`gxx` (+ `sysroot_linux-64` if needed) to the micromamba create command
-2. For runtime JIT tools (protenix), also set `CC`/`CXX` in `sitecustomize.py`
+1. Pass `cuda-nvcc` (pinned to the toolkit version: `cuda-version` alone does not hold it) and `gcc`/`gxx` (+ `sysroot_linux-64` if needed) as extra packages to `proto_install_cuda_toolkit`, with the toolkit version pinned
+2. Call `proto_cuda_build_env`. It exports `CUDA_HOME` and `CUDA_TARGETS_INCLUDE`, links the `targets/<arch>/include` headers into `$CUDA_HOME/include` (the only place torch's `cpp_extension` looks), repairs a dangling `libcudart.so`, and puts the env's `nvcc`, headers and libraries on the build paths
+3. If the tool also compiles CUDA code at runtime, set `CC`/`CXX` to the env's compilers in `sitecustomize.py`. Otherwise the runtime build uses the system gcc, which nvcc may reject
 
 ## Cache Management for ABI-Sensitive Packages
 
@@ -443,6 +472,14 @@ The downloader streams chunks with a per-read socket timeout, validates the fina
 ## Compile-from-Source Tools
 
 Tools distributed as C/C++ source compile during `setup.sh`, so no `binary_config.py` or `requirements.txt` is needed. The script just checks for the compiler (`g++`), clones the source, compiles into the venv's `bin/`, and cleans up. Use `BUILD_DIR` (not `TMPDIR`) for the temporary clone directory. See TMalign/USalign (`tools/structure_alignment/`) as canonical examples.
+
+Some upstream repos bundle helper binaries built only for x86_64. Two helpers replace the common
+ones on other architectures, each keeping its dependencies in its own prefix inside the env so the
+env's solve (and PyRosetta 2023.11's zlib 1.2.13 pin) is untouched: `proto_install_mkdssp <link>`
+symlinks conda-forge's DSSP 4.6.0 `mkdssp`, and `proto_build_dalphaball <dest>` builds DAlphaBall
+(Rosetta's BUNS SASA helper) with a DT_RPATH to its gfortran/gmp prefix. The binder-design toolkits
+(bindcraft, germinal, freebindcraft) call them on linux-aarch64, where a failed build fails setup
+rather than shipping an x86_64 binary that crashes mid-design.
 
 ## Standalone Helpers for CLI Subprocess Device Routing
 

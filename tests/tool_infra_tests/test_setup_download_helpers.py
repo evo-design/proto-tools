@@ -1,6 +1,6 @@
 """tests/tool_infra_tests/test_setup_download_helpers.py.
 
-Tests for the setup.sh download helpers in standalone_helpers.sh, run in bash against file:// URLs.
+Tests for the setup.sh download and build helpers in standalone_helpers.sh, run in bash (downloads against file:// URLs).
 """
 
 import hashlib
@@ -683,3 +683,26 @@ def test_git_checkout_reports_a_failed_clone(tmp_path: Path) -> None:
 
     assert result.returncode != 0
     assert "could not clone" in result.stderr
+
+
+def test_a_failed_dalphaball_build_removes_its_temp_dir(tmp_path):
+    """A build that fails partway leaves no clone behind in the temp dir."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    record = tmp_path / "clone_dest"
+    (bin_dir / "git").write_text(f'#!/bin/sh\nfor last; do :; done\nprintf %s "$last" > "{record}"\nexit 1\n')
+    (bin_dir / "git").chmod(0o755)
+
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "MAMBA_BIN": "true", "VENV_PATH": str(tmp_path)}
+    result = subprocess.run(
+        ["bash", "-c", f'set -euo pipefail; source "{_HELPERS}"; proto_build_dalphaball "{tmp_path}/DAlphaBall.gcc"'],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+
+    assert result.returncode != 0
+    clone_dir = Path(record.read_text())
+    assert clone_dir.is_absolute(), clone_dir
+    assert not clone_dir.exists(), f"{clone_dir} was left behind"

@@ -4,6 +4,7 @@ Tests for standalone_helpers.py.
 """
 
 import os
+import subprocess
 import sys
 
 import pytest
@@ -13,7 +14,11 @@ from proto_tools.utils.standalone_helpers_source.standalone_helpers import (
     _parse_cuda_indices,
     get_subprocess_device_env,
 )
+from proto_tools.utils.standalone_helpers_source.standalone_helpers import device as device_helpers
 from tests._gpu_mocks import fake_gpus
+
+# Saved before the autouse fixture below swaps it out, so its own tests can exercise the real one.
+_real_gpu_shares_system_memory = device_helpers.gpu_shares_system_memory
 
 # ── Consistency: standalone_helpers vs main codebase ──────────────────────────
 
@@ -158,6 +163,91 @@ def test_get_subprocess_device_env_hidden_parent(monkeypatch, parent):
 
 
 # ── JAX environment variables ─────────────────────────────────────────────────
+
+
+@pytest.fixture(autouse=True)
+def _discrete_gpu(monkeypatch):
+    """Model a discrete GPU unless a test says otherwise, whatever GPU the test host has."""
+    monkeypatch.setattr(device_helpers, "gpu_shares_system_memory", lambda: False)
+
+
+def test_gpu_subprocess_keeps_jax_preallocation_off_on_integrated_gpu(monkeypatch):
+    """On a GPU that shares system memory, preallocating 75% of it starves the host.
+
+    earlyoom then SIGTERMs the subprocess and the memory watchdog can kill the whole user session,
+    so the worker's no-preallocation settings stay in place.
+    """
+    monkeypatch.setattr(device_helpers, "gpu_shares_system_memory", lambda: True)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    monkeypatch.setenv("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+    monkeypatch.setenv("XLA_PYTHON_CLIENT_ALLOCATOR", "platform")
+    monkeypatch.setenv("JAX_PLATFORMS", "cpu")
+
+    env = get_subprocess_device_env("cuda:0")
+
+    assert env["XLA_PYTHON_CLIENT_PREALLOCATE"] == "false"
+    assert env["XLA_PYTHON_CLIENT_ALLOCATOR"] == "platform"
+    assert "JAX_PLATFORMS" not in env
+
+
+class _FakeLibcuda:
+    """libcuda stand-in whose cuDeviceGetAttribute reports the given CU_DEVICE_ATTRIBUTE_INTEGRATED."""
+
+    def __init__(self, integrated: int) -> None:
+        self.integrated = integrated
+
+    def cuInit(self, flags):
+        return 0
+
+    def cuDeviceGet(self, device, ordinal):
+        return 0
+
+    def cuDeviceGetAttribute(self, value, attribute, device):
+        value._obj.value = self.integrated if attribute == 18 else 0
+        return 0
+
+
+def _missing_libcuda(name):
+    raise OSError(f"{name}: cannot open shared object file")
+
+
+@pytest.mark.parametrize(
+    ("cdll", "exit_code"),
+    [
+        (lambda name: _FakeLibcuda(integrated=0), 1),  # discrete GPU
+        (lambda name: _FakeLibcuda(integrated=1), 0),  # integrated GPU
+    ],
+    ids=["discrete", "integrated"],
+)
+def test_integrated_gpu_query_reads_the_driver_integrated_attribute(monkeypatch, cdll, exit_code):
+    """The child's query exits 0 only for a driver-reported integrated GPU."""
+    monkeypatch.setattr("ctypes.CDLL", cdll)
+    with pytest.raises(SystemExit) as exited:
+        exec(device_helpers._INTEGRATED_GPU_QUERY, {})  # noqa: S102
+    assert exited.value.code == exit_code
+
+
+@pytest.mark.parametrize(
+    ("outcome", "shares"),
+    [
+        (subprocess.CompletedProcess([], 0), True),
+        (subprocess.CompletedProcess([], 1), False),
+        (subprocess.TimeoutExpired("python", 60), False),
+        (OSError("no interpreter"), False),
+    ],
+    ids=["integrated", "discrete-or-crashed", "timeout", "spawn-failed"],
+)
+def test_gpu_shares_system_memory_asks_a_child_process(monkeypatch, outcome, shares):
+    """The answer comes from the child's exit code, and the caller itself never loads libcuda."""
+
+    def fake_run(*args, **kwargs):
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(device_helpers.subprocess, "run", fake_run)
+    monkeypatch.setattr("ctypes.CDLL", _missing_libcuda)
+    assert _real_gpu_shares_system_memory.__wrapped__() is shares
 
 
 def test_gpu_subprocess_removes_jax_preallocation_restrictions(monkeypatch):

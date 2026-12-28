@@ -8,47 +8,28 @@ from unittest.mock import patch
 import pytest
 
 from proto_tools.utils import system_info
-from proto_tools.utils.compute_deps import (
-    _get_jax_spec,
-    _get_torch_index,
-    _get_torch_spec,
-    detect_compute_environment,
-)
+from proto_tools.utils.compute_deps import detect_compute_environment
 from proto_tools.utils.system_info import GPUDevice, GPUInfo, get_gpu_info
 from tests._gpu_mocks import install_fake_gpus
 
-# ── Compatibility matrix lookup ──────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    "driver,expected_spec,expected_variant",
-    [
-        (400, "torch>=2.1,<2.4", "cu118"),
-        (525, "torch>=2.4,<3", "cu126"),
-        (549, "torch>=2.4,<3", "cu126"),
-        (550, "torch>=2.5,<3", "cu126"),
-        (569, "torch>=2.5,<3", "cu126"),
-        (570, "torch>=2.8,<3", "cu128"),
-        (999, "torch>=2.8,<3", "cu128"),
-    ],
+_AARCH64_GPU_INFO = GPUInfo(
+    available=True,
+    count=1,
+    driver_version="580.95.05",
+    cuda_version="13.0",
+    devices=[GPUDevice(index=0, name="GPU", compute_capability="12.1", vram_gb=16.0)],
 )
-def test_torch_spec_and_index_pick_the_highest_bucket_at_or_below_driver(driver, expected_spec, expected_variant):
-    """Each driver maps to the newest compatibility bucket it satisfies, including bucket boundaries."""
-    assert _get_torch_spec(driver) == expected_spec
-    assert _get_torch_index(driver) == f"https://download.pytorch.org/whl/{expected_variant}"
 
 
-def test_cuda13_requires_driver_580():
-    """JAX cuda13 variant should only be used with driver >= 580."""
-    # Driver 570 with CUDA 13 should fall back to cuda12
-    spec, variant = _get_jax_spec(570, 13)
-    assert variant == "cuda12"
-    assert "cuda12" in spec
-
-    # Driver 580+ with CUDA 13 should use cuda13
-    spec, variant = _get_jax_spec(580, 13)
-    assert variant == "cuda13"
-    assert "cuda13" in spec
+@pytest.mark.parametrize(("machine", "flash_attn_archs"), [("aarch64", "120"), ("x86_64", None)])
+def test_flash_attn_builds_target_the_detected_gpu_family_on_aarch64(machine, flash_attn_archs):
+    """linux-aarch64 builds flash-attn from source, so it compiles only the GPU's arch family; x86_64 installs wheels."""
+    with (
+        patch("proto_tools.utils.system_info.get_gpu_info", return_value=_AARCH64_GPU_INFO),
+        patch("proto_tools.utils.compute_deps.platform.machine", return_value=machine),
+    ):
+        env = detect_compute_environment()
+    assert env.get("FLASH_ATTN_CUDA_ARCHS") == flash_attn_archs
 
 
 # ── detect_compute_environment ───────────────────────────────────────────────

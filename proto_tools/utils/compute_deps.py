@@ -27,6 +27,7 @@ References:
 
 import functools
 import logging
+import platform
 
 logger = logging.getLogger(__name__)
 
@@ -62,12 +63,28 @@ _TORCH_COMPATIBILITY = {
     0: ("2.1", "2.4", "cu118"),  # Fallback for older drivers (CUDA 11.x era)
 }
 
+# linux-aarch64 buckets checked before _TORCH_COMPATIBILITY. The aarch64 cu128 (and cu129) wheels
+# bundle an NVRTC that cannot target newer GPU architectures, so every jiterator kernel fails ("nvrtc:
+# error: invalid value for --gpu-architecture"), and their rowwise fp8 torch._scaled_mm aborts with
+# an arch-conditional MMA error. The cu130 wheels (torch 2.9+, driver 580+) handle both.
+_AARCH64_TORCH_COMPATIBILITY = {
+    580: ("2.9", "3", "cu130"),
+}
+
+# The torch release that replaces a toolkit's older pin on an index serving nothing that old.
+# setup.sh reads it as RECOMMENDED_TORCH_FLOOR through proto_torch_spec. cu130 starts at torch 2.9.
+_TORCH_INDEX_FLOOR = {
+    "cu130": "2.9.1",
+}
+
 _TORCH_INDEX_BASE = "https://download.pytorch.org/whl"
 
 # JAX version compatibility by NVIDIA driver major version
 # Based on official JAX docs (https://docs.jax.dev/en/latest/installation.html)
 # JAX cuda12 requires driver >= 525, JAX cuda13 requires driver >= 580
 # Format: {min_driver_major: (min_jax_version, max_jax_version_exclusive)}  # noqa: ERA001 -- format docs
+_JAX_CUDA13_MIN_DRIVER = 580
+
 _JAX_COMPATIBILITY = {
     525: ("0.4.20", "1"),  # Driver 525+ supports jax[cuda12] (all modern versions)
     0: ("0.4.20", "1"),  # Fallback (same as above, JAX requires modern drivers)
@@ -77,44 +94,51 @@ _JAX_COMPATIBILITY = {
 # ============================================================================
 # Detection Functions
 # ============================================================================
-def _get_torch_entry(driver_major: int) -> tuple[str, str, str]:
-    """Look up the _TORCH_COMPATIBILITY entry for a driver version.
+def _get_torch_entry(driver_major: int, machine: str) -> tuple[str, str, str]:
+    """Look up the torch compatibility entry for a driver version and CPU architecture.
 
     Args:
         driver_major (int): NVIDIA driver major version (e.g., 550).
+        machine (str): CPU architecture as ``platform.machine()`` reports it (e.g., ``"x86_64"``).
 
     Returns:
         tuple[str, str, str]: (min_torch, max_torch_exclusive, cuda_variant).
     """
+    if machine == "aarch64":
+        for min_driver in sorted(_AARCH64_TORCH_COMPATIBILITY.keys(), reverse=True):
+            if driver_major >= min_driver:
+                return _AARCH64_TORCH_COMPATIBILITY[min_driver]
     for min_driver in sorted(_TORCH_COMPATIBILITY.keys(), reverse=True):
         if driver_major >= min_driver:
             return _TORCH_COMPATIBILITY[min_driver]
     return _TORCH_COMPATIBILITY[0]
 
 
-def _get_torch_spec(driver_major: int) -> str:
-    """Get PyTorch version constraint for a given driver version.
+def _get_torch_spec(driver_major: int, machine: str) -> str:
+    """Get PyTorch version constraint for a given driver version and CPU architecture.
 
     Args:
         driver_major (int): NVIDIA driver major version (e.g., 550).
+        machine (str): CPU architecture as ``platform.machine()`` reports it (e.g., ``"x86_64"``).
 
     Returns:
         str: PyTorch version constraint (e.g., ``"torch>=2.5,<3"``).
     """
-    min_ver, max_ver, _ = _get_torch_entry(driver_major)
+    min_ver, max_ver, _ = _get_torch_entry(driver_major, machine)
     return f"torch>={min_ver},<{max_ver}"
 
 
-def _get_torch_index(driver_major: int) -> str:
-    """Get PyTorch wheel index URL for a given driver version.
+def _get_torch_index(driver_major: int, machine: str) -> str:
+    """Get PyTorch wheel index URL for a given driver version and CPU architecture.
 
     Args:
         driver_major (int): NVIDIA driver major version (e.g., 550).
+        machine (str): CPU architecture as ``platform.machine()`` reports it (e.g., ``"x86_64"``).
 
     Returns:
         str: PyTorch wheel index URL (e.g., ``"https://download.pytorch.org/whl/cu124"``).
     """
-    _, _, variant = _get_torch_entry(driver_major)
+    _, _, variant = _get_torch_entry(driver_major, machine)
     return f"{_TORCH_INDEX_BASE}/{variant}"
 
 
@@ -130,7 +154,7 @@ def _get_jax_spec(driver_major: int, cuda_major: int) -> tuple[str, str]:
     """
     # Determine JAX CUDA variant (cuda12 or cuda13)
     # JAX cuda13 requires driver >= 580, fall back to cuda12 if driver too old
-    if cuda_major >= 13 and driver_major < 580:
+    if cuda_major >= 13 and driver_major < _JAX_CUDA13_MIN_DRIVER:
         jax_variant = "cuda12"
     elif cuda_major < 12:
         jax_variant = "cuda11"
@@ -148,6 +172,30 @@ def _get_jax_spec(driver_major: int, cuda_major: int) -> tuple[str, str]:
     min_ver, max_ver = _JAX_COMPATIBILITY[0]
     jax_spec = f"jax[{jax_variant}]>={min_ver},<{max_ver}"
     return jax_spec, jax_variant
+
+
+def min_driver_for(build: str) -> int | None:
+    """Return the oldest NVIDIA driver major this module hands ``build`` to, or None for one it never picks.
+
+    An env built for ``build`` can run on any driver at least this new.
+
+    Args:
+        build (str): A torch index variant (``"cu130"``) or a JAX CUDA variant (``"cuda13"``).
+
+    Returns:
+        int | None: The driver major, or None for a build this module never picks.
+    """
+    if build == "cuda13":
+        return _JAX_CUDA13_MIN_DRIVER
+    if build in {"cuda12", "cuda11"}:
+        return 0
+    drivers = [
+        driver
+        for table in (_TORCH_COMPATIBILITY, _AARCH64_TORCH_COMPATIBILITY)
+        for driver, (_min, _max, variant) in table.items()
+        if variant == build
+    ]
+    return min(drivers) if drivers else None
 
 
 @functools.lru_cache(maxsize=1)
@@ -210,8 +258,9 @@ def detect_compute_environment() -> dict[str, str]:
         cuda_major = 12
 
     # Get recommended specs
-    torch_spec = _get_torch_spec(driver_major)
-    torch_index = _get_torch_index(driver_major)
+    machine = platform.machine()
+    torch_spec = _get_torch_spec(driver_major, machine)
+    torch_index = _get_torch_index(driver_major, machine)
     jax_spec, jax_variant = _get_jax_spec(driver_major, cuda_major)
 
     logger.debug(
@@ -230,6 +279,8 @@ def detect_compute_environment() -> dict[str, str]:
         "RECOMMENDED_JAX_SPEC": jax_spec,
         "RECOMMENDED_JAX_VARIANT": jax_variant,
     }
+    if floor := _TORCH_INDEX_FLOOR.get(torch_index.rsplit("/", 1)[-1]):
+        env["RECOMMENDED_TORCH_FLOOR"] = floor
 
     # Export GPU compute capability for CUDA JIT compilation.
     # Use major.0 since nvcc/PyTorch only recognize major versions (e.g., "12.0" not "12.1").
@@ -238,5 +289,10 @@ def detect_compute_environment() -> dict[str, str]:
         if cc:
             cc_major = cc.split(".")[0]
             env["TORCH_CUDA_ARCH_LIST"] = f"{cc_major}.0"
+            # flash-attn ignores TORCH_CUDA_ARCH_LIST and builds four archs by default. Every linux-aarch64
+            # build compiles from source on the GPU that runs it, so build just that GPU's arch family.
+            # A toolkit that builds it passes the user's own value through env_vars.txt, which wins over this.
+            if machine == "aarch64":
+                env["FLASH_ATTN_CUDA_ARCHS"] = f"{cc_major}0"
 
     return env
