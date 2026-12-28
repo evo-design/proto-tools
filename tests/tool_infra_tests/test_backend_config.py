@@ -764,6 +764,11 @@ def _register_device_probe(registry, key, config_class, *, gpu_only=False, devic
     return seen
 
 
+def test_ignored_by_refuses_a_tuple_missing_its_comma():
+    with pytest.raises(TypeError, match="trailing comma"):
+        ConfigField(default=2, title="Workers", description="Loader workers.", ignored_by=("mockbe"))
+
+
 @fake_gpus(2)
 def test_gpu_device_reaches_the_tool_resolved(clean_registry, cpu_notices):
     seen = _register_device_probe(clean_registry, "gpu-default-tool", _Default)

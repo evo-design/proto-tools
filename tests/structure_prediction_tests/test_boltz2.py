@@ -148,6 +148,34 @@ def test_build_chain_msa_paths_appends_deep_unpaired_with_key_minus_one(tmp_path
     assert [r["key"] for r in rows_b] == ["-1", "1", "2", "-1"]
 
 
+def test_build_chain_msa_paths_leaves_out_a_paired_row_the_chain_has_no_partner_in(tmp_path):
+    """Boltz-2's own MSA step drops a chain's all-gap paired rows, so the row pairs only the chains that have it."""
+    import csv as _csv
+
+    query_a, query_b = "MKTAYIAKQR", "GSHMEELLSK"
+    cx = Complex(
+        chains=[
+            Chain(id="A", sequence=query_a, entity_type="protein"),
+            Chain(id="B", sequence=query_b, entity_type="protein"),
+        ]
+    )
+    msas = ComplexMSAs(
+        per_chain={
+            0: MSA(aligned_sequences=[query_a, "MKTAYIAKQA", "MKTAYIAKQE"]),
+            1: MSA(aligned_sequences=[query_b, "-" * len(query_b), "GSHMEELLSE"]),
+        },
+        paired=True,
+    )
+
+    paths, sent = build_chain_msa_paths(cx, msas, str(tmp_path))
+
+    rows_a = list(_csv.DictReader(Path(paths["A"]).read_text().splitlines()))
+    rows_b = list(_csv.DictReader(Path(paths["B"]).read_text().splitlines()))
+    assert [r["key"] for r in rows_a] == ["-1", "1", "2"]
+    assert [(r["sequence"], r["key"]) for r in rows_b] == [(query_b, "-1"), ("GSHMEELLSE", "2")]
+    assert (sent[0].rows, sent[1].rows) == (3, 2)
+
+
 def test_build_chain_msa_paths_never_pairs_an_unpaired_bundle(tmp_path):
     """Unpaired heterocomplex rows get key=-1: row-index keys would make boltz pair unrelated rows."""
     import csv as _csv
@@ -372,6 +400,48 @@ def test_boltz2_pae_surface():
     expected = sum(sum(row) for row in pae) / (n * n)
     assert on_m["avg_pae"] == pytest.approx(expected, abs=1e-3)
     assert_metrics_in_spec(on)
+    # The B-factor column is labelled pLDDT, so it holds 0 to 100 values, not 0 to 1.
+    structure = on.structures[0]
+    b_factors = [atom.b_iso for model in structure.gemmi_struct for chain in model for res in chain for atom in res]
+    assert structure.b_factor_type.value == "pLDDT"
+    assert min(b_factors) >= 0.0 and 1.0 < max(b_factors) <= 100.0
+
+
+_T4_LYSOZYME_MSA = Path(__file__).parents[1] / "dummy_data" / "t4_lysozyme_64.a3m"
+
+
+@pytest.mark.uses_gpu
+def test_boltz2_folds_with_the_msa_it_is_given():
+    """T4 lysozyme folds to a confident global fold only from its alignment, so the model must be reading the rows.
+
+    Sixty-four homolog rows lift pTM from about 0.4 to about 0.9. A backend that dropped the rows, or
+    fed them misaligned, would leave the two folds alike.
+    """
+    msa = MSA.from_file(_T4_LYSOZYME_MSA)
+    sequence = msa.aligned_sequences[0]
+    config = Boltz2Config(device="gpu", seed=1)
+    alone = run_boltz2(Boltz2Input(complexes=[sequence]), config.model_copy(update={"use_msa": False}))
+    aligned = run_boltz2(Boltz2Input(complexes=[sequence], msas=[ComplexMSAs(per_chain={0: msa})]), config)
+
+    (chain,) = aligned.structures[0].msa_conditioning.chains
+    assert (chain.status, chain.rows, chain.requested_source) == ("consumed", 64, "supplied")
+    assert alone.structures[0].msa_conditioning.chains[0].status == "not_requested"
+    assert aligned.structures[0].metrics["ptm"] - alone.structures[0].metrics["ptm"] > 0.3
+
+
+@pytest.mark.uses_gpu
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "change",
+    [{"seed": 2}, {"recycling_steps": 1}, {"sampling_steps": 20}, {"step_scale": 1.0}],
+    ids=lambda change: next(iter(change)),
+)
+def test_boltz2_each_setting_changes_the_fold(change):
+    """Every sampling setting reaches the model: changing one changes the structure, on any backend."""
+    inputs = Boltz2Input(complexes=[_CRO_SEQUENCE])
+    base = {"device": "gpu", "use_msa": False, "sampling_steps": 40, "seed": 1}
+    baseline = run_boltz2(inputs, Boltz2Config(**base)).structures[0].structure
+    assert run_boltz2(inputs, Boltz2Config(**{**base, **change})).structures[0].structure != baseline
 
 
 # ── Benchmark ───────────────────────────────────────────────────────────────
@@ -491,10 +561,13 @@ def test_boltz2_reload_on_change_covers_load_threaded_fields():
         "affinity_mw_correction",
     }
     assert {"max_msa_seqs", "num_workers", "seed"}.isdisjoint(Boltz2AffinityConfig.reload_fields())
+    # cf-af3 takes every one of them per fold, so none restarts the colabfold worker.
+    assert Boltz2Config.reload_fields("colabfold") == set()
 
 
 @pytest.mark.uses_gpu
 @pytest.mark.slow
+@pytest.mark.pins_backend("reference")
 def test_boltz2_reload_on_change_restarts_worker_only_for_load_fields(caplog):
     """A marked load field restarts the persistent worker; a predict-time field does not.
 
@@ -507,7 +580,7 @@ def test_boltz2_reload_on_change_restarts_worker_only_for_load_fields(caplog):
     from proto_tools.utils.tool_instance import ToolInstance
 
     inputs = Boltz2Input(complexes=[_CRO_SEQUENCE])
-    base = {"use_msa": False, "sampling_steps": 25, "diffusion_samples": 1, "seed": 42}
+    base = {"backend": "reference", "use_msa": False, "sampling_steps": 25, "diffusion_samples": 1, "seed": 42}
 
     with ToolInstance.persist_tool("boltz2"):
         assert run_boltz2(inputs, Boltz2Config(**base, step_scale=1.5)).success
@@ -526,6 +599,7 @@ def test_boltz2_reload_on_change_restarts_worker_only_for_load_fields(caplog):
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend("reference")
 def test_boltz2_reported_msa_caps_match_boltz():
     """Boltz accepts the pinned num_subsampled_msa, and its featurizer caps rows where we report."""
     from proto_tools.tools.structure_prediction.boltz2.helpers import BOLTZ2_FEATURIZER_MAX_ROWS

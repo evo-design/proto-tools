@@ -1,0 +1,9 @@
+# Environment variables for the colabfold shared env (colabfold-binaries' native ports).
+#
+# Lines starting with # are comments and will be ignored.
+# Variables listed under [passthrough] are inherited from the parent environment.
+
+[passthrough]
+# A locally built colabfold-binaries tarball to install instead of the pinned release. Unless it is
+# the pinned asset itself, its <path>.sha256 must sit beside it. Read only when the env is built.
+PROTO_COLABFOLD_TARBALL

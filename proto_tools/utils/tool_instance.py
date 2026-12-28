@@ -661,7 +661,7 @@ class ToolInstance:
         if config is not None:
             verbose = config.verbose
             timeout = config.effective_timeout()
-            reload_on = type(config).reload_fields()
+            reload_on = type(config).reload_fields(backend)
         else:
             verbose = 0
             timeout = DEFAULT_TIMEOUT
@@ -3207,27 +3207,30 @@ class ToolInstance:
         raise ValueError(f"No standalone script found for tool {toolkit!r}")
 
     def _setup_hash(self) -> str:
-        """Short SHA-256 of setup.sh, requirements.txt, env_vars.txt, and the version files for change detection."""
+        """Short SHA-256 of every setup input beside ``setup.sh``, and the resolved version files, for change detection.
+
+        Every file in the folder counts, by name and content, so one ``setup.sh`` reads on its own (a
+        pinned release, say) rebuilds the env when it changes. Left out are the files setup never
+        installs: Python sources, which the worker runs from the checkout, ``platforms.yaml``,
+        dotfiles and subfolders.
+        """
         h = hashlib.sha256()
-        h.update(self.setup_script.read_bytes())
-        req = self.setup_script.parent / "requirements.txt"
-        if req.exists():
-            h.update(req.read_bytes())
-        env_vars = self.setup_script.parent / "env_vars.txt"
-        if env_vars.exists():
-            h.update(env_vars.read_bytes())
-        python_version_file = self.setup_script.parent / "python_version.txt"
-        if python_version_file.exists():
-            h.update(python_version_file.read_bytes())
-            # Include the resolved version too - ensures the hash differs across
-            # platforms when keyed-form overrides are in use, even if the file
-            # content is identical (matters when PROTO_HOME is on shared storage).
+        folder = self.setup_script.parent
+        for path in sorted(folder.iterdir()):
+            if (
+                path.is_file()
+                and path.suffix != ".py"
+                and path.name != PLATFORMS_FILE
+                and not path.name.startswith(".")
+            ):
+                h.update(path.name.encode())
+                h.update(path.read_bytes())
+        # The resolved versions too: a keyed file resolves differently across platforms (PROTO_HOME may be shared).
+        if (folder / "python_version.txt").exists():
             h.update(self._get_python_version().encode())
         # Only a tool-specific override rebuilds its env; bumping UV_VERSION does not, since uv
         # runs only while an env is built and a finished env does not depend on it.
-        uv_version_file = self.setup_script.parent / "uv_version.txt"
-        if uv_version_file.exists():
-            h.update(uv_version_file.read_bytes())
+        if (folder / "uv_version.txt").exists():
             h.update(self._get_uv_version().encode())
         return h.hexdigest()[:16]
 

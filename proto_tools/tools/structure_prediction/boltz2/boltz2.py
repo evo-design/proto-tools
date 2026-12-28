@@ -14,14 +14,21 @@ import tempfile
 from logging import getLogger
 from typing import Any, ClassVar, cast
 
+from proto_tools.backends import REFERENCE, BackendDevices
+from proto_tools.backends.colabfold import COLABFOLD
 from proto_tools.entities.structures import BFactorType, Structure
 from proto_tools.tools.structure_prediction.boltz2.helpers import (
     BOLTZ2_SUBSAMPLED_ROWS,
+    Boltz2ChainRows,
+    boltz2_chain_rows,
     boltz2_msa_subsampling,
     build_chain_msa_paths,
     complex_to_yaml,
 )
+from proto_tools.tools.structure_prediction.prediction_job import InlineMSA, colabfold_job, colabfold_metrics
 from proto_tools.tools.structure_prediction.shared_data_models import (
+    Complex,
+    ComplexMSAs,
     MSAStructurePredictionConfig,
     StructurePredictionInput,
     StructurePredictionOutput,
@@ -39,6 +46,10 @@ logger = getLogger(__name__)
 # Data Models
 # ============================================================================
 # Input:
+# cf-af3 reads at most this many rows of one chain's alignment, Boltz-2's own default for max_msa_seqs.
+COLABFOLD_MAX_CHAIN_ROWS = 8192
+
+
 class Boltz2Input(StructurePredictionInput):
     """Input object for Boltz2 structure prediction.
 
@@ -149,14 +160,14 @@ class Boltz2Metrics(Metrics):
             "availability": "depends on complex composition",
             "type": "float",
             "min": 0.0,
-            "max": None,
+            "max": 32.0,
             "better_values_are": "lower",
         },
         "complex_ipde": {
             "availability": "depends on complex composition",
             "type": "float",
             "min": 0.0,
-            "max": None,
+            "max": 32.0,
             "better_values_are": "lower",
         },
     }
@@ -229,33 +240,35 @@ class Boltz2Config(MSAStructurePredictionConfig):
 
     """
 
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}, COLABFOLD: {"cuda", "mps"}}
+
     recycling_steps: int = ConfigField(
         title="Number of Recycling Steps",
         default=3,
         ge=0,
         description="Iterative refinement passes through the model. Higher = more accurate but slower.",
-        reload_on_change=True,
+        reload_on_change=(REFERENCE,),
     )
     sampling_steps: int = ConfigField(
         title="Number of Sampling Steps",
         default=200,
         ge=1,
         description="Denoising steps in the diffusion process. Higher = more refined but slower.",
-        reload_on_change=True,
+        reload_on_change=(REFERENCE,),
     )
     diffusion_samples: int = ConfigField(
         title="Number of Diffusion Samples",
         default=1,
         ge=1,
         description="Structure samples per complex; best by confidence is kept. Higher = more thorough but slower.",
-        reload_on_change=True,
+        reload_on_change=(REFERENCE,),
     )
     step_scale: float = ConfigField(
         title="Diffusion Step Scale",
         default=1.5,
         gt=0.0,
         description="Diffusion step size (typical range 1.0-2.0). Lower values produce more sample diversity.",
-        reload_on_change=True,
+        reload_on_change=(REFERENCE,),
     )
     max_msa_seqs: int = ConfigField(
         title="Max MSA Sequences",
@@ -267,7 +280,7 @@ class Boltz2Config(MSAStructurePredictionConfig):
         title="Subsample MSA",
         default=False,
         description="Randomly subsample the MSA on each run for sample diversity (loses determinism).",
-        reload_on_change=True,
+        reload_on_change=(REFERENCE,),
     )
     num_workers: int = ConfigField(
         title="Number of Workers",
@@ -275,6 +288,7 @@ class Boltz2Config(MSAStructurePredictionConfig):
         ge=1,
         description="Number of dataloader workers for prediction.",
         include_in_key=False,
+        ignored_by=(COLABFOLD,),
     )
     timeout: int | None = ConfigField(
         title="Timeout",
@@ -283,6 +297,15 @@ class Boltz2Config(MSAStructurePredictionConfig):
         description="Maximum execution time in seconds.",
         include_in_key=False,
     )
+
+    def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
+        """Refuse a ``max_msa_seqs`` above the rows ``cf-af3`` reads of one chain's alignment."""
+        if backend == COLABFOLD and self.max_msa_seqs > COLABFOLD_MAX_CHAIN_ROWS:
+            return (
+                f"max_msa_seqs={self.max_msa_seqs} is not implemented for backend 'colabfold', "
+                f"which reads at most {COLABFOLD_MAX_CHAIN_ROWS} rows of a chain's alignment"
+            )
+        return super().incompatible_backend_reason(backend, device)
 
     @classmethod
     def minimal(cls, **kwargs: Any) -> "Boltz2Config":
@@ -463,6 +486,9 @@ def run_boltz2_on_complex(
     """
     if seed is None:
         seed = config.seed
+    if config.backend == COLABFOLD:
+        seed = seed if seed is not None else config.get_random_int()
+        return _run_on_colabfold(config, sp_complex, complex_msas, instance, seed)
     if config.verbose:
         logger.info("Using local GPU for Boltz2 structure prediction...")
 
@@ -536,5 +562,114 @@ def run_boltz2_on_complex(
         complex_msas=complex_msas,
         report_msa=True,
         msa_sent=msa_sent,
+        msa_subsampling=boltz2_msa_subsampling(max_msa_seqs=config.max_msa_seqs, subsample_msa=config.subsample_msa),
+    )
+
+
+def _row_key(row: str) -> str:
+    """Return the key Boltz-2 tells two alignment rows apart by: the residues, without gaps or case."""
+    return row.replace("-", "").upper()
+
+
+def _colabfold_msas(rows: list[Boltz2ChainRows], max_msa_seqs: int) -> dict[int, InlineMSA]:
+    """Return each chain's rows for a ``cf-af3`` job, cut as Boltz-2 cuts them.
+
+    Boltz-2 keeps the first ``max_msa_seqs`` distinct rows of a chain's base and depth rows, in that
+    order. Paired base rows go in the paired slot, where ``cf-af3`` pairs them by position, under the
+    query and the depth rows in the unpaired slot.
+    """
+    msas: dict[int, InlineMSA] = {}
+    for chain in rows:
+        # A repeated or all-gap row stays in place (cf-af3 drops it, as Boltz-2 does) and does not count.
+        seen: set[str] = set()
+        base = chain.base
+        for index, row in enumerate(chain.base):
+            key = _row_key(row)
+            if not key or key in seen:
+                continue
+            if len(seen) == max_msa_seqs:
+                base = chain.base[:index]
+                break
+            seen.add(key)
+        depth = []
+        for row in chain.depth:
+            key = _row_key(row)
+            if key and key not in seen and len(seen) < max_msa_seqs:
+                seen.add(key)
+                depth.append(row)
+        if chain.pairs:
+            msas[chain.chain.index] = InlineMSA(unpaired=[base[0], *depth], paired=base)
+        else:
+            msas[chain.chain.index] = InlineMSA(unpaired=[*base, *depth])
+    return msas
+
+
+def _colabfold_sample_metrics(sample: dict[str, Any], include_pae_matrix: bool) -> dict[str, Any]:
+    """Return Boltz-2's metrics for one ``cf-af3`` sample."""
+    fold = colabfold_metrics(sample["confidences"], sample["summary"])
+    plddt = fold["plddt"] / 100
+    multichain = len(fold["chains_ptm"]) > 1
+    iptm = fold["iptm"] if fold["iptm"] is not None else 0.0
+    metrics: dict[str, Any] = {
+        # Boltz-2's own: four parts complex pLDDT to one part ipTM, or pTM for a single chain.
+        "confidence_score": (4 * plddt + (iptm if multichain else fold["ptm"])) / 5,
+        "ptm": fold["ptm"],
+        "iptm": iptm,
+        "chains_ptm": fold["chains_ptm"],
+        "pair_chains_iptm": fold["pair_chains_iptm"],
+        "avg_pae": fold["avg_pae"],
+        "complex_plddt": plddt,
+    }
+    if include_pae_matrix:
+        metrics["pae"] = fold["pae"]
+    for metric in ("complex_pde", "complex_ipde"):
+        if fold.get(metric) is not None:
+            metrics[metric] = fold[metric]
+    return metrics
+
+
+def _run_on_colabfold(
+    config: Boltz2Config, sp_complex: Complex, complex_msas: ComplexMSAs | None, instance: Any, seed: int
+) -> Structure:
+    """Fold one complex with ``cf-af3 --model=boltz2`` and report Boltz-2's metrics.
+
+    The chains get the same MSA rows the reference is written (:func:`boltz2_chain_rows`), inline in
+    the job. The worker turns the settings sent here into ``cf-af3`` flags.
+    """
+    rows = boltz2_chain_rows(sp_complex, complex_msas)
+    job = colabfold_job(sp_complex, "boltz2", [seed], _colabfold_msas(rows, config.max_msa_seqs))
+    result = ToolInstance.dispatch(
+        "boltz2",
+        {
+            "job": job,
+            "device": config.device,
+            "seed": seed,
+            "recycling_steps": config.recycling_steps,
+            "sampling_steps": config.sampling_steps,
+            "diffusion_samples": config.diffusion_samples,
+            "step_scale": config.step_scale,
+            "subsample_msa": config.subsample_msa,
+            "num_subsampled_msa": BOLTZ2_SUBSAMPLED_ROWS,
+        },
+        instance=instance,
+        config=config,
+    )
+    # The best sample by Boltz-2's own confidence score, as the reference keeps: cf-af3 ranks by AlphaFold 3's.
+    sample, metrics = max(
+        ((sample, _colabfold_sample_metrics(sample, config.include_pae_matrix)) for sample in result["samples"]),
+        key=lambda scored: scored[1]["confidence_score"],
+    )
+    structure = Structure(
+        structure=sample["structure"],
+        b_factor_type=BFactorType.PLDDT,
+        metrics=Boltz2Metrics(**metrics),
+        source="boltz2-prediction",
+    )
+    return align_with_input(
+        structure,
+        sp_complex.chains,
+        complex_msas=complex_msas,
+        report_msa=True,
+        msa_sent={chain.chain.index: chain.sent for chain in rows},
         msa_subsampling=boltz2_msa_subsampling(max_msa_seqs=config.max_msa_seqs, subsample_msa=config.subsample_msa),
     )

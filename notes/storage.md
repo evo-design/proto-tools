@@ -105,7 +105,7 @@ The default (`proto_model_cache/` under `PROTO_HOME`) keeps weights outside tool
 
 ## Missing weights
 
-After setup, proto-tools records the files in each folder `setup.sh` resolved with `proto_resolve_weights_dir` (`weights_manifest.json` in the environment). If any go missing later, for example after a scratch filesystem purge, the environment is set up again and only the missing files are downloaded. Weights a worker downloads at run time are re-fetched by the worker itself.
+After setup, proto-tools records the files in each folder `setup.sh` resolved with `proto_resolve_weights_dir` (`weights_manifest.json` in the environment). If any go missing later, for example after a scratch filesystem purge, the environment is set up again and only the missing files are downloaded. Weights a worker downloads at run time are re-fetched by the worker itself. An environment whose setup resolved no weights folder is never set up again for its weights, so moving `PROTO_MODEL_CACHE` or a `PROTO_{TOOLKIT}_WEIGHTS_DIR` does not rebuild it.
 
 ## Shared weights for teams
 

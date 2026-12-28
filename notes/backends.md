@@ -115,6 +115,29 @@ declarative:
    range (`num_recycles > 3`). Phrase the reason the same way, naming the backend, and fall back to
    `super()`.
 
+A setting controls the same thing on every backend. A backend's worker passes each setting to its
+engine explicitly and never leaves it to the engine's own default, which may differ from the
+reference's. A setting the backend cannot give the reference's meaning is refused with a marker,
+never ignored.
+
+The one exception is a setting that cannot change the result, such as a worker count. A backend
+with nothing for it to control lists itself in the field's `ConfigField(ignored_by=(...))`, and a
+call that sets the field and runs on that backend logs a debug message. Never use it for a setting that
+affects the output.
+
+Every backend implementation proves three things with tests, and records what is left:
+
+- **Each setting is set.** A CPU test asserts what the worker hands its engine for each config value.
+- **Each setting is used.** A GPU test changes one setting at a time and asserts the output changes.
+  An engine may ignore a flag it does not know without an error.
+- **The inputs match.** Where the engine builds its own model inputs (MSA rows, tokens), a test
+  compares them with the reference's for the same call.
+
+A difference from the reference that we cannot remove is a known discrepancy. List it in the
+toolkit's `AGENTS.md` under `## Backend Differences`, one line each, with how it was seen.
+We check that our side is wired correctly. We do not investigate why the engine's own numerics
+differ.
+
 Neither a marker nor a combination may refuse the defaults
 (`test_backend_markers_never_list_a_default`): a default config runs on every backend in
 the table, so a backend that cannot run the defaults is left out of the table instead.
@@ -212,6 +235,25 @@ folder, and DeviceManager records each worker under its instance's key. An insta
 backend, or the call raises.
 
 `eject-standalone <toolkit> --backend <backend>` copies a backend's folder for an override.
+
+Every backend of a toolkit keeps its weights in the toolkit's folder,
+`{PROTO_MODEL_CACHE}/{toolkit}/weights/`. A backend that cannot read the reference's files keeps
+its own copy in a subfolder named after it, such as `{toolkit}/weights/colabfold/`.
+
+## The colabfold backend
+
+`colabfold` runs Sergey Ovchinnikov's native ports: colabfold-cuda on NVIDIA GPUs (`cuda`) and
+colabfold-metal on Apple silicon (`mps`). It is one backend with two builds. Both come from pinned
+release tarballs of colabfold-binaries, which the shared `colabfold` env installs. Its `release.json`
+names the release and each tarball's checksum, and `setup.sh` picks the build for the machine: Metal
+on a Mac, `cu128` on `linux-aarch64` and on Blackwell GPUs, and `cu126` on other NVIDIA GPUs.
+`hardware_reason` refuses a GPU below its platform's compute capability floor, or a driver below its
+build's floor.
+
+A toolkit's `standalone_colabfold/` worker folds through `standalone_helpers.colabfold`. The helper
+keeps one `cf-*` server resident a worker, with the model loaded. It keeps every file the ports
+write in `{toolkit}/weights/colabfold/`: the weights, the CCD components (`ccd/`), Metal's kernel
+cache (`cache/`) and the CUDA driver's JIT cache (`cuda-cache/`). Nothing goes under `$HOME`.
 
 ## Refusals
 

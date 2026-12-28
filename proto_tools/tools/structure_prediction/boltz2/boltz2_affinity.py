@@ -7,6 +7,7 @@ from typing import Any, ClassVar, cast
 
 from pydantic import model_validator
 
+from proto_tools.backends import REFERENCE, BackendDevices
 from proto_tools.entities.ligands import Fragment
 from proto_tools.entities.structures import BFactorType, SingleChainSelection, Structure
 from proto_tools.tools.structure_prediction.boltz2.boltz2 import Boltz2Config
@@ -195,6 +196,9 @@ class Boltz2AffinityConfig(Boltz2Config):
         sampling_steps_affinity (int): Denoising steps for the affinity pass. Default: ``200``.
         diffusion_samples_affinity (int): Diffusion samples per complex for the affinity pass. Default: ``5``.
     """
+
+    # The colabfold ports have no affinity head.
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}}
 
     include_pae_matrix: bool = ConfigField(
         title="Include PAE Matrix",

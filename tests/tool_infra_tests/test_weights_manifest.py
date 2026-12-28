@@ -75,6 +75,16 @@ def test_moved_weights_location_needs_setup(cache: Path, tmp_path: Path, monkeyp
     assert weights_problem(tmp_path / "env") == f"its weights location changed ({variable})"
 
 
+@pytest.mark.parametrize("variable", ["PROTO_MODEL_CACHE", "PROTO_BINDCRAFT_WEIGHTS_DIR"])
+def test_moved_location_needs_no_setup_when_setup_fetched_nothing(cache: Path, tmp_path: Path, monkeypatch, variable):
+    """A setup that resolved no weights folder, as a worker that fetches its own does, has nothing to fetch again."""
+    (tmp_path / "env" / RECORD_NAME).unlink()
+    write_manifest(tmp_path / "env", "bindcraft")
+    monkeypatch.setenv(variable, str(tmp_path / "elsewhere"))
+
+    assert weights_problem(tmp_path / "env") is None
+
+
 def test_env_without_a_record_needs_setup(tmp_path: Path):
     """An environment built before weights were tracked cannot vouch for them."""
     assert weights_problem(tmp_path) == "it has no record of its weight files yet"

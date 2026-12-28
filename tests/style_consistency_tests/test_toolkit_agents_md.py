@@ -10,12 +10,17 @@ from pathlib import Path
 import pytest
 import yaml
 
+from proto_tools.backends import REFERENCE
 from proto_tools.tools.tool_registry import ToolRegistry
 
+_OPTIONAL_H2 = ("Toolkit Notes", "Backend Differences")
+
 _KEYS: dict[Path, list[str]] = defaultdict(list)
+_BACKENDS: dict[Path, set[str]] = defaultdict(set)
 for _spec in ToolRegistry.list_all():
     if _spec.category != "testing":
         _KEYS[_spec.toolkit_dir].append(_spec.key)
+        _BACKENDS[_spec.toolkit_dir].update(_spec.config_model.supported_backend_devices)
 _TOOLKITS = sorted(_KEYS)
 _IDS = [f"{path.parent.name}/{path.name}" for path in _TOOLKITS]
 
@@ -42,9 +47,11 @@ def _tool_h3s(tools_body: str) -> dict[str, tuple[str, str]]:
 
 @pytest.mark.parametrize("toolkit_dir", _TOOLKITS, ids=_IDS)
 def test_agents_md_has_toolkit_notes_and_tips_for_every_tool(toolkit_dir: Path) -> None:
-    """AGENTS.md has the README's title, an optional ``## Toolkit Notes``, then ``## Tools`` with tips for every tool.
+    """AGENTS.md has the README's title, optional notes sections, then ``## Tools`` with tips for every tool.
 
-    Each tool's H3 matches its README heading, so ``get_tool_docs`` attaches the tips to the right tool.
+    ``## Toolkit Notes`` comes first when present. ``## Backend Differences`` follows it, only in a toolkit
+    with a backend besides the reference. Each tool's H3 matches its README heading, so ``get_tool_docs``
+    attaches the tips to the right tool.
     """
     path = toolkit_dir / "AGENTS.md"
     assert path.is_file(), f"{toolkit_dir.name} has no AGENTS.md for its usage tips and toolkit notes"
@@ -55,11 +62,17 @@ def test_agents_md_has_toolkit_notes_and_tips_for_every_tool(toolkit_dir: Path) 
         f"{toolkit_dir.name}/AGENTS.md must open with the README's H1"
     )
     h2 = re.findall(r"^## (.+)$", text, re.MULTILINE)
-    assert h2 in (["Toolkit Notes", "Tools"], ["Tools"]), (
-        f"{toolkit_dir.name}/AGENTS.md must have '## Tools', after '## Toolkit Notes' if it has notes, and nothing else"
+    optional = [heading for heading in _OPTIONAL_H2 if heading in h2]
+    assert h2 == [*optional, "Tools"], (
+        f"{toolkit_dir.name}/AGENTS.md must have '## Tools' last, after any of {_OPTIONAL_H2} in that order, "
+        "and nothing else"
     )
-    assert "Toolkit Notes" not in h2 or _h2_body(text, "Toolkit Notes"), (
-        f"{toolkit_dir.name}/AGENTS.md has an empty '## Toolkit Notes'; drop the section instead"
+    for heading in optional:
+        assert _h2_body(text, heading), (
+            f"{toolkit_dir.name}/AGENTS.md has an empty '## {heading}'; drop the section instead"
+        )
+    assert "Backend Differences" not in h2 or _BACKENDS[toolkit_dir] - {REFERENCE}, (
+        f"{toolkit_dir.name}/AGENTS.md has '## Backend Differences' but its tools run on the reference backend only"
     )
 
     tips = _tool_h3s(_h2_body(text, "Tools"))

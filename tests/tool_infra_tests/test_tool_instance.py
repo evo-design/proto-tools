@@ -5,7 +5,6 @@ Tests for ToolInstance.
 
 import contextlib
 import errno
-import hashlib
 import logging
 import os
 import signal
@@ -1117,6 +1116,28 @@ def test_reload_fields_excludes_non_reload():
     assert "leave_me" not in fields
 
 
+def test_reload_fields_follow_the_backend():
+    """A field marked for some backends restarts only their workers; one marked True restarts every backend's."""
+    from proto_tools.utils.base_config import BaseConfig, ConfigField
+
+    class MyConfig(BaseConfig):
+        everywhere: str = ConfigField(default="a", title="Everywhere", description="e", reload_on_change=True)
+        reference_only: int = ConfigField(
+            default=1, title="Reference", description="r", reload_on_change=("reference",)
+        )
+
+    assert MyConfig.reload_fields() == MyConfig.reload_fields("reference") == {"everywhere", "reference_only"}
+    assert MyConfig.reload_fields("colabfold") == {"everywhere"}
+
+
+def test_reload_on_change_refuses_a_tuple_missing_its_comma():
+    """``("reference")`` is a string, which would be stored as its letters and never match a backend."""
+    from proto_tools.utils.base_config import ConfigField
+
+    with pytest.raises(TypeError, match="trailing comma"):
+        ConfigField(default=1, title="Reference", description="r", reload_on_change=("reference"))
+
+
 # ── Timeout tests ──────────────────────────────────────────────────────────
 
 # One-shot script that appends to a file in its HF cache for 5s, then writes its output.
@@ -1625,7 +1646,7 @@ def test_stale_failure_warns_and_retries(tmp_path: Path, caplog):
     inst.setup_script = tmp_path / "setup.sh"
     inst.setup_script.write_text("#!/bin/bash\necho hi\n")
 
-    setup_hash = hashlib.sha256(inst.setup_script.read_bytes()).hexdigest()[:16]
+    setup_hash = inst._setup_hash()
     status_file = inst.env_path / "STATUS.txt"
     status_file.write_text(
         f"FAILED\n\n"
@@ -1737,19 +1758,48 @@ def test_success_status_with_stale_hash_rebuilds(tmp_path: Path, caplog, failed_
 # ── Setup hash tests ──────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("filename", ["setup.sh", "requirements.txt", "env_vars.txt"])
-def test_hash_changes_when_setup_file_changes(tmp_path: Path, filename: str):
-    """Editing setup.sh, requirements.txt, or env_vars.txt should change the setup hash."""
+_SETUP_FILES = ("setup.sh", "requirements.txt", "env_vars.txt", "release.json")
+
+
+def _setup_folder(tmp_path: Path) -> ToolInstance:
     inst = ToolInstance.__new__(ToolInstance)
     inst.setup_script = tmp_path / "setup.sh"
-    for name in ("setup.sh", "requirements.txt", "env_vars.txt"):
+    for name in _SETUP_FILES:
         (tmp_path / name).write_text("v1\n")
+    return inst
+
+
+@pytest.mark.parametrize("filename", _SETUP_FILES)
+def test_hash_changes_when_setup_file_changes(tmp_path: Path, filename: str):
+    """Editing any file beside setup.sh changes the setup hash, one setup.sh reads on its own included."""
+    inst = _setup_folder(tmp_path)
     hash_v1 = inst._setup_hash()
 
     (tmp_path / filename).write_text("v2\n")
-    hash_v2 = inst._setup_hash()
 
-    assert hash_v1 != hash_v2
+    assert inst._setup_hash() != hash_v1
+
+
+def test_hash_changes_when_a_setup_file_is_renamed(tmp_path: Path):
+    """The hash covers each file's name, so the same bytes under another name are a different setup."""
+    inst = _setup_folder(tmp_path)
+    hash_v1 = inst._setup_hash()
+
+    (tmp_path / "release.json").rename(tmp_path / "pins.json")
+
+    assert inst._setup_hash() != hash_v1
+
+
+@pytest.mark.parametrize("filename", ["inference.py", "platforms.yaml", ".DS_Store", "src/model.py"])
+def test_hash_ignores_what_setup_does_not_install(tmp_path: Path, filename: str):
+    """Worker code runs from source, and platforms.yaml and dotfiles are not setup inputs: none rebuilds the env."""
+    inst = _setup_folder(tmp_path)
+    hash_v1 = inst._setup_hash()
+
+    (tmp_path / filename).parent.mkdir(exist_ok=True)
+    (tmp_path / filename).write_text("new\n")
+
+    assert inst._setup_hash() == hash_v1
 
 
 # ── _is_env_ok() tests ───────────────────────────────────────────────────

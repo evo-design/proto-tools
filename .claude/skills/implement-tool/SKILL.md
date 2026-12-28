@@ -563,7 +563,8 @@ DO NOT add other H2 sections before `## Hardware Compatibility` — schemas, con
 Agent-facing guidance goes in `AGENTS.md` beside the README, with a `CLAUDE.md` symlink to it (`ln -s AGENTS.md CLAUDE.md`). Follow the AGENTS.md template in TEMPLATES.md:
 1. `# {Toolkit Display Name}`
 2. `## Toolkit Notes` — bulleted notes that apply to every tool in the toolkit, including any gated-weights access; omit the section when there are none
-3. `## Tools` — one `### {Tool Display Name} (\`{tool-key}\`)` block per registered tool, same heading as the README, holding its usage tips (critical-parameter tips in bold)
+3. `## Backend Differences` — only for a toolkit with a backend besides the reference: one bullet per known difference of that backend from the reference (see `notes/backends.md`)
+4. `## Tools` — one `### {Tool Display Name} (\`{tool-key}\`)` block per registered tool, same heading as the README, holding its usage tips (critical-parameter tips in bold)
 
 ## cite.bib
 Look up the paper's BibTeX citation using the DOI (verify the DOI resolves — do not fabricate). Format:

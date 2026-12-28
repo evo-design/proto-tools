@@ -52,6 +52,9 @@ _NO_MEMORY_STATS_TOOLKITS = frozenset({"spliceai"})
 # The framework a worker reports when every call runs in a fresh subprocess.
 _PER_CALL_FRAMEWORK = "cli"
 
+# The framework a colabfold worker reports: its resident cf-* server holds the device memory, not the worker.
+_SERVER_FRAMEWORK = "colabfold"
+
 # Key tokens in order of preference when choosing a toolkit's representative key: the cheapest
 # call that still loads the toolkit's model.
 _KEY_TOKEN_PREFERENCE = ("score", "embedding", "prediction", "predict")
@@ -91,6 +94,9 @@ def _assert_memory_stats(tool_key: str, toolkit: str, stats: dict) -> None:
     """
     if stats.get("framework") == _PER_CALL_FRAMEWORK:
         assert stats["available"] is False, f"{tool_key}: a per-call CLI worker holds no GPU state: {stats}"
+        return
+    if stats.get("framework") == _SERVER_FRAMEWORK:
+        assert stats["available"] is False, f"{tool_key}: a colabfold worker's server holds the GPU state: {stats}"
         return
     if toolkit in _NO_MEMORY_STATS_TOOLKITS:
         assert stats["available"] is False, (
@@ -158,13 +164,21 @@ def test_gpu_tool_device_lifecycle(tool_spec: ToolSpec) -> None:
         )
         pytest.skip(f"{key}: minimal() config runs on CPU, so there is no GPU lifecycle to exercise")
 
-    two_gpus = len(visible_gpus("cuda")) >= 2
-    devices = ["cuda:0", "cuda:1"] if two_gpus else ["cuda:0"]
+    devices = ["cuda:0", "cuda:1"] if len(visible_gpus("cuda")) >= 2 else ["cuda:0"]
+    with _routing_manager(devices) as dm:
+        # The worker of the backend the call resolves to here, which need not be the reference.
+        backend = tool_spec.config_model.minimal().resolve_execution(devices[-1], cpu_fallback=False).backend
+        _lifecycle(tool_spec, dm, devices, backend)
+
+
+def _lifecycle(tool_spec: ToolSpec, dm: DeviceManager, devices: list[str], backend: str) -> None:
+    """Run the three phases on one persistent worker of ``backend``."""
+    key = tool_spec.key
+    two_gpus = len(devices) == 2
     leased = devices[-1]
     toolkit = tool_spec.source_file.parent.name
     name = f"lifecycle_{key.replace('-', '_')}"
-
-    with _routing_manager(devices) as dm, ToolInstance.persist_tool(toolkit, instance_name=name) as instance:
+    with ToolInstance.persist_tool(toolkit, backend=backend, instance_name=name) as instance:
         # 1. Land on the leased GPU, and only there.
         with GpuProcessWatcher() as landing:
             _run_on(tool_spec, leased, name)

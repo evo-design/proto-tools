@@ -184,10 +184,11 @@ def ConfigField(
     *,
     title: str | None = None,
     description: str | None = None,
-    reload_on_change: bool = False,
+    reload_on_change: bool | tuple[str, ...] = False,
     include_in_key: bool = True,
     credential: str | None = None,
     backend_incompatible_values: dict[str, tuple[Any, ...]] | None = None,
+    ignored_by: tuple[str, ...] = (),
     **kwargs: Any,
 ) -> Any:
     """Define a config field and add its framework metadata to ``json_schema_extra``.
@@ -196,8 +197,10 @@ def ConfigField(
         default (Any): Default value. Use ``...`` for required fields.
         title (str | None): Short user-readable title; must be a non-empty string.
         description (str | None): Field description; must be a non-empty string.
-        reload_on_change (bool): If True, changing this field between persistent
-            worker calls triggers a subprocess restart.
+        reload_on_change (bool | tuple[str, ...]): If True, changing this field between persistent
+            worker calls triggers a subprocess restart. A tuple of backend names restarts only those
+            backends' workers, for a field one backend bakes into its loaded model and another
+            takes per call.
         include_in_key (bool): If False, field is excluded from tool cache key
             generation. Fields that don't affect computation results (device,
             verbose, timeout) should set this to False.
@@ -211,6 +214,9 @@ def ConfigField(
             (``"colabfold"``), or a backend and device kind (``"colabfold:mps"``) for a value only
             that build lacks. Any listed value makes that backend incompatible with the config (see
             :meth:`BaseConfig.incompatible_backend_reason`).
+        ignored_by (tuple[str, ...]): Backends on which this field does nothing. Only for a field
+            that cannot change the result, such as a worker count. A call that sets it and runs on
+            one of them logs a debug message.
         kwargs: All other standard Pydantic Field arguments.
 
     Usage:
@@ -220,7 +226,14 @@ def ConfigField(
     _reject_removed_ui_kwargs("ConfigField", kwargs)
     json_schema_extra = kwargs.get("json_schema_extra", {})
 
-    json_schema_extra["reload_on_change"] = reload_on_change
+    if not isinstance(reload_on_change, bool | tuple):
+        raise TypeError(
+            f"ConfigField: reload_on_change must be a bool or a tuple of backend names, got {reload_on_change!r}"
+            " (a one-value tuple needs a trailing comma)"
+        )
+    json_schema_extra["reload_on_change"] = (
+        reload_on_change if isinstance(reload_on_change, bool) else list(reload_on_change)
+    )
     json_schema_extra["include_in_key"] = include_in_key
     json_schema_extra["_field_type"] = "ConfigField"
     if credential is not None:
@@ -241,6 +254,14 @@ def ConfigField(
         json_schema_extra["backend_incompatible_values"] = {
             backend: list(values) for backend, values in backend_incompatible_values.items()
         }
+
+    if not isinstance(ignored_by, tuple):
+        raise TypeError(
+            f"ConfigField: ignored_by must be a tuple of backend names, got {ignored_by!r}"
+            " (a one-value tuple needs a trailing comma)"
+        )
+    if ignored_by:
+        json_schema_extra["ignored_by"] = list(ignored_by)
 
     kwargs["json_schema_extra"] = json_schema_extra
 
@@ -448,14 +469,27 @@ class BaseConfig(BaseModel):
         return data
 
     @classmethod
-    def reload_fields(cls) -> set[str] | None:
-        """Return field names marked with ``reload_on_change=True``.
+    def reload_fields(cls, backend: str = REFERENCE) -> set[str] | None:
+        """Return the field names whose change restarts ``backend``'s persistent worker.
 
-        A subclass may instead return worker-payload keys derived from its fields, or ``None`` when its
-        calls run on a persistent worker in any reload state, so they neither restart the worker nor
-        change the tracked values.
+        Those are the fields marked ``reload_on_change=True``, and the ones marked with a tuple of
+        backends that names ``backend``. A subclass may instead return worker-payload keys derived
+        from its fields, or ``None`` when its calls run on a persistent worker in any reload state,
+        so they neither restart the worker nor change the tracked values.
         """
-        return {name for name, info in cls.model_fields.items() if _extra_dict(info).get("reload_on_change", False)}
+        fields = set()
+        for name, info in cls.model_fields.items():
+            marked = _extra_dict(info).get("reload_on_change", False)
+            if marked is True or (marked and backend in marked):
+                fields.add(name)
+        return fields
+
+    def ignored_settings(self, backend: str) -> list[str]:
+        """Return the fields this config sets that ``backend`` ignores (``ignored_by``), sorted."""
+        fields = type(self).model_fields
+        return sorted(
+            name for name in self.model_fields_set if backend in _extra_dict(fields[name]).get("ignored_by", ())
+        )
 
     @classmethod
     def cache_exclude_fields(cls) -> set[str]:

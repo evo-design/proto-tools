@@ -13,28 +13,23 @@ logger = logging.getLogger(__name__)
 # MSA rows the Evoformer keeps after shuffling the featurized MSA (its Config.num_msa).
 ALPHAFOLD3_NUM_MSA = 1024
 
-from proto_tools.entities.ligands import Fragment
 from proto_tools.entities.msa import MSA
 from proto_tools.entities.structures.msa_conditioning import MSASubsampling
 from proto_tools.entities.structures.structure import BFactorType, Structure
-from proto_tools.tools.structure_prediction.msa_plan import SentMSA, af3_style_pairing, short_chain_reason
+from proto_tools.tools.structure_prediction.msa_plan import SentMSA
+from proto_tools.tools.structure_prediction.prediction_job import AF3JobJSON, af3_msa_slots, complex_to_af3_json
 from proto_tools.tools.structure_prediction.shared_data_models import (
-    Chain,
     Complex,
     MSAStructurePredictionConfig,
     StructurePredictionInput,
     StructurePredictionOutput,
     align_with_input,
-    resolve_chain_ids,
     write_paired_a3m_with_uniprot_headers,
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import ConfigField, ToolInstance
 from proto_tools.utils.device import RemoteDevice
 from proto_tools.utils.tool_io import Metrics, MetricSpec
-
-# Type alias for AlphaFold3 JSON format
-AlphaFold3JSON = dict[str, Any]
 
 
 # ============================================================================
@@ -312,11 +307,7 @@ def run_alphafold3(
         step = len(base_seeds)
         model_seeds = [s + dispatch_idx * step for s in base_seeds]
 
-        input_json = _create_input_json_from_complex(
-            comp,
-            f"{config.name}_{dispatch_idx}",
-            model_seeds,
-        )
+        input_json = complex_to_af3_json(comp, f"{config.name}_{dispatch_idx}", model_seeds)
 
         with tempfile.TemporaryDirectory() as temp_dir:
             # Determine output directory
@@ -402,14 +393,14 @@ def run_alphafold3(
 # Helper Functions
 # ============================================================================
 def _assign_msas_to_input_json(
-    input_json_data: AlphaFold3JSON,
+    input_json_data: AF3JobJSON,
     per_chain_msas: dict[int, MSA],
     unpaired_per_chain: dict[int, MSA] | None,
     is_paired: bool,
     sp_complex: Complex,
     input_dir: str,
     verbose: int = 0,
-) -> tuple[AlphaFold3JSON, dict[int, SentMSA]]:
+) -> tuple[AF3JobJSON, dict[int, SentMSA]]:
     """Write pre-computed MSAs to A3M files and assign paths to input JSON.
 
     AF3 takes a separate ``unpairedMsaPath`` and ``pairedMsaPath`` per protein chain
@@ -422,7 +413,7 @@ def _assign_msas_to_input_json(
     only unpaired rows gets just ``unpairedMsaPath``, so it never pairs.
 
     Args:
-        input_json_data (AlphaFold3JSON): AlphaFold3 input JSON dictionary to
+        input_json_data (AF3JobJSON): AlphaFold3 input JSON dictionary to
             update with MSA paths.
         per_chain_msas (dict[int, MSA]): Paired (row-aligned) MSAs when
             ``is_paired``, else the unpaired MSAs, keyed by chain index.
@@ -436,162 +427,26 @@ def _assign_msas_to_input_json(
         verbose (int): Verbosity level (truthy = log progress).
 
     Returns:
-        tuple[AlphaFold3JSON, dict[int, SentMSA]]: The input JSON with MSA paths populated, and
+        tuple[AF3JobJSON, dict[int, SentMSA]]: The input JSON with MSA paths populated, and
             the rows written per protein chain index.
     """
     msa_dir = os.path.join(input_dir, "msas")
     os.makedirs(msa_dir, exist_ok=True)
-
-    # Map protein-only seq_entry positions back to chain indices in sp_complex.chains.
-    protein_chains = {
-        i: ch for i, ch in enumerate(sp_complex.chains) if isinstance(ch, Chain) and ch.entity_type == "protein"
-    }
-    protein_chains_idx = list(protein_chains)
-    n_protein_chains = len(protein_chains_idx)
-    pairs = af3_style_pairing(
-        (chain.sequence for chain in protein_chains.values()),
-        sum(index in per_chain_msas for index in protein_chains),
-        is_paired,
-    )
     sent: dict[int, SentMSA] = {}
-
-    protein_seq_entry_iter = (s for s in input_json_data["sequences"] if "protein" in s)
-    for proto_pos, seq_entry in enumerate(protein_seq_entry_iter):
-        if proto_pos >= n_protein_chains:
-            break
-        chain_idx = protein_chains_idx[proto_pos]
-        msa = per_chain_msas.get(chain_idx)
-        # unpairedMsaPath gets each chain's deep unpaired MSA when available, else the
-        # primary MSA; AF3 stacks every chain's unpaired rows into the complex MSA itself.
-        unpaired_msa = (unpaired_per_chain or {}).get(chain_idx, msa)
-        if unpaired_msa is None:
-            continue
-        paired_msa = msa if pairs else None
-
-        chain_id = seq_entry["protein"]["id"]
-        if isinstance(chain_id, list):
-            chain_id = chain_id[0]
-
-        a3m_path = os.path.join(msa_dir, f"chain_{chain_id}_{chain_idx}.a3m")
-        unpaired_msa.to_a3m_file(a3m_path, query_index=0)
-        seq_entry["protein"]["unpairedMsaPath"] = os.path.relpath(a3m_path, input_dir)
-
-        if paired_msa is not None:
-            paired_a3m_path = os.path.join(msa_dir, f"chain_{chain_id}_{chain_idx}.paired.a3m")
-            write_paired_a3m_with_uniprot_headers(paired_msa, paired_a3m_path)
-            seq_entry["protein"]["pairedMsaPath"] = os.path.relpath(paired_a3m_path, input_dir)
-
-        sent[chain_idx] = SentMSA(
-            rows=len(paired_msa) if paired_msa is not None else len(unpaired_msa),
-            # Without a deep unpaired MSA the unpaired file repeats the paired rows: no extra depth.
-            unpaired_rows=len(unpaired_msa) - 1 if paired_msa is not None and unpaired_msa is not msa else 0,
-            paired=paired_msa is not None,
-            ignored_reason=short_chain_reason(protein_chains[chain_idx], "AlphaFold3"),
-        )
+    slots = af3_msa_slots(input_json_data, sp_complex, per_chain_msas, unpaired_per_chain, is_paired, "AlphaFold3")
+    for slot in slots:
+        chain_id = slot.entry["id"]
+        a3m_path = os.path.join(msa_dir, f"chain_{chain_id}_{slot.chain_index}.a3m")
+        slot.unpaired.to_a3m_file(a3m_path, query_index=0)
+        slot.entry["unpairedMsaPath"] = os.path.relpath(a3m_path, input_dir)
+        if slot.paired is not None:
+            paired_a3m_path = os.path.join(msa_dir, f"chain_{chain_id}_{slot.chain_index}.paired.a3m")
+            write_paired_a3m_with_uniprot_headers(slot.paired, paired_a3m_path)
+            slot.entry["pairedMsaPath"] = os.path.relpath(paired_a3m_path, input_dir)
+        sent[slot.chain_index] = slot.sent
         if verbose:
             logger.info(
-                f"Assigned MSA to chain {chain_id} (unpaired {len(unpaired_msa)} / paired {len(paired_msa or [])} sequences)"
+                f"Assigned MSA to chain {chain_id} "
+                f"(unpaired {len(slot.unpaired)} / paired {len(slot.paired or [])} sequences)"
             )
-
     return input_json_data, sent
-
-
-def _create_input_json_from_complex(
-    sp_complex: Complex,
-    name: str,
-    seed: int | list[int],
-) -> AlphaFold3JSON:
-    """Create input JSON data for AlphaFold3 inference from a Complex.
-
-    The "alphafold3" JSON dialect is documented here:
-    https://github.com/google-deepmind/alphafold3/blob/main/docs/input.md
-
-    Ligand chains use ``chain.ccd_code``, which the Fragment entity resolves from
-    SMILES via the CCD database:
-    https://files.wwpdb.org/pub/pdb/data/monomers/Components-smiles-stereo-oe.smi
-
-    Args:
-        sp_complex (Complex): Complex to predict.
-        name (str): Name identifier for this prediction job.
-        seed (int | list[int]): Random seed(s) for structure prediction.
-
-    Returns:
-        AlphaFold3JSON: Dictionary formatted for AlphaFold3 input JSON.
-    """
-    if isinstance(seed, int):
-        seed = [seed]
-
-    input_json_data = {
-        "name": name,
-        "modelSeeds": seed,
-        "dialect": "alphafold3",
-        "version": 2,
-        "sequences": [],
-    }
-
-    chain_ids = resolve_chain_ids(sp_complex.chains)
-    for idx, chain in enumerate(sp_complex.chains):
-        mol_type = chain.entity_type  # Currently, we use the same conventions as AlphaFold3.
-
-        if isinstance(chain, Fragment):
-            assert chain.smiles is not None  # noqa: S101 -- Fragment validator guarantees non-None
-            ccd_code = chain.ccd_code
-            if ccd_code is None:
-                raise ValueError(
-                    f"Unable to map SMILES to CCD code: {chain.smiles}. "
-                    "AlphaFold3 requires CCD codes for ligands. "
-                    "Provide a known CCD code or a SMILES string that matches the CCD database."
-                )
-            sequence_entry = {
-                "ligand": {
-                    "id": chain_ids[idx],
-                    "ccdCodes": [ccd_code],
-                }
-            }
-            input_json_data["sequences"].append(sequence_entry)  # type: ignore[attr-defined]
-            continue
-
-        sequence = chain.sequence
-
-        if mol_type == "dna" or mol_type == "rna":
-            # Ignore MSA fields for DNA and RNA. RNA still needs unpairedMsa="" (MSA-free) with
-            # --norun_data_pipeline, or AF3 featurisation rejects the chain.
-            sequence_entry = {
-                mol_type: {
-                    "id": chain_ids[idx],
-                    "sequence": sequence,
-                }
-            }
-            if mol_type == "rna":
-                sequence_entry[mol_type]["unpairedMsa"] = ""
-
-        else:
-            # templates=[] is required with --norun_data_pipeline: AF3 featurisation requires every
-            # protein chain to have templates explicitly set (even to []) when the pipeline didn't run.
-            sequence_entry = {
-                mol_type: {  # type: ignore[dict-item]
-                    "id": chain_ids[idx],
-                    "sequence": sequence,
-                    "pairedMsa": "",
-                    "unpairedMsa": "",
-                    "templates": [],
-                }
-            }
-
-        if chain.modifications:
-            alphafold3_modifications = []
-            for mod in chain.modifications:
-                if mol_type == "protein":
-                    alphafold3_modifications.append({"ptmType": mod.modification_code, "ptmPosition": mod.position})
-                elif mol_type in ("dna", "rna"):
-                    alphafold3_modifications.append(
-                        {
-                            "modificationType": mod.modification_code,
-                            "basePosition": mod.position,
-                        }
-                    )
-            sequence_entry[mol_type]["modifications"] = alphafold3_modifications  # type: ignore[assignment, index]
-
-        input_json_data["sequences"].append(sequence_entry)  # type: ignore[attr-defined]
-
-    return input_json_data

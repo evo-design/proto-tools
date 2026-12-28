@@ -1469,6 +1469,8 @@ class ToolRegistry:
                                 logger.log(level, message)
                         elif not answered_here:
                             _log_cpu_run_notice(key, config, config.device)
+                    for name in config.ignored_settings(execution.backend):
+                        logger.debug("%s: %s is ignored by the %s backend", key, name, execution.backend)
                     updates: dict[str, Any] = {}
                     if config.backend != execution.backend:
                         updates["backend"] = execution.backend

@@ -395,7 +395,7 @@ These apply to every {Toolkit Display Name} tool in this toolkit (`{tool-key-1}`
 ```
 
 Conventions:
-- Use the canonical three H2 sections (`Overview`, `Background`, `Tools`) verbatim in the README, and `Toolkit Notes` and `Tools` in AGENTS.md — `get_readme_sections()` parses on these exact names.
+- Use the canonical three H2 sections (`Overview`, `Background`, `Tools`) verbatim in the README, and `Toolkit Notes`, `Backend Differences` (optional) and `Tools` in AGENTS.md — `get_readme_sections()` parses on these exact names.
 - `## Hardware Compatibility` comes directly after `## Tools` and is generated: run `python scripts/generate_hardware_tables.py` after registering the tools or editing `standalone/platforms.yaml`. `tests/style_consistency_tests/test_hardware_tables.py` fails while it is missing or stale.
 - `### Learning Resources` is optional under `## Background` and is excluded from `get_tool_docs()` by default — use it for user-facing explainers (blogs, talks, course pages) rather than agent-readable spec.
 - Per-tool H3 heading must be `{Tool Display Name} (\`{tool-key}\`)` — the parser extracts the tool key from the backticks.
