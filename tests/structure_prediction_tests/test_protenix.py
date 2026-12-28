@@ -5,6 +5,7 @@ Tests for Protenix.
 
 import importlib.util
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -418,16 +419,48 @@ def test_protenix_reported_msa_depth_matches_data_config():
     assert int(run_in_env("protenix", code=code, timeout=1800).strip().splitlines()[-1]) == PROTENIX_MSA_MAX_ROWS
 
 
-@pytest.mark.parametrize(("device", "kernel"), [("cuda:0", "cuequivariance"), ("cpu", "torch")])
-def test_protenix_uses_the_cuequivariance_kernel_only_on_cuda(monkeypatch, device, kernel):
-    """A CPU call takes the torch path even in an env with cuequivariance, whose kernels are CUDA-only."""
+@pytest.fixture
+def inference():
+    """The reference worker module, loaded without its env (it imports torch only inside functions)."""
     path = ToolInstance._find_tool_dir("protenix") / "standalone" / "inference.py"
     spec = importlib.util.spec_from_file_location("_protenix_inference_for_tests", path)
     assert spec is not None and spec.loader is not None
-    inference = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(inference)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(("device", "kernel"), [("cuda:0", "cuequivariance"), ("cpu", "torch")])
+def test_protenix_uses_the_cuequivariance_kernel_only_on_cuda(inference, monkeypatch, device, kernel):
+    """A CPU call takes the torch path even in an env with cuequivariance, whose kernels are CUDA-only."""
     monkeypatch.setattr(inference, "_cuequivariance_available", lambda: True)
     assert inference._select_kernel(device) == kernel
+
+
+def test_a_worker_never_removes_a_checkpoint_another_is_still_downloading(inference, monkeypatch, tmp_path):
+    """Two workers share one checkpoint folder: the second waits for the first's download instead of deleting it."""
+    monkeypatch.setattr(inference, "validate_checkpoint", lambda path: path.read_bytes() == b"complete")
+    checkpoint = tmp_path / "protenix_base_constraint_v0.5.0.pt"
+    downloading, second_entered = threading.Event(), threading.Event()
+
+    def first_worker():
+        with inference.checkpoints_ready(tmp_path):
+            checkpoint.write_bytes(b"partial")
+            downloading.set()
+            second_entered.wait(timeout=1)
+            checkpoint.write_bytes(b"complete")
+
+    def second_worker():
+        downloading.wait(timeout=5)
+        with inference.checkpoints_ready(tmp_path):
+            second_entered.set()
+
+    workers = [threading.Thread(target=target, daemon=True) for target in (first_worker, second_worker)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=10)
+    assert checkpoint.read_bytes() == b"complete"
 
 
 @pytest.mark.uses_env

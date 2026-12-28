@@ -6,10 +6,18 @@ import json
 import logging
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from standalone_helpers import count_a3m_rows, get_logger, report_msa_rows_loaded, retry_on_checkpoint_corruption
+from standalone_helpers import (
+    count_a3m_rows,
+    file_lock,
+    get_logger,
+    report_msa_rows_loaded,
+    retry_on_checkpoint_corruption,
+)
 
 logger = get_logger(__name__)
 
@@ -126,7 +134,7 @@ def _validate_single_checkpoint(checkpoint_path: Path) -> None:
             logger.debug(f"Validation marker created: {marker_path.name}")
 
 
-def cleanup_corrupted_checkpoints(checkpoint_dir: Path, model_name: str) -> None:  # noqa: ARG001 — required by tool interface
+def cleanup_corrupted_checkpoints(checkpoint_dir: Path) -> None:
     """Check and remove corrupted checkpoint files in the checkpoint directory.
 
     Validate every .pt file in the directory, including dependency checkpoints,
@@ -138,7 +146,6 @@ def cleanup_corrupted_checkpoints(checkpoint_dir: Path, model_name: str) -> None
 
     Args:
         checkpoint_dir: Directory containing checkpoint files
-        model_name: Name of the primary model (reserved by tool interface, currently unused)
     """
     if not checkpoint_dir.exists():
         return
@@ -149,6 +156,21 @@ def cleanup_corrupted_checkpoints(checkpoint_dir: Path, model_name: str) -> None
 
     for checkpoint_path in pt_files:
         _validate_single_checkpoint(checkpoint_path)
+
+
+@contextmanager
+def checkpoints_ready(checkpoint_dir: Path) -> Iterator[None]:
+    """Lock the checkpoint folder, remove corrupted checkpoints, and hold the lock for the caller's load.
+
+    Workers sharing one folder take turns, so cleanup never judges a file another worker is still
+    downloading. Waiters keep waiting while the holder's download grows the folder.
+
+    Args:
+        checkpoint_dir: Directory containing checkpoint files
+    """
+    with file_lock(checkpoint_dir / ".checkpoints.lock", progress=checkpoint_dir):
+        cleanup_corrupted_checkpoints(checkpoint_dir)
+        yield
 
 
 def _msa_rows_sent_by_job(
@@ -248,7 +270,6 @@ class ProtenixModel:
                     f"protenix-v2 weights not found at {checkpoint_path}. "
                     "v2 weights are gated by ByteDance and not auto-downloaded."
                 )
-        cleanup_corrupted_checkpoints(checkpoint_dir, model_name)
 
         log = logger.info if verbose else logger.debug
         kernel = _select_kernel(device)
@@ -264,27 +285,29 @@ class ProtenixModel:
 
         os.makedirs(output_dir, exist_ok=True)
 
-        if not self._loaded or self._cache_key != new_key:
-            # init_basics() reads inference_configs["dump_dir"] at runner construction
-            # and os.makedirs() it; subsequent calls re-point via runner.dump_dir below.
-            inference_configs["dump_dir"] = output_dir
-            # Retry on truncated-checkpoint errors from a dropped TOS download:
-            # cleanup deletes the corrupt .pt; upstream re-downloads on retry.
-            retry_on_checkpoint_corruption(
-                lambda: self.load(
-                    device=device,
-                    model_name=model_name,
-                    num_pairformer_cycles=num_pairformer_cycles,
-                    num_diffusion_steps=num_diffusion_steps,
-                    num_diffusion_samples=num_diffusion_samples,
-                    use_msa=use_msa,
-                    kernel=kernel,
-                ),
-                tool_name="protenix",
-                max_attempts=LOAD_MAX_ATTEMPTS,
-                recover=lambda: cleanup_corrupted_checkpoints(checkpoint_dir, model_name),
-                backoff_s=LOAD_BACKOFF_BASE_S,
-            )
+        # Hold the checkpoint lock across cleanup and any download the load triggers
+        with checkpoints_ready(checkpoint_dir):
+            if not self._loaded or self._cache_key != new_key:
+                # init_basics() reads inference_configs["dump_dir"] at runner construction
+                # and os.makedirs() it; subsequent calls re-point via runner.dump_dir below.
+                inference_configs["dump_dir"] = output_dir
+                # Retry on truncated-checkpoint errors from a dropped TOS download:
+                # cleanup deletes the corrupt .pt; upstream re-downloads on retry.
+                retry_on_checkpoint_corruption(
+                    lambda: self.load(
+                        device=device,
+                        model_name=model_name,
+                        num_pairformer_cycles=num_pairformer_cycles,
+                        num_diffusion_steps=num_diffusion_steps,
+                        num_diffusion_samples=num_diffusion_samples,
+                        use_msa=use_msa,
+                        kernel=kernel,
+                    ),
+                    tool_name="protenix",
+                    max_attempts=LOAD_MAX_ATTEMPTS,
+                    recover=lambda: cleanup_corrupted_checkpoints(checkpoint_dir),
+                    backoff_s=LOAD_BACKOFF_BASE_S,
+                )
         # Catches both cache-hit device changes and "cuda" vs "cuda:0" label mismatch post-load.
         if self.device != device:
             self.to_device(device)
