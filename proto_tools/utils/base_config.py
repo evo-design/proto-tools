@@ -207,7 +207,7 @@ def ConfigField(
             out of ``repr``. Anything that persists or displays configs should drop it.
         backend_incompatible_values (dict[str, tuple[Any, ...]] | None): For each backend with a
             conflict, the values of this field it does not implement. A key is a backend name
-            (``"localfold"``), or a backend and device kind (``"localfold:mps"``) for a value only
+            (``"colabfold"``), or a backend and device kind (``"colabfold:mps"``) for a value only
             that build lacks. Any listed value makes that backend incompatible with the config (see
             :meth:`BaseConfig.incompatible_backend_reason`).
         kwargs: All other standard Pydantic Field arguments.
@@ -706,7 +706,7 @@ class BaseConfig(BaseModel):
     def resolve_execution(self, device: str, *, cpu_fallback: bool) -> Execution:
         """Return the backend and concrete device a call with this config runs on.
 
-        A remote device runs ``reference``, and refuses any other explicit ``backend``. Locally an
+        A remote device runs the explicit ``backend``, or ``reference`` when it is unset. Locally an
         unset ``backend`` takes ``PROTO_BACKEND`` when this tool has that backend; if it cannot run the
         call, a warning names why and resolution continues as if it were unset. Otherwise the
         candidates are the explicit ``backend`` alone, or else the backends preferred on this
@@ -733,13 +733,7 @@ class BaseConfig(BaseModel):
                 :class:`NoCompatibleBackendError` if no candidate can.
         """
         if is_remote_device(device):
-            if self.backend is not None and self.backend != REFERENCE:
-                raise BackendUnavailableError(
-                    type(self).tool_key,
-                    self.backend,
-                    f"backend {self.backend!r} has no remote deployment; run locally or use 'reference'",
-                )
-            return Execution(REFERENCE, device)
+            return Execution(self.backend or REFERENCE, device)
         seen: dict[str, list[GPUDevice]] = {}
 
         def visible(kind: str) -> list[GPUDevice]:

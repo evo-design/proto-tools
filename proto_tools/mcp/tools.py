@@ -9,7 +9,6 @@ from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from proto_tools.backends import BackendUnavailableError
 from proto_tools.mcp.device import Device, is_remote
 
 if TYPE_CHECKING:  # imported for the annotation only; the runtime import stays inside deploy_tool
@@ -843,13 +842,13 @@ def run_tool(
     # apply; _dispatch runs it here, as a direct call through the wrapper does. That covers a tool
     # that is local_only and refuses remote devices by config (ncbi-reference-bundle), and a config
     # whose local_execution_reason answers it here (an HTTP-backed search mode).
-    if is_remote(device) and not runs_in_process(tool_key) and cfg.local_execution_reason(device) is None:
-        try:
-            cfg.resolve_execution(device, cpu_fallback=False)
-        except BackendUnavailableError as refusal:
-            return {"ok": False, "error": str(refusal), "not_supported_on": device}
-        if (reason := cfg.remote_unsupported_reason(device)) is not None:
-            return {"ok": False, "error": reason, "not_supported_on": device}
+    if (
+        is_remote(device)
+        and not runs_in_process(tool_key)
+        and cfg.local_execution_reason(device) is None
+        and (reason := cfg.remote_unsupported_reason(device)) is not None
+    ):
+        return {"ok": False, "error": reason, "not_supported_on": device}
     try:
         result, ran_on = _dispatch(
             device,

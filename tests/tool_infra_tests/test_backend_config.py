@@ -546,27 +546,32 @@ def test_caller_config_is_left_unresolved(clean_registry, mock_backend):
     assert config.backend is None
 
 
-def test_remote_call_on_another_backend_is_refused(clean_registry, mock_backend):
-    spec = _register(clean_registry, "backend-remote-tool", _Config, uses_gpu=True)
-    with pytest.raises(BackendUnavailableError, match="has no remote deployment"):
-        spec.function(_Input(value=1), _Config(backend="mockbe", device="modal"))
+def _record_modal_dispatch(monkeypatch):
+    """Stub the Modal dispatch, returning the (backend, device) of each config it was handed."""
+    from proto_tools import modal as proto_modal
+    from proto_tools.modal import client
+
+    seen: list[tuple[str | None, str]] = []
+
+    def dispatch(_key, inputs, config, **_kwargs):
+        seen.append((config.backend, config.device))
+        return _Output(doubled=inputs.value * 2)
+
+    monkeypatch.setattr(proto_modal, "dispatch_to_modal", dispatch)
+    monkeypatch.setattr(client, "dispatch_to_modal", dispatch)
+    return seen
 
 
-def test_remote_device_resolves_reference_and_refuses_another_backend(mock_backend):
+def test_remote_device_runs_the_explicit_backend_or_reference(mock_backend):
     assert _Config().resolve_execution("modal", cpu_fallback=True) == (REFERENCE, "modal", False)
-    assert _Config(backend=REFERENCE).resolve_execution("modal", cpu_fallback=False) == (REFERENCE, "modal", False)
-    with pytest.raises(BackendUnavailableError, match="has no remote deployment") as caught:
-        _Config(backend="mockbe").resolve_execution("modal", cpu_fallback=False)
-    assert caught.value.backend == "mockbe"
+    assert _Config(backend="mockbe").resolve_execution("modal", cpu_fallback=False) == ("mockbe", "modal", False)
 
 
-def test_mcp_remote_call_on_another_backend_is_refused(clean_registry, mock_backend):
-    from proto_tools.mcp.tools import run_tool
-
-    _register(clean_registry, "backend-mcp-remote-tool", _Config, uses_gpu=True)
-    result = run_tool("backend-mcp-remote-tool", inputs={"value": 1}, config={"backend": "mockbe"}, device="modal")
-    assert result["ok"] is False and result["not_supported_on"] == "modal"
-    assert "has no remote deployment" in result["error"]
+def test_remote_call_on_another_backend_is_dispatched_with_it(clean_registry, mock_backend, monkeypatch):
+    seen = _record_modal_dispatch(monkeypatch)
+    spec = _register(clean_registry, "backend-remote-tool", _Config, uses_gpu=True)
+    assert spec.function(_Input(value=1), _Config(backend="mockbe", device="modal")).doubled == 2
+    assert seen == [("mockbe", "modal")]
 
 
 @fake_gpus(0)
@@ -587,13 +592,14 @@ class _MockbeOnCpu(_Config):
     supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}, "mockbe": {"cpu"}}
 
 
-def test_mcp_applies_the_device_before_validating(clean_registry, mock_backend):
+def test_mcp_applies_the_device_before_validating(clean_registry, mock_backend, monkeypatch):
     from proto_tools.mcp.tools import run_tool
 
+    seen = _record_modal_dispatch(monkeypatch)
     _register(clean_registry, "backend-mcp-cpu-backend-tool", _MockbeOnCpu, uses_gpu=True)
     result = run_tool("backend-mcp-cpu-backend-tool", inputs={"value": 1}, config={"backend": "mockbe"}, device="modal")
-    assert result["not_supported_on"] == "modal", "the remote refusal, not the GPU default, must decide"
-    assert "has no remote deployment" in result["error"]
+    assert result["ok"] is True, "the GPU default must not refuse a backend that runs on cpu only"
+    assert seen == [("mockbe", "modal")]
 
 
 def test_mcp_call_answered_locally_is_not_refused_as_remote(clean_registry, mock_backend, monkeypatch):

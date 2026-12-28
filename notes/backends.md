@@ -57,7 +57,7 @@ Every config has backends; nothing opts in.
   ```python
   supported_backend_devices: ClassVar[BackendDevices] = {
       REFERENCE: {"cpu", "cuda"},
-      LOCALFOLD: {"cpu", "mps"},
+      COLABFOLD: {"cuda", "mps"},
   }
   ```
 
@@ -81,14 +81,15 @@ declarative:
    conflict to the values of the field it does not implement:
 
    ```python
-   use_templates: bool = ConfigField(False, ..., backend_incompatible_values={"localfold": (True,)})
-   msa_mode: str = ConfigField("auto", ..., backend_incompatible_values={"localfold": ("server",)})
-   flow: bool = ConfigField(False, ..., backend_incompatible_values={"localfold:cuda": (True,)})
+   use_templates: bool = ConfigField(False, ..., backend_incompatible_values={"colabfold": (True,)})
+   msa_mode: str = ConfigField("auto", ..., backend_incompatible_values={"colabfold": ("server",)})
+   flow: bool = ConfigField(False, ..., backend_incompatible_values={"colabfold:cuda": (True,)})
    ```
 
    A key is a backend name, or `"<backend>:<device kind>"` for a value only one build lacks (the
-   device kind identifies the build, e.g. `mps` is LocalFold's Metal build). It is copied into the
-   field's JSON schema, so UIs and docs can show per-backend support.
+   device kind identifies the build, e.g. `mps` is colabfold's Metal build). A backend name
+   applies to every build, so list a gap all builds share once, under the plain name. It is
+   copied into the field's JSON schema, so UIs and docs can show per-backend support.
 2. **Combinations.** `backend_incompatible_combinations` lists field values a backend does not
    implement together. One matches when every listed field holds one of its listed values:
 
@@ -96,8 +97,8 @@ declarative:
    from proto_tools.backends import IncompatibleCombination
 
    backend_incompatible_combinations = (
-       IncompatibleCombination("localfold", {"mode": ("fast",), "precision": ("bf16",)}),
-       IncompatibleCombination("localfold:mps", {"templates": (True,), "multimer": (True,)}),
+       IncompatibleCombination("colabfold", {"mode": ("fast",), "precision": ("bf16",)}),
+       IncompatibleCombination("colabfold:mps", {"templates": (True,), "multimer": (True,)}),
    )
    ```
 
@@ -105,7 +106,7 @@ declarative:
    into the config's JSON schema. A misspelled field is rejected when the class is defined.
 3. **`incompatible_backend_reason(backend, device)`.** The base reads the markers and
    combinations and returns, for the first conflict, a reason naming the settings and backend:
-   `"templates=True is not implemented for backend 'localfold'"`, with `" on mps"` for a
+   `"templates=True is not implemented for backend 'colabfold'"`, with `" on mps"` for a
    build-specific key. Override it only for a rule the declarative forms cannot list, such as a
    range (`num_recycles > 3`). Phrase the reason the same way, naming the backend, and fall back to
    `super()`.
@@ -148,8 +149,7 @@ fell_back)`. The wrapper calls it once per call,
 before any cache key, and stamps the result on its copy of the config, so the caller's config keeps
 `backend=None`. A tool without a GPU resolves for `cpu` whatever its device says.
 
-1. A remote device (`"modal"`) runs `reference`. An explicit non-reference backend on a remote
-   device is refused, because no backend but `reference` is deployed.
+1. A remote device (`"modal"`) runs the explicit `backend`, or `reference` when it is unset.
 2. An explicit `backend` is the only candidate. An unset `backend` takes `PROTO_BACKEND` when the
    tool has that backend, as if it were set (an unregistered name raises). If the tool lacks it, or
    it cannot run the call, a warning says why and resolution continues as if it were unset: the
@@ -206,8 +206,7 @@ folder, and DeviceManager records each worker under its instance's key. An insta
 `instance=`, or cached under the name given to `get(instance_name=...)`, must run the call's
 backend, or the call raises.
 
-`eject-standalone <toolkit> --backend <backend>` copies a backend's folder for an override. A
-remote device always runs `reference`.
+`eject-standalone <toolkit> --backend <backend>` copies a backend's folder for an override.
 
 ## Refusals
 
