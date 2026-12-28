@@ -5,27 +5,25 @@ service is down or has restricted access. A matching call is refused
 before dispatch with :class:`OutageError`, raised the way a validation error is.
 
 The check belongs to the entry point (the caller's wrapper, the MCP, the hosted API). A Modal
-container skips it (:func:`outage_checks_skipped`): it cannot see the caller's override, and an
-exception raised there would hide the outage details and trigger retries.
+container skips it (:func:`~proto_tools.utils.entry_checks.entry_checks_skipped`): it cannot see the
+caller's override, and an exception raised there would hide the outage details and trigger retries.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Callable, Iterable
 from datetime import date
 from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
+from proto_tools.utils.entry_checks import entry_checks_are_skipped
+
 logger = logging.getLogger(__name__)
 
 IGNORE_OUTAGES_ENV_VAR = "PROTO_IGNORE_OUTAGES"
-
-_checks_skipped: ContextVar[bool] = ContextVar("outage_checks_skipped", default=False)
 
 
 class Outage(BaseModel):
@@ -96,16 +94,6 @@ class OutageError(ValueError):
         return type(self), (self.tool_key, Outage(**self.outage.model_dump()))
 
 
-@contextmanager
-def outage_checks_skipped() -> Iterator[None]:
-    """Skip outage checks within this context, for a Modal container running a call already checked."""
-    token = _checks_skipped.set(True)
-    try:
-        yield
-    finally:
-        _checks_skipped.reset(token)
-
-
 def _reaches(tool_key: str, outage: Outage, inputs: Any, config: Any) -> bool:
     """Check whether a call is affected by the outage.
 
@@ -131,7 +119,7 @@ def active_outage(tool_key: str, outages: Iterable[Outage], inputs: Any, config:
 
     With ``PROTO_IGNORE_OUTAGES=1`` a matching outage is logged and ignored, so a caller can
     check whether the upstream has recovered before the declaration is lifted. Inside
-    :func:`outage_checks_skipped` nothing is checked.
+    :func:`~proto_tools.utils.entry_checks.entry_checks_skipped` nothing is checked.
 
     Args:
         tool_key (str): Registry key, for the log message.
@@ -142,7 +130,7 @@ def active_outage(tool_key: str, outages: Iterable[Outage], inputs: Any, config:
     Returns:
         Outage | None: The matching outage, or ``None`` when none matches or outages are ignored.
     """
-    if _checks_skipped.get():
+    if entry_checks_are_skipped():
         return None
     # Find the first matching outage, then honor any caller override.
     matched = next((o for o in outages if _reaches(tool_key, o, inputs, config)), None)

@@ -32,7 +32,6 @@ from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
     ConfigField,
     ToolInstance,
-    return_invalid_protein_chars,
 )
 from proto_tools.utils.progress import progress_bar
 from proto_tools.utils.tool_io import Metrics, MetricSpec
@@ -69,32 +68,6 @@ class AlphaFold2Input(StructurePredictionInput):
 
     SUPPORTED_ENTITY_TYPES: ClassVar[set[str]] = {"protein"}
     ALLOWS_CHAIN_MODIFICATIONS = False
-
-    @field_validator("complexes", check_fields=False)
-    @classmethod
-    def validate_complexes(cls, complexes: list[Complex]) -> list[Complex]:
-        """Validate that complexes contain valid protein sequences.
-
-        Args:
-            complexes (list[Complex]): Complexes to validate.
-
-        Checks:
-        - Valid protein characters (including 'X' for unknown)
-
-        Note:
-            Entity type validation (proteins only) is handled automatically
-            by the base class using SUPPORTED_ENTITY_TYPES.
-        """
-        for comp_idx, comp in enumerate(complexes):
-            for chain_idx, chain_seq in enumerate(comp.chain_sequences):
-                invalid_chars = return_invalid_protein_chars(chain_seq, additional_valid_chars="X")
-                if invalid_chars:
-                    raise ValueError(
-                        f"Invalid protein characters in complex {comp_idx}, chain {chain_idx}: "
-                        f"{', '.join(sorted(invalid_chars))}"
-                    )
-
-        return complexes
 
     def prepare_complexes(self) -> list[dict[str, Any]]:
         """Prepare complexes for AlphaFold2 inference.

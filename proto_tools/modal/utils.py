@@ -15,7 +15,7 @@ from proto_tools.modal.app import secrets_env
 from proto_tools.modal.hooks import CallContext, apply_payload_hooks, load_plugins, plugin_env, run_with_middleware
 from proto_tools.modal.progress import container_progress
 from proto_tools.utils.base_config import INTERNAL_STATE_KEY, BaseConfig, run_preprocess
-from proto_tools.utils.outage import outage_checks_skipped
+from proto_tools.utils.entry_checks import entry_checks_skipped
 from proto_tools.utils.resumable import resume_scope
 from proto_tools.utils.tool_io import BaseToolInput, BaseToolOutput, MissingAssetError
 
@@ -302,10 +302,10 @@ def dispatch_tool_call(
 
     partition = next((config._progress_partition for config in configs if config._progress_partition), None)
     level = next((config._progress_level for config in configs if config._progress_partition), logging.INFO)
-    # The entry point that sent this call already checked it against declared outages, with the
-    # caller's override in view; this container has neither that override nor a way to return the
+    # The entry point that sent this call already made the refusals that precede a dispatch, with
+    # the caller's override in view; this container has neither that override nor a way to return a
     # refusal other than as an opaque, retried exception.
-    with container_progress(partition, level=level), outage_checks_skipped():
+    with container_progress(partition, level=level), entry_checks_skipped():
         return run_with_middleware(CallContext(run_fn, call_id=key or own_call_id), run)
 
 
@@ -424,7 +424,7 @@ def _preprocess_and_hand_off(
         with (
             container_progress(config._progress_partition, level=config._progress_level, send_end=False),
             resume_scope(handoff.DictStore(store, f"{k}:ticket:")),
-            outage_checks_skipped(),
+            entry_checks_skipped(),
         ):
             prepared, _ = run_preprocess(config, inputs)
     except Exception as exc:

@@ -36,7 +36,9 @@ The setting applies to the whole process. There is no per-call argument.
 | Tool raises, `PROTO_CAPTURE_ERRORS=1`    | `False` | `["TypeName: msg", "<traceback>"]` |
 | Tool raises `MissingAssetError`, any mode | call raises, env var ignored |
 | Call matches a declared outage, any mode | call raises `OutageError` before dispatch, env var ignored |
+| Call fails `invalid_input_reason`, any mode | call raises `ValueError` before dispatch, env var ignored |
 | No backend or device can run the call, any mode | call raises a `BackendUnavailableError` before dispatch, env var ignored |
+| Inputs refused by `incompatible_input_reason`, any mode | explicit backend or remote raises `IncompatibleInputError`; unnamed backend whose candidates all refuse raises `NoCompatibleBackendError`, before dispatch, env var ignored |
 | Unverified platform with `PROTO_STRICT_PLATFORMS=1`, any mode | call raises `UnverifiedPlatformWarning`, env var ignored |
 
 Use these fields to inspect failures in capture mode. With the default behavior,
@@ -53,13 +55,20 @@ has `success=True` and `errors=[]`.
 
 A call no backend can run on the requested device is refused before dispatch with a `BackendUnavailableError` (a `ValueError`), whatever `PROTO_CAPTURE_ERRORS` says. `NoVisibleDeviceError` means the device's kind is not visible here, and `GpuOnlyError` that a `gpu_only` tool was asked for cpu. `find_backend_error` finds one inside a wrapping exception. `notes/backends.md` lists every type.
 
+Input validation against config splits into two hooks, both asked before any of the batch is dispatched or preprocessed and neither captured by `PROTO_CAPTURE_ERRORS`:
+
+- **Universal `(inputs, config)` rules (`config.invalid_input_reason(inputs)`)** — rules that fail identically on every backend and device (e.g. explicit `model_name="protenix-v2"` over its 2,560-token cap). Checked once at every entry point (`refuse_invalid_inputs` in the `@tool` wrapper and in MCP `run_tool`) before backend resolution, remote dispatch, or `preprocess`. Raises a plain `ValueError`, never wraps in `NoCompatibleBackendError`, and never triggers `cpu_fallback`.
+- **Backend- or device-specific input rules (`config.incompatible_input_reason(inputs, backend, device)`)** — rules that depend on the backend or device (e.g. ESMFold2's non-canonical residue refusal on `colabfold:mps`, or a `PerBackend` default checkpoint's cap). Resolution asks it per candidate, passing over a refusing candidate when no backend is named (raising `NoCompatibleBackendError` only if every candidate refuses) and raising `IncompatibleInputError` when one is explicit. Neither triggers `cpu_fallback`. A remote device skips resolution, so the wrapper's remote branch and the MCP's `run_tool` ask it themselves through `refuse_incompatible_inputs`, against the device the container will bind.
+
+A worker skips both checks (`entry_checks_skipped`), for the reason an outage is not re-checked there. `notes/backends.md` describes both hooks.
+
 ## Upstream outages: `OutageError`
 
 A tool declares upstream outages with `@tool(..., outages=[Outage(...)])` (`proto_tools/utils/outage.py`). An `Outage` covers the whole tool, or one mode of it when `affects` (a label such as `"include_msa"`) and `when` (a predicate over `(inputs, config)`) are set. `when` is never serialized, so an outage rebuilt from a dump keeps its label and matches nothing. A predicate that raises is logged and treated as not matching, so a broken declaration never blocks a call. A call that matches is refused in the wrapper, right after the empty-batch check and before any dispatch backend, device, or network call, with `OutageError(ValueError)`. It is raised the way a pydantic `ValidationError` is, so `PROTO_CAPTURE_ERRORS` does not turn it into `output.errors`.
 
 `PROTO_IGNORE_OUTAGES=1` logs a warning and lets the call through, to check whether the upstream has recovered. The MCP `run_tool` runs the same check (`active_outage`) itself, since its remote branches do not go through the wrapper, and answers `{"ok": false, "error": ..., "outage": {...}}`.
 
-The check runs at the entry point only. A Modal container skips it (`outage_checks_skipped` in `dispatch_tool_call`): the caller already checked with its override in view, and the container can neither see that override nor return a refusal except as an opaque exception Modal would retry. `OutageError` pickles, carrying the outage without its predicate.
+The check runs at the entry point only. A Modal container skips it (`entry_checks_skipped` in `dispatch_tool_call`, shared with the input rules): the caller already checked with its override in view, and the container can neither see that override nor return a refusal except as an opaque exception Modal would retry. `OutageError` pickles, carrying the outage without its predicate.
 
 To lift an outage, delete the `Outage` and its recovery probe's xfail marker (see `notes/testing.md`).
 

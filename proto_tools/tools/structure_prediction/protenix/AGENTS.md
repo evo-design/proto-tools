@@ -15,6 +15,7 @@ These apply to every Protenix tool in this toolkit (`protenix-prediction`).
 Known differences of the `colabfold` backend, tracked as they are found.
 
 - **`model_name` defaults to `protenix-v2`.** It is the one model the port runs, and the reference's default is refused there. A `model_name` you set is never replaced.
+- **`protenix-v2` takes at most 2,560 tokens per complex.** Its upstream runner raises above that; the other models adjust precision for a large input instead. An explicit `model_name="protenix-v2"` is refused in `ProtenixConfig.invalid_input_reason` before backend resolution, and an unset `model_name` resolved to `protenix-v2` on `colabfold` is refused in `ProtenixConfig.incompatible_input_reason` — either way before the batch's MSA search rather than after it.
 - **`chain_ptm` and `chain_pair_iptm` are AlphaFold 3's definitions.** `ptm`, `iptm` and `confidence_score` follow Protenix's.
 - **Confidences come rounded.** The port writes its PAE, pTM and ipTM to two decimals, so the metrics built from them agree to about 0.005.
 - **Its own copy of the weights.** It does not read the reference's files. Its copy and its caches go in `colabfold/` under the toolkit's weights directory, which must be writable.

@@ -8,10 +8,12 @@ test at the end.
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
 
+from proto_tools.backends.colabfold import COLABFOLD
 from proto_tools.entities.msa import MSA
 from proto_tools.entities.structures import is_valid_structure
 from proto_tools.tools.structure_prediction import (
@@ -23,6 +25,7 @@ from proto_tools.tools.structure_prediction import (
     run_esmfold2,
 )
 from proto_tools.tools.structure_prediction.esmfold2.esmfold2 import _run_esmfold2_on_complex
+from tests._gpu_mocks import fake_gpus
 from tests._structure_fixtures import synthetic_cif
 from tests.structure_prediction_tests._colabfold_helpers import homolog_rows, load_colabfold_worker
 
@@ -246,25 +249,106 @@ def test_colabfold_folds_up_to_sixty_four_samples():
     assert ESMFold2Config(backend="colabfold", diffusion_samples=64).diffusion_samples == 64
 
 
-@pytest.mark.parametrize("residue", ["X", "U", "B", "Z", "O"])
-def test_a_non_canonical_residue_is_refused_on_mps_only(sent, residue):
+@pytest.fixture
+def colabfold_runs_mps_here(monkeypatch):
+    """Make colabfold's Metal build a candidate that passes the hardware check, on any host.
+
+    ``fake_gpus`` fakes the GPU inventory but not the platform, and two things then read the real
+    ``platform_key()``: ``colabfold_hardware_reason``, which off a Mac refuses ``mps`` before any
+    input rule is consulted, and ``preferred_on``, which off a Mac keeps colabfold out of
+    ``_candidates()`` altogether so an unnamed backend never reaches it. Both are answered here, as
+    ``_prefer_mockbe_here`` does in ``test_backend_config.py``. These tests are about the input
+    rule, not about which machines carry the Metal build, so the backend's spec is answered rather
+    than the platform faked, which would fail on the real macOS version lookup instead.
+    """
+    import proto_tools.backends as backends
+
+    spec = backends.get_backend(COLABFOLD)
+    monkeypatch.setitem(
+        backends._BACKENDS,
+        COLABFOLD,
+        dataclasses.replace(
+            spec, hardware_reason=lambda _device: None, preferred_on=spec.preferred_on | {backends.platform_key()}
+        ),
+    )
+
+
+def _batch(bad_last: bool) -> ESMFold2Input:
+    """Four complexes, the last of which carries an X when ``bad_last``."""
+    sequences = [_A, _A, _A, "MKVX" + _A if bad_last else _A]
+    return ESMFold2Input(
+        complexes=[Complex(chains=[Chain(sequence=sequence, entity_type="protein")]) for sequence in sequences]
+    )
+
+
+@fake_gpus(0, mps=1)
+def test_a_non_canonical_residue_refuses_the_whole_batch_on_mps(sent, colabfold_runs_mps_here):
     """The Metal build maps any non-canonical residue to the wrong token, and the reference needs CUDA.
 
     The port does not single out X: ``esmfold2Aatype`` returns its UNKNOWN code for every residue
     outside the twenty canonical amino acids, and the Metal build sends that code to ESM token 3
-    where CUDA and the reference send it to 24. ``Chain`` validates only that a sequence is
-    non-empty and ``ESMFold2Input`` checks no alphabet, so U, B, Z and O all reach the port.
+    where CUDA and the reference send it to 24. X is the one such residue ``ESMFold2Input`` accepts,
+    since its alphabet refuses the rest before a backend is chosen.
+
+    The refusal is the config's input rule, so it is made once for the call rather than per complex:
+    a batch whose *last* complex breaks the rule folds none of the three before it.
     """
     from proto_tools.backends.errors import BackendUnavailableError
 
     with pytest.raises(BackendUnavailableError, match="canonical amino acids") as refusal:
-        _fold(ESMFold2Config(backend="colabfold", device="mps"), chains=("MKV" + residue + _A,))
-    assert residue in refusal.value.reason
+        run_esmfold2(_batch(bad_last=True), ESMFold2Config(backend="colabfold", device="mps", seed=7))
+    assert "complex 3" in refusal.value.reason
     assert "mps" in refusal.value.reason
-    # Refused before any dispatch, since no flag or input can put it right.
     assert sent == []
-    _fold(ESMFold2Config(backend="colabfold", device="cuda"), chains=("MKV" + residue + _A,))
-    assert len(sent) == 1
+    # The same batch without the X folds every complex, so the refusal above is the rule's doing.
+    run_esmfold2(_batch(bad_last=False), ESMFold2Config(backend="colabfold", device="mps", seed=7))
+    assert len(sent) == 4
+
+
+def test_a_non_canonical_residue_is_accepted_on_the_cuda_build():
+    """Only the Metal build tokenises it wrongly, so the rule must not fire anywhere else.
+
+    Asked of the rule rather than through a call, since ``colabfold``'s hardware check refuses
+    ``cuda`` outright on a Mac, which would refuse this call for an unrelated reason.
+    """
+    config = ESMFold2Config(backend="colabfold", device="cuda")
+    assert config.incompatible_input_reason(_batch(bad_last=True), "colabfold", "cuda:0") is None
+    assert config.incompatible_input_reason(_batch(bad_last=True), "reference", "cuda:0") is None
+
+
+@fake_gpus(0, mps=1)
+def test_with_no_backend_named_on_apple_silicon_no_backend_can_run_it(sent, colabfold_runs_mps_here):
+    """The port refuses the residue and the reference needs CUDA, so the call names both reasons."""
+    from proto_tools.backends import NoCompatibleBackendError
+
+    with pytest.raises(NoCompatibleBackendError) as refusal:
+        run_esmfold2(_batch(bad_last=True), ESMFold2Config(device="mps", seed=7))
+    assert set(refusal.value.errors) == {"colabfold", "reference"}
+    assert "canonical amino acids" in refusal.value.errors["colabfold"].reason
+    assert sent == []
+
+
+@fake_gpus(0, mps=1)
+def test_default_device_explicit_colabfold_raises_incompatible_input_not_device(sent, colabfold_runs_mps_here):
+    """Omitting ``device`` (``cpu_fallback=True``) must still raise ``IncompatibleInputError``, not retry CPU."""
+    from proto_tools.backends import IncompatibleInputError
+
+    with pytest.raises(IncompatibleInputError, match="canonical amino acids") as refusal:
+        run_esmfold2(_batch(bad_last=True), ESMFold2Config(backend="colabfold", seed=7))
+    assert "complex 3" in refusal.value.reason
+    assert sent == []
+
+
+@fake_gpus(0, mps=1)
+def test_default_device_unnamed_backend_on_apple_silicon_does_not_fall_back_to_cpu(sent, colabfold_runs_mps_here):
+    """Omitting both ``backend`` and ``device`` on Apple silicon refuses with ``NoCompatibleBackendError``, not reference:cpu."""
+    from proto_tools.backends import IncompatibleInputError, NoCompatibleBackendError, NoVisibleDeviceError
+
+    with pytest.raises(NoCompatibleBackendError) as refusal:
+        run_esmfold2(_batch(bad_last=True), ESMFold2Config(seed=7))
+    assert isinstance(refusal.value.errors["colabfold"], IncompatibleInputError)
+    assert isinstance(refusal.value.errors["reference"], NoVisibleDeviceError)
+    assert sent == []
 
 
 # ── On the hardware ─────────────────────────────────────────────────────────

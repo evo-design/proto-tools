@@ -35,6 +35,9 @@ from proto_tools.utils import (
     InputField,
     detect_sequence_type,
     format_sequence_for_error,
+    return_invalid_dna_chars,
+    return_invalid_nucleotide_chars,
+    return_invalid_protein_chars,
 )
 
 if TYPE_CHECKING:
@@ -181,6 +184,10 @@ class StructurePredictionInput(BaseToolInput):
     # Subclasses must define this
     SUPPORTED_ENTITY_TYPES: ClassVar[set[str]]
     ALLOWS_CHAIN_MODIFICATIONS: ClassVar[bool]
+    # What a protein chain may carry beyond the twenty canonical amino acids. "X" for an unknown
+    # residue is the default because every predictor here accepts one; a tool whose model has no
+    # token for it narrows this to "".
+    PROTEIN_EXTRA_RESIDUES: ClassVar[str] = "X"
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Validate that subclasses define required class attributes."""
@@ -315,6 +322,50 @@ class StructurePredictionInput(BaseToolInput):
                 )
 
         return final_complexes
+
+    @field_validator("complexes", check_fields=False)
+    @classmethod
+    def validate_sequence_alphabets(cls, complexes: list[Complex]) -> list[Complex]:
+        """Reject a residue or base no predictor can tokenise, naming where it is.
+
+        Runs after ``normalize_complexes``, so a chain whose type was inferred and then rescoped is
+        judged against the type it ended up with. Ligand and glycan chains are left out: a SMILES
+        string or a CCD code is not a residue alphabet, and ``Fragment`` and ``parse_smiles_string``
+        validate those.
+
+        Args:
+            complexes (list[Complex]): The normalized complexes.
+
+        Returns:
+            list[Complex]: ``complexes`` unchanged.
+
+        Raises:
+            ValueError: Naming the complex, the chain, the characters and the first position.
+        """
+        for comp_idx, comp in enumerate(complexes):
+            for chain_idx, chain in enumerate(comp.chains):
+                if not isinstance(chain, Chain):
+                    continue
+                if chain.entity_type == "protein":
+                    extra = cls.PROTEIN_EXTRA_RESIDUES
+                    invalid = return_invalid_protein_chars(chain.sequence, extra)
+                    allowed = "the twenty canonical amino acids" + (f" and {', '.join(extra)}" if extra else "")
+                elif chain.entity_type == "dna":
+                    invalid = return_invalid_dna_chars(chain.sequence, "N")
+                    allowed = "A, C, G, T and N"
+                elif chain.entity_type == "rna":
+                    invalid = return_invalid_nucleotide_chars(chain.sequence, "N")
+                    allowed = "A, C, G, T, U and N"
+                else:
+                    continue
+                if invalid:
+                    characters = ", ".join(sorted(invalid))
+                    at = next(i for i, c in enumerate(chain.sequence, start=1) if c in invalid)
+                    raise ValueError(
+                        f"Complex {comp_idx}, chain {chain_idx} is a {chain.entity_type} chain carrying "
+                        f"{characters} (first at position {at}); {cls.__name__} accepts {allowed}."
+                    )
+        return complexes
 
     def __len__(self) -> int:
         """Get the number of complexes."""

@@ -59,6 +59,15 @@ class IncompatibleConfigSettingError(BackendUnavailableError):
         super().__init__(tool, backend, reason)
 
 
+class IncompatibleInputError(BackendUnavailableError):
+    """A call's inputs carry something the backend does not implement on this device.
+
+    A rule the config's settings cannot express, because what it refuses is in the inputs: a residue
+    a build tokenises wrongly, a complex over a checkpoint's token cap. Raised before any of the
+    batch is dispatched, by whichever entry point took the call.
+    """
+
+
 class IncompatibleDeviceError(BackendUnavailableError):
     """The backend does not run on the requested kind of device.
 

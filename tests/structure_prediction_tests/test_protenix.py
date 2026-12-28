@@ -21,7 +21,6 @@ from proto_tools.tools.structure_prediction import (
 )
 from proto_tools.tools.structure_prediction.protenix.protenix import (
     _PROTENIX_V2_MAX_TOKENS,
-    _enforce_token_limit,
     protenix_seeds,
 )
 from proto_tools.utils import ToolInstance
@@ -170,13 +169,108 @@ def test_protenix_does_not_search_for_a_partial_supplied_bundle(tmp_path):
     ],
 )
 def test_protenix_v2_token_limit(model_name, n_residues, rejected):
-    """Only protenix-v2 enforces the 2,560-token cap; the boundary is inclusive."""
-    complexes = [Complex(chains=[Chain(sequence="A" * n_residues, entity_type="protein")])]
+    """Only protenix-v2 enforces the 2,560-token cap; the boundary is inclusive.
+
+    An explicit ``model_name="protenix-v2"`` is refused universally by ``invalid_input_reason``
+    before backend resolution or MSA search.
+    """
+    inputs = ProtenixInput(complexes=[Complex(chains=[Chain(sequence="A" * n_residues, entity_type="protein")])])
+    reason = ProtenixConfig(model_name=model_name).invalid_input_reason(inputs)
+    assert (reason is not None) is rejected
     if rejected:
-        with pytest.raises(ValueError, match="exceeding the protenix-v2"):
-            _enforce_token_limit(complexes, model_name)
-    else:
-        _enforce_token_limit(complexes, model_name)
+        assert "exceeding the protenix-v2" in reason
+
+
+def test_protenix_v2_token_limit_refuses_before_preprocess_and_msa_search(monkeypatch):
+    """End-to-end: oversized complexes fail before preprocess/MSA search on both explicit v2 and colabfold default."""
+    import dataclasses
+
+    import proto_tools.backends as backends
+    from proto_tools.backends import BackendUnavailableError, IncompatibleInputError
+    from proto_tools.backends.colabfold import COLABFOLD
+    from tests._gpu_mocks import install_fake_gpus
+
+    oversized = ProtenixInput(
+        complexes=[Complex(chains=[Chain(sequence="A" * (_PROTENIX_V2_MAX_TOKENS + 1), entity_type="protein")])]
+    )
+    monkeypatch.setattr(
+        ProtenixConfig,
+        "preprocess",
+        lambda *a, **k: pytest.fail("preprocess / MSA search must not run for an oversized complex"),
+    )
+    monkeypatch.setattr(
+        "proto_tools.tools.structure_prediction.protenix.protenix.ToolInstance.dispatch",
+        lambda *a, **k: pytest.fail("worker dispatch must not run for an oversized complex"),
+    )
+
+    # 1. Explicit model_name="protenix-v2" fails universally in invalid_input_reason with plain ValueError.
+    with pytest.raises(ValueError, match="exceeding the protenix-v2") as exc:
+        run_protenix(oversized, ProtenixConfig(model_name="protenix-v2", device="cpu", use_msa=True))
+    assert not isinstance(exc.value, BackendUnavailableError)
+
+    # 2. Unset model_name on colabfold resolves via PerBackend default to protenix-v2 and raises
+    # IncompatibleInputError (not masked by cpu_fallback into IncompatibleDeviceError).
+    install_fake_gpus(monkeypatch, 1)
+    spec = backends.get_backend(COLABFOLD)
+    monkeypatch.setitem(backends._BACKENDS, COLABFOLD, dataclasses.replace(spec, hardware_reason=lambda _device: None))
+    with pytest.raises(IncompatibleInputError, match="exceeding the protenix-v2"):
+        run_protenix(oversized, ProtenixConfig(backend="colabfold", use_msa=True))
+
+
+def test_the_token_cap_follows_the_backend_asked_about_not_the_configs_own():
+    """The hook answers for the backend it is given, however the config was built.
+
+    Resolution hands it a config already holding the backend's ``PerBackend`` defaults, but a
+    direct call does not, so reading ``model_name`` off the config answers for the wrong backend:
+    a bare config misses ``colabfold``'s cap, and a colabfold config imposes it on ``reference``.
+    """
+    from proto_tools.backends import REFERENCE
+    from proto_tools.backends.colabfold import COLABFOLD
+
+    oversized = ProtenixInput(
+        complexes=[Complex(chains=[Chain(sequence="A" * (_PROTENIX_V2_MAX_TOKENS + 1), entity_type="protein")])]
+    )
+
+    reason = ProtenixConfig().incompatible_input_reason(oversized, COLABFOLD, "cuda")
+    assert reason is not None and "exceeding the protenix-v2" in reason
+    assert f"backend {COLABFOLD!r} defaults" in reason
+
+    assert ProtenixConfig(backend=COLABFOLD).incompatible_input_reason(oversized, REFERENCE, "cuda") is None
+
+
+def test_an_oversized_complex_falls_through_colabfold_to_a_backend_without_the_cap(monkeypatch):
+    """With no backend named, a complex over the cap passes colabfold over and resolves to reference.
+
+    The cap belongs to the model colabfold defaults to, not to the call, so resolution must try the
+    next candidate rather than refuse outright, which is what an explicit backend would do.
+    """
+    import dataclasses
+
+    import proto_tools.backends as backends
+    from proto_tools.backends import REFERENCE
+    from proto_tools.backends.colabfold import COLABFOLD
+    from tests._gpu_mocks import install_fake_gpus
+
+    oversized = ProtenixInput(
+        complexes=[Complex(chains=[Chain(sequence="A" * (_PROTENIX_V2_MAX_TOKENS + 1), entity_type="protein")])]
+    )
+    install_fake_gpus(monkeypatch, 1)
+    spec = backends.get_backend(COLABFOLD)
+    monkeypatch.setitem(
+        backends._BACKENDS,
+        COLABFOLD,
+        dataclasses.replace(
+            spec, hardware_reason=lambda _device: None, preferred_on=spec.preferred_on | {backends.platform_key()}
+        ),
+    )
+
+    execution = ProtenixConfig(use_msa=False).resolve_execution("gpu", cpu_fallback=False, inputs=oversized)
+    assert execution.backend == REFERENCE
+
+    within_cap = ProtenixInput(complexes=[Complex(chains=[Chain(sequence="A" * 16, entity_type="protein")])])
+    assert ProtenixConfig(use_msa=False).resolve_execution("gpu", cpu_fallback=False, inputs=within_cap).backend == (
+        COLABFOLD
+    )
 
 
 # ── Seeds ───────────────────────────────────────────────────────────────────

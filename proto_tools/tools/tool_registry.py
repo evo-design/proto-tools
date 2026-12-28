@@ -115,7 +115,11 @@ def _should_capture_errors() -> bool:
 
 from proto_tools.backends import REFERENCE, GpuOnlyError
 from proto_tools.utils import BaseConfig, GPUToolConfig, run_preprocess
-from proto_tools.utils.base_config import RANDOM_SEED_UPPER_BOUND
+from proto_tools.utils.base_config import (
+    RANDOM_SEED_UPPER_BOUND,
+    refuse_incompatible_inputs,
+    refuse_invalid_inputs,
+)
 from proto_tools.utils.deadlines import DeadlineExceededError, deadline, sleep_within_deadline
 from proto_tools.utils.device import (
     ACCELERATOR_KINDS,
@@ -1308,6 +1312,7 @@ class ToolRegistry:
                 declared_outages = spec.outages if spec is not None else (outages or [])
                 if (outage := active_outage(key, declared_outages, inputs, config)) is not None:
                     raise OutageError(key, outage)
+                refuse_invalid_inputs(config, inputs)
 
                 deduped = None
                 original_items = None
@@ -1428,7 +1433,22 @@ class ToolRegistry:
                                 # --- Modal endpoint ---
                                 # Imported here rather than at module scope to keep the Modal SDK
                                 # off the import path of callers who never dispatch to it.
-                                from proto_tools.modal import dispatch_batch_to_modal, dispatch_to_modal
+                                from proto_tools.modal import (
+                                    container_device,
+                                    dispatch_batch_to_modal,
+                                    dispatch_to_modal,
+                                )
+
+                                # Resolution below returns early for a remote device, so the input
+                                # rules are asked here instead, before the batch is split across
+                                # containers where a refusal would arrive per chunk. The backend is
+                                # the one the dispatch sends, and the device is the container's.
+                                refuse_incompatible_inputs(
+                                    config,
+                                    inputs,
+                                    config.backend or REFERENCE,
+                                    container_device(key, device_str),
+                                )
 
                                 remote_dispatch = functools.partial(dispatch_to_modal, key)
                                 remote_dispatch_many = functools.partial(dispatch_batch_to_modal, key)
@@ -1442,6 +1462,7 @@ class ToolRegistry:
                     execution = config.resolve_execution(
                         device_str if uses_gpu or remote_dispatch is not None else "cpu",
                         cpu_fallback=local_gpu and not gpu_only_flag and "device" not in config.model_fields_set,
+                        inputs=inputs,
                     )
                     resolved_device = execution.device
                     if remote_dispatch is None and not uses_gpu and device_str != "cpu":

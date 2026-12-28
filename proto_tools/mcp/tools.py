@@ -9,12 +9,14 @@ from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from proto_tools.backends import REFERENCE, IncompatibleInputError
 from proto_tools.mcp.device import Device, is_remote
 
 if TYPE_CHECKING:  # imported for the annotation only; the runtime import stays inside deploy_tool
     from proto_tools.modal.deploy import ModalTokens
     from proto_tools.tools.tool_registry import ToolSpec
-from proto_tools.utils.base_config import BaseConfig
+from proto_tools.utils.base_config import BaseConfig, refuse_incompatible_inputs
+from proto_tools.utils.entry_checks import entry_checks_are_skipped
 from proto_tools.utils.http_session import ProviderUnavailableError
 from proto_tools.utils.modal_status import credentials_checked, deployed_apps
 from proto_tools.utils.outage import OutageError, active_outage
@@ -831,9 +833,11 @@ def run_tool(
 
     if not isinstance(cfg, BaseConfig):
         return {"ok": False, "error": f"config model is {type(cfg).__name__}, not a BaseConfig"}
-    # The wrapper refuses this too, but the remote branches of _dispatch do not go through it.
+    # The wrapper refuses these too, but the remote branches of _dispatch do not go through it.
     if (outage := active_outage(tool_key, spec.outages, payload, cfg)) is not None:
         return {"ok": False, "error": str(OutageError(tool_key, outage)), "outage": outage.model_dump(mode="json")}
+    if not entry_checks_are_skipped() and (reason := cfg.invalid_input_reason(payload)) is not None:
+        return {"ok": False, "error": reason}
     # The registry's wrapper asks this before dispatching, but this path does not go through it.
     # Without the check a setting the device cannot honour -- a local database on a remote
     # worker -- reaches a container and fails there instead.
@@ -842,13 +846,18 @@ def run_tool(
     # apply; _dispatch runs it here, as a direct call through the wrapper does. That covers a tool
     # that is local_only and refuses remote devices by config (ncbi-reference-bundle), and a config
     # whose local_execution_reason answers it here (an HTTP-backed search mode).
-    if (
-        is_remote(device)
-        and not runs_in_process(tool_key)
-        and cfg.local_execution_reason(device) is None
-        and (reason := cfg.remote_unsupported_reason(device)) is not None
-    ):
-        return {"ok": False, "error": reason, "not_supported_on": device}
+    if is_remote(device) and not runs_in_process(tool_key) and cfg.local_execution_reason(device) is None:
+        if (reason := cfg.remote_unsupported_reason(device)) is not None:
+            return {"ok": False, "error": reason, "not_supported_on": device}
+        # The same goes for an input rule, for the same reason: the remote branches of _dispatch do
+        # not go through the wrapper. A call answered in this process does, and the wrapper asks the
+        # rule against the backend it resolves there.
+        from proto_tools.modal.client import container_device
+
+        try:
+            refuse_incompatible_inputs(cfg, payload, cfg.backend or REFERENCE, container_device(tool_key, device))
+        except IncompatibleInputError as refusal:
+            return {"ok": False, "error": refusal.reason}
     try:
         result, ran_on = _dispatch(
             device,

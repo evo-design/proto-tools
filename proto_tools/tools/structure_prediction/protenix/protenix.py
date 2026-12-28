@@ -399,6 +399,46 @@ class ProtenixConfig(MSAStructurePredictionConfig):
         include_in_key=False,
     )
 
+    def _v2_token_limit_reason(self, inputs: ProtenixInput) -> str | None:
+        """Return why ``inputs`` exceeds ``protenix-v2``'s 2,560-token cap, or None."""
+        for comp_idx, comp in enumerate(inputs.complexes):
+            n_tokens = count_structure_tokens(comp.chains)
+            if n_tokens > _PROTENIX_V2_MAX_TOKENS:
+                return (
+                    f"complex {comp_idx} has {n_tokens} tokens, exceeding the "
+                    f"{_PROTENIX_V2_MODEL} model's {_PROTENIX_V2_MAX_TOKENS}-token limit"
+                )
+        return None
+
+    def invalid_input_reason(self, inputs: ProtenixInput) -> str | None:  # type: ignore[override]
+        """Refuse a complex over protenix-v2's hard token cap when that model was explicitly requested."""
+        if (
+            "model_name" in self.model_fields_set
+            and self.model_name == _PROTENIX_V2_MODEL
+            and (reason := self._v2_token_limit_reason(inputs)) is not None
+        ):
+            return reason
+        return super().invalid_input_reason(inputs)
+
+    def incompatible_input_reason(  # type: ignore[override]
+        self, inputs: ProtenixInput, backend: str, device: str
+    ) -> str | None:
+        """Refuse a complex over protenix-v2's cap when ``backend``'s default selected ``protenix-v2``.
+
+        An explicit ``model_name="protenix-v2"`` fails universally in :meth:`invalid_input_reason`;
+        when ``model_name`` was left unset, only backends whose ``PerBackend`` default is
+        ``protenix-v2`` (such as ``colabfold``) are subject to the cap, so another backend whose
+        default model is uncapped can still run the call. ``backend``'s own default is read here,
+        so a direct call answers for ``backend`` rather than for whichever one this config holds.
+        """
+        if (
+            "model_name" not in self.model_fields_set
+            and self.with_backend_defaults(backend).model_name == _PROTENIX_V2_MODEL
+            and (reason := self._v2_token_limit_reason(inputs)) is not None
+        ):
+            return f"backend {backend!r} defaults model_name to {_PROTENIX_V2_MODEL!r}, and {reason}"
+        return super().incompatible_input_reason(inputs, backend, device)
+
     @model_validator(mode="after")
     def resolve_schedule_defaults(self) -> "ProtenixConfig":
         """Fill cycles/steps from model_name when unset; preserve explicit values."""
@@ -513,7 +553,6 @@ def run_protenix(
         >>> result = run_protenix(inputs, config)
         >>> print(f"Confidence: {result.structures[0].metrics['confidence_score']:.2f}")
     """
-    _enforce_token_limit(inputs.complexes, config.model_name)
     if config.backend == COLABFOLD:
         seeds_by_complex = protenix_seeds(config, len(inputs.complexes))
         structures = [
@@ -615,19 +654,6 @@ def run_protenix(
 # ============================================================================
 # Helper Functions
 # ============================================================================
-def _enforce_token_limit(complexes: list[Complex], model_name: str) -> None:
-    """Reject inputs over protenix-v2's hard 2,560-token cap; other models are uncapped."""
-    if model_name != _PROTENIX_V2_MODEL:
-        return
-    for comp_idx, comp in enumerate(complexes):
-        n_tokens = count_structure_tokens(comp.chains)
-        if n_tokens > _PROTENIX_V2_MAX_TOKENS:
-            raise ValueError(
-                f"Complex {comp_idx} has {n_tokens} tokens, exceeding the protenix-v2 "
-                f"model's {_PROTENIX_V2_MAX_TOKENS}-token limit."
-            )
-
-
 def _write_msas_to_batch_json(
     batch_json: list[dict[str, Any]],
     inputs: ProtenixInput,

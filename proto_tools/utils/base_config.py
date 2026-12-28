@@ -36,6 +36,7 @@ from proto_tools.backends import (
     IncompatibleCombination,
     IncompatibleConfigSettingError,
     IncompatibleDeviceError,
+    IncompatibleInputError,
     NoCompatibleBackendError,
     NoVisibleDeviceError,
     backend_choices,
@@ -55,6 +56,7 @@ from proto_tools.utils.device import (
     wait_for_visible_gpus,
     with_kind,
 )
+from proto_tools.utils.entry_checks import entry_checks_are_skipped
 from proto_tools.utils.file_inputs import coerce_path_field, coerce_path_values
 from proto_tools.utils.platforms import verified_here
 from proto_tools.utils.tool_io import (
@@ -687,6 +689,69 @@ class BaseConfig(BaseModel):
         settings, build = conflict
         return _conflict_reason(settings, backend, build)
 
+    def invalid_input_reason(self, inputs: BaseToolInput) -> str | None:  # noqa: ARG002
+        """Return why ``(inputs, self)`` is invalid regardless of backend or device, or None.
+
+        Use this for universal call-level rules that depend on both the inputs and the config
+        regardless of where the call runs (for example, an explicit checkpoint's hard token cap).
+        Every entry point runs it once before backend resolution, remote dispatch, or ``preprocess``
+        and raises a plain :class:`ValueError` (never a :class:`BackendUnavailableError`, never
+        triggering ``cpu_fallback``). Override it to add a rule, chaining to
+        ``super().invalid_input_reason(inputs)`` when the override has no objection.
+
+        Rules that depend on ``backend`` or ``device`` belong on
+        :meth:`incompatible_input_reason` instead.
+
+        Args:
+            inputs (BaseToolInput): The call's inputs, the whole batch.
+
+        Returns:
+            str | None: The reason the call is invalid, or None.
+        """
+        return None
+
+    def incompatible_input_reason(self, inputs: BaseToolInput, backend: str, device: str) -> str | None:  # noqa: ARG002
+        """Return why this call's inputs cannot run on ``backend`` and ``device``, or None if they can.
+
+        The counterpart of :meth:`incompatible_backend_reason` for a backend- or device-specific
+        rule whose subject is in the inputs rather than the settings: a residue one build tokenises
+        wrongly, or a ``PerBackend`` default checkpoint's token cap. Rules that fail identically on
+        every backend and device belong on :meth:`invalid_input_reason` instead. The base has no
+        such rule. Override it to add one, returning
+        ``super().incompatible_input_reason(inputs, backend, device)`` when the override has no
+        objection, and phrase the reason as the settings refusals do, naming the backend and what
+        in the inputs is at fault.
+
+        Every entry point asks this before it dispatches any of the batch, so the whole call is
+        refused rather than the item that happens to break the rule. Where the backend is not
+        explicit, a refusal here only passes that candidate over, so a sister backend that can run
+        the call still takes it.
+
+        Args:
+            inputs (BaseToolInput): The call's inputs, the whole batch.
+            backend (str): A key of ``supported_backend_devices``.
+            device (str): The concrete device the call would run on.
+
+        Returns:
+            str | None: The reason, naming the backend and what is at fault, or None.
+        """
+        return None
+
+    def _input_refusal(self, inputs: BaseToolInput | None, backend: str, device: str) -> IncompatibleInputError | None:
+        """Return why this call's inputs cannot use ``backend`` on ``device``, or None.
+
+        ``inputs`` is None where the question is asked in the abstract, with no call in hand, and
+        nothing is refused then. Inside
+        :func:`~proto_tools.utils.entry_checks.entry_checks_skipped` nothing is refused either.
+        """
+        if inputs is None or entry_checks_are_skipped():
+            return None
+        # An unset PerBackend field is judged by the default it would take on this backend
+        config = self.with_backend_defaults(backend)
+        if (reason := config.incompatible_input_reason(inputs, backend, device)) is not None:
+            return IncompatibleInputError(type(self).tool_key, backend, reason)
+        return None
+
     def _setting_refusal(self, backend: str, device: str) -> BackendUnavailableError | None:
         """Return why this config's settings cannot use ``backend`` on ``device``, or None."""
         tool = type(self).tool_key
@@ -791,11 +856,13 @@ class BaseConfig(BaseModel):
         *,
         strict: bool,
         refused: dict[str, BackendUnavailableError] | None = None,
+        inputs: BaseToolInput | None = None,
     ) -> tuple[str, str]:
         """Return the first of ``candidates`` that runs the call on ``device``, with the concrete device.
 
         ``strict`` raises the first refusal, as for a backend the caller chose. ``refused`` holds
         backends already passed over, which a :class:`NoCompatibleBackendError` lists first.
+        ``inputs`` are the call's, for :meth:`incompatible_input_reason`; None asks in the abstract.
         """
         refusals = dict(refused or {})
         for name in candidates:
@@ -806,7 +873,10 @@ class BaseConfig(BaseModel):
                 except BackendUnavailableError as placement:
                     refusal = placement
                 else:
-                    if (refusal := self._backend_refusal(name, target)) is None:
+                    # Last, since it is the only one that reads the inputs, and a refusal must name
+                    # the device the call would really have run on.
+                    refusal = self._backend_refusal(name, target) or self._input_refusal(inputs, name, target)
+                    if refusal is None:
                         return name, target
             if strict:
                 raise refusal
@@ -814,7 +884,7 @@ class BaseConfig(BaseModel):
             refusals[name] = refusal
         raise NoCompatibleBackendError(type(self).tool_key, refusals)
 
-    def resolve_execution(self, device: str, *, cpu_fallback: bool) -> Execution:
+    def resolve_execution(self, device: str, *, cpu_fallback: bool, inputs: BaseToolInput | None = None) -> Execution:
         """Return the backend and concrete device a call with this config runs on.
 
         A remote device runs the explicit ``backend``, or ``reference`` when it is unset. Locally an
@@ -826,14 +896,19 @@ class BaseConfig(BaseModel):
         ahead of the rest. For each one, the device's kind is resolved
         against that backend's table and the devices visible here: a ``gpu`` form takes the first
         listed kind that is visible, and a concrete kind must be listed and visible. The first
-        candidate whose settings, device and hardware checks pass wins.
+        candidate whose settings, device, hardware and input checks pass wins.
 
-        When none passes and ``cpu_fallback`` is set, the same candidates are tried on ``cpu``.
+        When none passes and ``cpu_fallback`` is set, the same candidates are tried on ``cpu``,
+        unless the GPU attempt failed due to an :class:`IncompatibleInputError` (a candidate placed
+        a GPU and refused the inputs).
 
         Args:
             device (str): The call's device, e.g. ``"gpu"``, ``"mps"``, ``"cuda:0"`` or ``"modal"``.
             cpu_fallback (bool): Whether the call left ``device`` on its default, so it may run on
                 cpu when no accelerator can take it.
+            inputs (BaseToolInput | None): The call's inputs, consulted by
+                :meth:`incompatible_input_reason`. None asks which backend this config resolves to
+                with no call in hand, and no input rule is then applied.
 
         Returns:
             Execution: The backend, the device, and whether it fell back to cpu.
@@ -857,13 +932,16 @@ class BaseConfig(BaseModel):
         def resolve(
             candidates: list[str], *, strict: bool, refused: dict[str, BackendUnavailableError] | None = None
         ) -> Execution:
+            def on(target: str) -> tuple[str, str]:
+                return self._resolve_on(candidates, target, visible, strict=strict, refused=refused, inputs=inputs)
+
             try:
-                return Execution(*self._resolve_on(candidates, device, visible, strict=strict, refused=refused))
+                return Execution(*on(device))
             except BackendUnavailableError as refusal:
-                if not cpu_fallback or parse_device_string(device).kind == "cpu":
+                if not cpu_fallback or parse_device_string(device).kind == "cpu" or _has_input_refusal(refusal):
                     raise
                 try:
-                    placed = self._resolve_on(candidates, "cpu", visible, strict=strict, refused=refused)
+                    placed = on("cpu")
                 except BackendUnavailableError as cpu_refusal:
                     raise cpu_refusal from refusal
                 return Execution(*placed, fell_back=True)
@@ -1164,11 +1242,11 @@ class GPUToolConfig(BaseConfig):
         """
         return False
 
-    def resolve_execution(self, device: str, *, cpu_fallback: bool) -> Execution:
+    def resolve_execution(self, device: str, *, cpu_fallback: bool, inputs: BaseToolInput | None = None) -> Execution:
         """Resolve as :meth:`BaseConfig.resolve_execution`, for cpu when :meth:`ignores_device` holds locally."""
         if self.ignores_device() and not is_remote_device(device):
             device = "cpu"
-        return super().resolve_execution(device, cpu_fallback=cpu_fallback)
+        return super().resolve_execution(device, cpu_fallback=cpu_fallback, inputs=inputs)
 
     @property
     def gpus_per_instance(self) -> int:
@@ -1318,6 +1396,56 @@ def _marked_preprocessed(config: BaseConfig) -> BaseConfig:
     prepared = config.model_copy()
     prepared._preprocess_completed = True
     return prepared
+
+
+def _has_input_refusal(refusal: BackendUnavailableError) -> bool:
+    """Whether ``refusal`` is, or includes, an :class:`IncompatibleInputError`."""
+    if isinstance(refusal, IncompatibleInputError):
+        return True
+    if isinstance(refusal, NoCompatibleBackendError):
+        return any(isinstance(err, IncompatibleInputError) for err in refusal.errors.values())
+    return False
+
+
+def refuse_invalid_inputs(config: BaseConfig, inputs: BaseToolInput) -> None:
+    """Raise when ``(inputs, config)`` fails universal call-level validation.
+
+    Called once at each entry point before backend resolution, remote dispatch, or ``preprocess``.
+    Skipped inside :func:`~proto_tools.utils.entry_checks.entry_checks_skipped`.
+
+    Args:
+        config (BaseConfig): The call's config.
+        inputs (BaseToolInput): The call's inputs, the whole batch.
+
+    Raises:
+        ValueError: If :meth:`BaseConfig.invalid_input_reason` names a reason.
+    """
+    if entry_checks_are_skipped():
+        return
+    if (reason := config.invalid_input_reason(inputs)) is not None:
+        tool = type(config).tool_key
+        raise ValueError(f"{tool}: {reason}" if tool else reason)
+
+
+def refuse_incompatible_inputs(config: BaseConfig, inputs: BaseToolInput, backend: str, device: str) -> None:
+    """Raise when ``config`` cannot run ``inputs`` on ``backend`` and ``device``.
+
+    What :meth:`BaseConfig.resolve_execution` asks of each candidate, for an entry point that does
+    not resolve one: a dispatch to a remote device runs the backend it is sent, so the question has
+    a single answer and asking it here keeps the refusal on this side of the dispatch. Resolution
+    passes a candidate over; this refuses outright, since no other candidate is in play.
+
+    Args:
+        config (BaseConfig): The call's config.
+        inputs (BaseToolInput): The call's inputs, the whole batch.
+        backend (str): The backend the call would run on.
+        device (str): The device it would run on there, not the logical device the caller named.
+
+    Raises:
+        IncompatibleInputError: If :meth:`BaseConfig.incompatible_input_reason` names a reason.
+    """
+    if (refusal := config._input_refusal(inputs, backend, device)) is not None:
+        raise refusal
 
 
 def run_preprocess(config: BaseConfig, inputs: BaseToolInput) -> tuple[BaseToolInput, BaseConfig]:

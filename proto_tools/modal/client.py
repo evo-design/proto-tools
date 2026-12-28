@@ -180,8 +180,8 @@ def _require_modal_credentials(client: Any | None = None) -> None:
     raise ModalCredentialsError("none are configured (no MODAL_TOKEN_ID/SECRET, no ~/.modal.toml)")
 
 
-def _resolve_device(config: BaseConfig | None, service_class: str) -> BaseConfig | None:
-    """Replace a logical device with the physical device of the target container.
+def _physical_device(device: str, on_gpu: bool) -> str | None:
+    """Return the device the target container binds for ``device``, or None to keep ``device`` as it is.
 
     proto-tools' ``BaseConfig`` defaults to ``device="cpu"``, and ``"modal"``
     is not a device any container can bind. Either would run a GPU model on
@@ -190,19 +190,42 @@ def _resolve_device(config: BaseConfig | None, service_class: str) -> BaseConfig
     device too, so a cpu container never resolves it against no GPU. An ``mps``
     device is refused, since a container has no Apple GPU.
     """
-    from proto_tools.modal.tool_map import TOOL_MAP
     from proto_tools.utils.device import is_remote_device, parse_device_string
+
+    if not is_remote_device(device) and parse_device_string(device).kind == "mps":
+        raise ValueError(f"device={device!r} names the Apple GPU, which a Modal container does not have")
+    physical = "cuda" if on_gpu else "cpu"
+    spec = None if is_remote_device(device) else parse_device_string(device)
+    if spec is not None and spec.kind == "gpu" and on_gpu and spec.count > 1:
+        physical = f"cudax{spec.count}"
+    return physical if spec is None or spec.kind in ("cpu", "gpu") else None
+
+
+def container_device(tool_key: str, device: str) -> str:
+    """Return the device a Modal container serving ``tool_key`` runs ``device`` on.
+
+    What the dispatch itself will bind, so an entry point can ask a device-dependent question
+    before it sends the call. A tool with no deployment answers for a cpu container, since there is
+    no hardware to name and the caller is about to be told the tool is not deployed.
+    """
+    from proto_tools.modal.tool_map import TOOL_MAP
+
+    entry = TOOL_MAP.get(tool_key)
+    return _physical_device(device, bool(entry and entry.gpu)) or device
+
+
+def _resolve_device(config: BaseConfig | None, service_class: str) -> BaseConfig | None:
+    """Replace a logical device with the physical device of the target container.
+
+    See :func:`_physical_device` for the rule; the container's hardware comes from the service,
+    since one service serves every tool of a toolkit.
+    """
+    from proto_tools.modal.tool_map import TOOL_MAP
 
     if config is None:
         return None
-    if not is_remote_device(config.device) and parse_device_string(config.device).kind == "mps":
-        raise ValueError(f"device={config.device!r} names the Apple GPU, which a Modal container does not have")
     on_gpu = any(e.service == service_class and e.gpu for e in TOOL_MAP.values())
-    physical = "cuda" if on_gpu else "cpu"
-    spec = None if is_remote_device(config.device) else parse_device_string(config.device)
-    if spec is not None and spec.kind == "gpu" and on_gpu and spec.count > 1:
-        physical = f"cudax{spec.count}"
-    if spec is None or spec.kind in ("cpu", "gpu"):
+    if (physical := _physical_device(config.device, on_gpu)) is not None:
         config = config.model_copy(update={"device": physical})
     return config
 

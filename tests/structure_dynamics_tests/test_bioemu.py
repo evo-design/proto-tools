@@ -53,37 +53,15 @@ def test_input_rejects_non_protein_entity():
         BioEmuInput(complexes=[Complex(chains=[{"sequence": "ACGT", "entity_type": "dna"}])])
 
 
-def test_input_rejects_invalid_amino_acids():
-    with (
-        patch(
-            "proto_tools.tools.structure_dynamics.bioemu.bioemu_sample.return_invalid_protein_chars",
-            return_value={"1", "2", "3"},
-        ),
-        pytest.raises(ValueError, match="Invalid protein characters"),
-    ):
-        BioEmuInput(
-            complexes=[
-                Complex(
-                    chains=[
-                        {
-                            "sequence": "MVLSPADKTNVKAAW123",
-                            "entity_type": "protein",
-                        }
-                    ]
-                )
-            ]
-        )
+def test_input_rejects_unknown_residue():
+    """BioEmu embeds a sequence residue by residue, so it has no token for X either."""
+    with pytest.raises(ValueError, match="chain carrying"):
+        BioEmuInput(complexes=[Complex(chains=[{"sequence": "MVLSPADKTNVKAAWX", "entity_type": "protein"}])])
 
 
 def test_input_warns_on_long_sequence(caplog):
     long_sequence = "A" * 600
-    with (
-        patch(
-            "proto_tools.tools.structure_dynamics.bioemu.bioemu_sample.return_invalid_protein_chars",
-            return_value=set(),
-        ),
-        caplog.at_level("WARNING"),
-    ):
+    with caplog.at_level("WARNING"):
         BioEmuInput(
             complexes=[
                 Complex(

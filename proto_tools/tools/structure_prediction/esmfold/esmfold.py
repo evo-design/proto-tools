@@ -103,26 +103,15 @@ class ESMFoldInput(StructurePredictionInput):
             complexes (list[Complex]): Complexes to validate.
 
         Checks:
-        - Valid protein characters (including 'X' for unknown)
         - Bare chain-residue sum ≤ 2400 (coarse early guard; the linker-aware
           2,400 cap is enforced in ``prepare_complexes`` where the configured
           ``chain_linker`` is known)
 
         Note:
-            Entity type validation (proteins only) is handled automatically
-            by the base class using SUPPORTED_ENTITY_TYPES.
+            Entity type validation (proteins only) and the residue alphabet are handled
+            automatically by the base class.
         """
         for comp_idx, comp in enumerate(complexes):
-            # Validate characters
-            for chain_idx, chain_seq in enumerate(comp.chain_sequences):
-                invalid_chars = return_invalid_protein_chars(chain_seq, additional_valid_chars="X")
-                if invalid_chars:
-                    raise ValueError(
-                        f"Invalid protein characters in complex {comp_idx}, chain {chain_idx}: "
-                        f"{', '.join(sorted(invalid_chars))}"
-                    )
-
-            # Check ESMFold length limit
             if comp.sum_of_chain_lengths() > 2400:
                 raise ValueError(f"Complex {comp_idx} too long ({comp.sum_of_chain_lengths()} positions, max 2400)")
 

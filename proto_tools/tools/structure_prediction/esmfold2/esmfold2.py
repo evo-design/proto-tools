@@ -10,7 +10,6 @@ from pydantic import model_validator
 
 from proto_tools.backends import REFERENCE, BackendDevices
 from proto_tools.backends.colabfold import COLABFOLD
-from proto_tools.backends.errors import BackendUnavailableError
 from proto_tools.entities.structures import BFactorType, MSASubsampling, Structure
 from proto_tools.tools.structure_prediction.msa_plan import (
     SentMSA,
@@ -246,6 +245,30 @@ class ESMFold2Config(MSAStructurePredictionConfig):
                     f"which folds at most {COLABFOLD_MAX_SAMPLES} samples at once"
                 )
         return super().incompatible_backend_reason(backend, device)
+
+    def incompatible_input_reason(  # type: ignore[override]
+        self, inputs: ESMFold2Input, backend: str, device: str
+    ) -> str | None:
+        """Refuse a residue outside the twenty canonical amino acids on colabfold's Metal build.
+
+        Only the protein chains: the divergence is in the language-model token a non-atomised
+        protein residue takes, so a ligand, a nucleic acid and an atomised modification are
+        tokenised the same way on both builds.
+        """
+        if backend == COLABFOLD and parse_device_string(device).kind == "mps":
+            for comp_idx, sp_complex in enumerate(inputs.complexes):
+                for chain in sp_complex.chains:
+                    if not (isinstance(chain, Chain) and chain.entity_type == "protein"):
+                        continue
+                    # The port maps every residue outside the twenty to one UNKNOWN code, so X is not special.
+                    if unknown := sorted(set(chain.sequence) - set(PROTEIN_AMINO_ACIDS)):
+                        return (
+                            f"complex {comp_idx} carries a residue outside the twenty canonical amino acids "
+                            f"({', '.join(unknown)}), which is not implemented for backend 'colabfold' on 'mps', "
+                            "whose build maps it to the wrong language-model token; the reference backend needs "
+                            "CUDA, so there is no esmfold2 path for such a sequence on Apple silicon"
+                        )
+        return super().incompatible_input_reason(inputs, backend, device)
 
     @model_validator(mode="after")
     def _validate_msa_compatibility(self) -> "ESMFold2Config":
@@ -526,21 +549,6 @@ def _run_on_colabfold(
     The chains get the same rows the reference is sent, in files rather than in the job. The worker
     turns the settings sent here into ``cf-ef2`` flags.
     """
-    device = parse_device_string(config.device)
-    if device.kind == "mps":
-        for chain in sp_complex.chains:
-            if not (isinstance(chain, Chain) and chain.entity_type == "protein"):
-                continue
-            # The port maps every residue outside the twenty to one UNKNOWN code, so X is not special.
-            if unknown := sorted(set(chain.sequence) - set(PROTEIN_AMINO_ACIDS)):
-                raise BackendUnavailableError(
-                    "esmfold2-prediction",
-                    COLABFOLD,
-                    f"a residue outside the twenty canonical amino acids ({', '.join(unknown)}) is not "
-                    "implemented for backend 'colabfold' on 'mps', whose build maps it to the wrong "
-                    "language-model token; the reference backend needs CUDA, so there is no esmfold2 "
-                    "path for such a sequence on Apple silicon",
-                )
     texts, msa_sent = _colabfold_alignments(config.model_checkpoint, sp_complex, complex_msas)
     # Metal's cf-ef2 refuses a job carrying its own alignments, so the job goes over with none.
     job = colabfold_job(sp_complex, "esmfold2", [seed], {})

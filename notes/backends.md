@@ -195,11 +195,42 @@ before any cache key, and stamps the result on its copy of the config, so the ca
    `gpu` form takes the first listed kind with a visible device, in `ACCELERATOR_KINDS` order
    (`gpu:1` becomes `cuda:1`). A concrete kind must be listed and have enough visible devices.
 4. The first candidate whose settings pass `incompatible_backend_reason`, whose device places,
-   and whose `hardware_reason` is None wins. The returned device is the placed one.
+   whose `hardware_reason` is None, and whose `incompatible_input_reason` accepts the call's inputs
+   wins. The returned device is the placed one.
 
 With `cpu_fallback=True` and no candidate placing the device, the candidates run again on `cpu`
-and the result has `fell_back=True`. The wrapper sets it for a GPU tool left on its default
+and the result has `fell_back=True` — unless the GPU attempt failed due to an
+`IncompatibleInputError` (a candidate placed a GPU and refused the inputs), which is never
+retried on `cpu`. The wrapper sets `cpu_fallback=True` for a GPU tool left on its default
 device. If cpu fails too, the cpu refusal is raised from the original one.
+
+### Validating inputs against config (`invalid_input_reason` vs `incompatible_input_reason`)
+
+Two symmetric hooks validate `(inputs, config)` before any of the batch is dispatched or
+preprocessed, depending on whether the rule depends on the backend/device:
+
+1. **`invalid_input_reason(inputs)`** — universal call-level rules that depend only on `(inputs,
+   config)` regardless of backend or device (such as an explicit `model_name="protenix-v2"`
+   exceeding its 2,560-token cap). Every entry point (`@tool` wrapper and MCP `run_tool`) calls it
+   once via `refuse_invalid_inputs` before backend resolution, remote dispatch, or `preprocess`,
+   and raises a plain `ValueError` (never wrapped in `NoCompatibleBackendError`, never triggering
+   `cpu_fallback`, and never carrying `not_supported_on` in MCP).
+2. **`incompatible_input_reason(inputs, backend, device)`** — backend- or device-specific rules
+   whose subject is in the inputs rather than the settings (such as a residue one build tokenises
+   wrongly, or a `PerBackend` default checkpoint's token cap). On a local call resolution asks it
+   as step 4 above, which means a refusal only passes that candidate over: a call with no explicit
+   backend falls through to a sister backend that can run it, and reaches `NoCompatibleBackendError`
+   only when every candidate refuses. An explicit backend raises `IncompatibleInputError`. Neither
+   triggers `cpu_fallback`.
+
+Both return a reason or None, and an override chains to `super()` when it has no objection.
+
+A remote device short-circuits resolution at step 1, so the two remote entry points (the wrapper's
+remote branch and the MCP's `run_tool`) call `refuse_incompatible_inputs(config, inputs, backend,
+device)` themselves, with `container_device(tool_key, device)` as the device, since that is the
+device the container will really bind. A worker does not repeat either check: it runs inside
+`entry_checks_skipped`, as it does for declared outages, because a deterministic refusal raised
+there would come back as an opaque exception and be retried.
 
 ### Running a GPU tool on cpu
 
@@ -270,6 +301,7 @@ Every refusal is a typed `ValueError` from `proto_tools.backends`:
 |---|---|
 | `BackendUnavailableError` | Base class. The tool does not implement the backend, or a remote call names a non-reference one. |
 | `IncompatibleConfigSettingError` | Settings the backend does not implement. `settings` holds the refused field values (one for a marker, several for a combination, none for an override). |
+| `IncompatibleInputError` | The call's inputs carry something the backend does not implement on this device, per `incompatible_input_reason`. |
 | `IncompatibleDeviceError` | The backend does not run on the device's kind. Carries `device`. |
 | `BackendHardwareError` | `hardware_reason` refused this machine. |
 | `NoVisibleDeviceError` | The backend lists the device's kind, but too few of those devices are visible here. Carries `device` and `kinds`. |
@@ -290,7 +322,10 @@ skip.
 2. Add it, with the device kinds it runs on, to the `supported_backend_devices` of each config
    that implements it.
 3. Mark the values it does not implement with `backend_incompatible_values`, and list values it
-   does not implement together in `backend_incompatible_combinations`.
+   does not implement together in `backend_incompatible_combinations`. A backend- or device-specific
+   rule about the inputs rather than the settings goes in `incompatible_input_reason` (and a
+   universal `(inputs, config)` rule goes in `invalid_input_reason`), never in the tool body, so
+   the whole call is refused before any of the batch is dispatched.
 4. Give each toolkit that implements it a `standalone_<backend>/` folder with its worker, its
    `platforms.yaml`, and its own env or a `shared_env.txt`. A toolkit that leaves the folder out runs
    the backend from `standalone/`. `test_backend_folders.py` refuses a folder named for no
