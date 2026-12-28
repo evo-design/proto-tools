@@ -30,16 +30,27 @@ Do not manually create or activate tool-specific environments; proto-tools
 builds and manages standalone tool environments automatically.
 
 At the start of a session, and after switching branch or worktree, confirm the
-environment imports the checkout you are editing:
+environment imports the checkout you are editing. Run the check from outside
+the checkout:
 
 ```bash
-python -c "import proto_tools; print(proto_tools.__file__)"
+(cd /tmp && python -c "import proto_tools; print(proto_tools.__file__)")
 ```
 
-`pip install -e` records an absolute path, so an environment built for one
-worktree keeps importing that worktree from every other one, and several
-worktrees sharing one environment all import whichever was installed last. The
-symptoms do not point at the cause: expect an `ImportError` for a symbol
+Run from the checkout root, the check always answers with the checkout. The
+current directory is on `sys.path`, so it passes even when the environment
+points at another tree. Only the path printed from outside shows what
+`pip install -e` recorded.
+
+A test run started inside the checkout does import the checkout. Setuptools
+appends its editable finder to `sys.meta_path`, so the ordinary path finder
+resolves first. A wrong environment and a green test run can therefore coexist,
+and the green run proves nothing about the environment.
+
+`pip install -e` records an absolute path, so anything not started from inside
+a checkout, such as a script stored elsewhere, imports the worktree the
+environment was built for. Several worktrees sharing one environment all get
+whichever was installed last. The symptoms do not point at the cause: expect an `ImportError` for a symbol
 plainly present in the file you are reading, or a `pydantic` error about a
 model you never touched, both of which mean two trees are on one path.
 
