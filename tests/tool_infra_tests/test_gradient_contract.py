@@ -495,8 +495,12 @@ def test_relaxation_formula_runs_in_jax_env() -> None:
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend("reference")
 def test_alphafold2_relaxation_matches_the_contract_in_env() -> None:
     """AlphaFold2 relaxes inside ColabDesign, so its own blend is checked against the contract.
+
+    Pinned to the reference backend: ColabDesign is what relaxes, and it lives in that environment
+    alone. The colabfold environment holds the port's binaries and has no ``soft_seq`` to compare.
 
     ``_alphafold2_relaxation_env_checks.py`` compares ColabDesign's ``soft_seq`` against the
     shared formula, and ties the no-preprocessing case to ``relaxed_sequence_jax``.

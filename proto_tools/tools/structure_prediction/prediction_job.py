@@ -121,7 +121,7 @@ def af3_msa_slots(
     per_chain_msas: dict[int, MSA],
     unpaired_per_chain: dict[int, MSA] | None,
     is_paired: bool,
-    backend_name: str,
+    backend_name: str | None,
 ) -> list[AF3MSASlot]:
     """Choose each protein chain's unpaired and paired rows for an AlphaFold 3 job.
 
@@ -138,7 +138,8 @@ def af3_msa_slots(
         unpaired_per_chain (dict[int, MSA] | None): Each chain's deep unpaired MSA, or None to use
             ``per_chain_msas``.
         is_paired (bool): Whether ``per_chain_msas`` are row-aligned across chains.
-        backend_name (str): The predictor's name, for the reason a short chain's rows are unused.
+        backend_name (str | None): The predictor's name, for the reason a short chain's rows
+            are unused, or None where the predictor featurises them.
 
     Returns:
         list[AF3MSASlot]: One slot per protein chain with rows, in chain order.
@@ -166,7 +167,7 @@ def af3_msa_slots(
             # Without a deep unpaired MSA the unpaired slot repeats the paired rows: no extra depth.
             unpaired_rows=len(unpaired) - 1 if paired is not None and unpaired is not msa else 0,
             paired=paired is not None,
-            ignored_reason=short_chain_reason(protein_chains[chain_idx], backend_name),
+            ignored_reason=short_chain_reason(protein_chains[chain_idx], backend_name) if backend_name else None,
         )
         slots.append(AF3MSASlot(chain_idx, entry, unpaired, paired, sent))
     return slots
@@ -189,8 +190,18 @@ class InlineMSA:
     header_prefix: str = ""
 
 
-def _a3m(rows: Sequence[str], prefix: str = "") -> str:
-    """Return rows as A3M text. Headers are row numbers, so ``cf-af3`` pairs by position, never by species."""
+def a3m_text(rows: Sequence[str], prefix: str = "") -> str:
+    """Return rows as A3M text, for a job's inline slot or for an ``--a3m`` file.
+
+    Headers are row numbers, so a port pairs the chains by position, never by species.
+
+    Args:
+        rows (Sequence[str]): Aligned rows, the query first.
+        prefix (str): Put before each row number in its header.
+
+    Returns:
+        str: The A3M text.
+    """
     return "".join(f">{'query' if index == 0 else f'{prefix}{index}'}\n{row}\n" for index, row in enumerate(rows))
 
 
@@ -201,9 +212,9 @@ def set_inline_msa(entry: dict[str, Any], msa: InlineMSA) -> None:
         entry (dict[str, Any]): The chain's ``protein`` entry.
         msa (InlineMSA): The chain's rows.
     """
-    entry["unpairedMsa"] = _a3m(msa.unpaired, msa.header_prefix)
+    entry["unpairedMsa"] = a3m_text(msa.unpaired, msa.header_prefix)
     if msa.paired is not None:
-        entry["pairedMsa"] = _a3m(msa.paired, msa.header_prefix)
+        entry["pairedMsa"] = a3m_text(msa.paired, msa.header_prefix)
 
 
 def inline_msa(unpaired: MSA, paired: MSA | None) -> InlineMSA:
@@ -305,3 +316,34 @@ def colabfold_metrics(confidences: dict[str, Any], summary: dict[str, Any]) -> d
     metrics["complex_pde"] = _weighted_mean(pde, pair_weight)
     metrics["complex_ipde"] = float((pde * interface_weight).sum() / (interface_weight.sum() + 1e-5))
     return metrics
+
+
+def colabfold_fold_metrics(confidences: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any]:
+    """Read a ``cf-af2`` or ``cf-ef2`` fold's confidences into metrics.
+
+    Both ports write AlphaFold 3's file layout with a shorter summary than ``cf-af3``'s: they rank
+    nothing, so there is no ``ranking_score``, ``fraction_disordered`` or ``has_clash``, which is why
+    :func:`colabfold_metrics` cannot read them.
+
+    Args:
+        confidences (dict[str, Any]): The parsed ``<out>_confidences.json``.
+        summary (dict[str, Any]): The parsed ``<out>_summary_confidences.json``.
+
+    The chain-level fields are left out, unlike :func:`colabfold_metrics`. No tool on these two
+    binaries reports them, and the builds disagree about whether they are written at all:
+    ``cf-ef2`` writes no ``chain_plddt`` on Apple silicon, and writes it on CUDA only when its atom
+    and pLDDT arrays agree in length.
+
+    Returns:
+        dict[str, Any]: ``ptm``, ``iptm`` (None for a single chain), ``plddt`` (0-1),
+            ``pae`` (token x token, Angstroms) and ``avg_pae``.
+    """
+    pae = np.asarray(confidences["pae"], dtype=np.float64)
+    return {
+        "ptm": float(summary["ptm"]),
+        "iptm": float(summary["iptm"]) if summary.get("iptm") is not None else None,
+        # Both ports write mean_plddt on AlphaFold 3's 0-100 scale; every toolkit here reports 0-1.
+        "plddt": float(summary["mean_plddt"]) / 100.0,
+        "pae": confidences["pae"],
+        "avg_pae": float(pae.mean()),
+    }

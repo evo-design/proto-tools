@@ -109,13 +109,18 @@ def _esmfold_reply(_payload: dict[str, Any], sequences: list[str]) -> dict[str, 
 
 _STUBS: dict[str, _Stub] = {
     "alphafold2-prediction": _Stub(
-        lambda _payload, sequences: {
-            "pdb": synthetic_cif(_chain_ids(sequences)),
-            "avg_plddt": 0.85,
-            "ptm": 0.72,
-            "iptm": None,
-            "avg_pae": 1.5,
-            "pae": None,
+        # One candidate per parameter set; the worker omits iptm when ColabDesign reports none.
+        lambda payload, sequences: {
+            "candidates": [
+                {
+                    "model_num": model_num,
+                    "pdb": synthetic_cif(_chain_ids(sequences)),
+                    "avg_plddt": 0.85,
+                    "ptm": 0.72,
+                    "avg_pae": 1.5,
+                }
+                for model_num in payload["active_models"]
+            ]
         }
     ),
     "alphafold3-prediction": _Stub(_alphafold3_reply),

@@ -34,6 +34,7 @@ import sysconfig
 import tempfile
 import threading
 from collections import deque
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import IO, Any
 
@@ -90,6 +91,33 @@ def files_dir(toolkit: str) -> Path:
 def _file_flags(files: Path) -> list[str]:
     """Return the flags that keep a ``cf-*`` call's weights and CCD components in ``files``."""
     return [f"--weights-dir={files}", f"--ccd-dir={files / 'ccd'}"]
+
+
+def _written_input_flags(tmp: Path, input_files: Mapping[str, Sequence[str]]) -> list[str]:
+    """Write each flag's input files into ``tmp`` and return the flags naming them.
+
+    A port that reads alignments from files rather than from the job takes one path per chain copy,
+    comma-joined (``--a3m=a.a3m,b.a3m``), so the order given here is the order of the job's chains.
+
+    Args:
+        tmp (Path): The fold's temporary directory, which outlives the call.
+        input_files (Mapping[str, Sequence[str]]): Flag name without dashes, e.g. ``"a3m"``, to the
+            contents of its files.
+
+    Returns:
+        list[str]: One ``--<flag>=<path>[,<path>...]`` for each flag with files.
+    """
+    written = []
+    for flag, contents in input_files.items():
+        if not contents:
+            continue
+        paths = []
+        for index, text in enumerate(contents):
+            path = tmp / f"{flag}-{index}.a3m"
+            path.write_text(text)
+            paths.append(str(path))
+        written.append(f"--{flag}={','.join(paths)}")
+    return written
 
 
 def _file_env(files: Path) -> dict[str, str]:
@@ -171,7 +199,13 @@ class _Server:
                 f"{self.name} exited with status {process.returncode} before serving:\n{self._last_output()}"
             )
 
-    def fold(self, job: dict[str, Any], flags: list[str]) -> list[dict[str, Any]]:
+    def fold(
+        self,
+        job: dict[str, Any],
+        flags: list[str],
+        suffix: str = ".cif",
+        input_files: Mapping[str, Sequence[str]] | None = None,
+    ) -> list[dict[str, Any]]:
         """Fold one job on the server and return its outputs.
 
         The client featurises the job in its own process, so it takes the same file flags and
@@ -180,23 +214,29 @@ class _Server:
         Args:
             job (dict[str, Any]): An AlphaFold 3 input job.
             flags (list[str]): Per-fold flags, e.g. ``--seed=7`` or ``--save-pde``.
+            suffix (str): The output's extension, which decides the format a port writes. Only
+                ``cf-af3`` writes mmCIF on every build: ``cf-af2`` and ``cf-ef2`` write PDB alone on
+                Apple silicon, so both take ``".pdb"`` on every build rather than one format a build.
+            input_files (Mapping[str, Sequence[str]] | None): Alignments a port reads from files
+                rather than from the job, by flag name, written into the fold's temporary directory.
 
         Returns:
             list[dict[str, Any]]: Every sample of the fold (``--samples`` for each seed), ordered by seed
                 then sample number, each with
-                ``structure`` (mmCIF text), ``confidences`` and ``summary`` (the parsed
+                ``structure`` (the text ``suffix`` asked for), ``confidences`` and ``summary`` (the parsed
                 ``_confidences.json`` / ``_summary_confidences.json``). Ranking them is the caller's,
                 since ``cf-af3`` ranks by AlphaFold 3's score whatever the model.
         """
         with tempfile.TemporaryDirectory(prefix="colabfold-job-") as tmp:
             job_path = Path(tmp) / "job.json"
             job_path.write_text(json.dumps(job))
-            out = Path(tmp) / f"{_STEM}.cif"
+            out = Path(tmp) / f"{_STEM}{suffix}"
             argv = [
                 self.binary,
                 f"--server={self.dir}",
                 f"--job={job_path}",
                 *_file_flags(self.files),
+                *_written_input_flags(Path(tmp), input_files or {}),
                 *flags,
                 f"--out={out}",
             ]
@@ -222,12 +262,12 @@ class _Server:
                 raise RuntimeError(message)
             # With several samples or seeds cf-af3 writes one set of files for each, plus its own pick of them.
             stems = sorted(
-                (path.name.removesuffix(".cif") for path in Path(tmp).glob(f"{_STEM}_*sample*.cif")),
+                (path.name.removesuffix(suffix) for path in Path(tmp).glob(f"{_STEM}_*sample*{suffix}")),
                 key=lambda stem: [int(number) for number in re.findall(r"\d+", stem)],
             ) or [_STEM]
             return [
                 {
-                    "structure": (Path(tmp) / f"{stem}.cif").read_text(),
+                    "structure": (Path(tmp) / f"{stem}{suffix}").read_text(),
                     "confidences": json.loads((Path(tmp) / f"{stem}_confidences.json").read_text()),
                     "summary": json.loads((Path(tmp) / f"{stem}_summary_confidences.json").read_text()),
                 }
@@ -259,6 +299,8 @@ def fold(
     device: str,
     server_flags: tuple[str, ...] = (),
     flags: list[str] | None = None,
+    suffix: str = ".cif",
+    input_files: Mapping[str, Sequence[str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Fold a job on this worker's resident server, starting or restarting it as needed.
 
@@ -274,6 +316,8 @@ def fold(
         device (str): The device, e.g. ``cuda:0`` or ``mps:0``.
         server_flags (tuple[str, ...]): Flags the server starts with, e.g. accepting model terms.
         flags (list[str] | None): Per-fold flags.
+        suffix (str): The output's extension; ``".pdb"`` for a port that writes no mmCIF.
+        input_files (Mapping[str, Sequence[str]] | None): Alignments read from files, by flag name.
 
     Returns:
         list[dict[str, Any]]: The fold's samples, each with ``structure``, ``confidences`` and ``summary``.
@@ -289,7 +333,7 @@ def fold(
         _stop_on_sigterm()  # before the start, which may spend minutes downloading weights
         _server = _Server(toolkit, binary, model, device, tuple(server_flags))
     logger.debug("%s --model=%s fold flags: %s", binary, model, " ".join(flags or []))
-    return _server.fold(job, flags or [])
+    return _server.fold(job, flags or [], suffix=suffix, input_files=input_files)
 
 
 def _exit_on_sigterm(signum: int, _frame: object) -> None:

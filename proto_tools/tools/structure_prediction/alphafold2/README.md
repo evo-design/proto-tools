@@ -70,10 +70,10 @@ Template-based binder redesign: optimizing part of an existing binder chain, e.g
 ## Hardware Compatibility
 
 <table>
-<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
-<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
-<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
-<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+<tr><th align="left">Platform</th><th><code>alphafold2-prediction</code></th><th><code>alphafold2-binder-gradient</code></th><th><code>alphafold2-binder-redesign-gradient</code></th><th><code>alphafold2-fixbb-gradient</code></th><th><code>alphafold2-hallucination-gradient</code></th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center" nowrap>✓ reference, colabfold</td><td align="center" nowrap>✓ reference</td><td align="center" nowrap>✓ reference</td><td align="center" nowrap>✓ reference</td><td align="center" nowrap>✓ reference</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center" nowrap>✓ reference, colabfold</td><td align="center" nowrap>✓ reference</td><td align="center" nowrap>✓ reference</td><td align="center" nowrap>✓ reference</td><td align="center" nowrap>✓ reference</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center" nowrap>✓ colabfold</td><td align="center" nowrap>–</td><td align="center" nowrap>–</td><td align="center" nowrap>–</td><td align="center" nowrap>–</td><td></td></tr>
 </table>
 
 – not yet tested on this platform. ✗ incompatible with this platform.

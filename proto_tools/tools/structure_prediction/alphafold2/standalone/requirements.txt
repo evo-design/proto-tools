@@ -5,6 +5,9 @@
 # JAX 0.5.3 is not usable on aarch64. Its gradients fail on CPU with an SVE bf16 codegen error,
 # and on GB10 with an illegal address inside an XLA CUDA graph.
 jax[cuda12]==0.9.2
+
+# The pin is a commit on the gamma branch. ColabDesign main has no set_msa, so on main an
+# alignment of ours cannot reach the model and every fold is single-sequence.
 colabdesign @ git+https://github.com/sokrypton/ColabDesign.git@5ab4efaba2321a6c3c314b82d2fff8e0241f5c2d
 biopython
 ipython

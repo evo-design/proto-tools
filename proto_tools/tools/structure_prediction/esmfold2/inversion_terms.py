@@ -5,6 +5,7 @@ from typing import Any, ClassVar, Literal
 
 from pydantic import Field
 
+from proto_tools.backends import REFERENCE, BackendDevices
 from proto_tools.utils import (
     ConfigField,
     DifferentiableTerm,
@@ -167,6 +168,9 @@ class ESMFold2InversionConfigBase(GPUToolConfig, GradientConfig):
         seed (int): Inherited seed for checkpoint loading, dropout and mask draws.
         device (str): Inherited device to run the model on.
     """
+
+    # The colabfold ports run inference only: no port ships a backward pass.
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}}
 
     model_checkpoint: ESMFold2Checkpoint = ConfigField(
         title="Model Checkpoint",

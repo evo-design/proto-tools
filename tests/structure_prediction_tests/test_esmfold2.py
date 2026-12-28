@@ -213,8 +213,14 @@ def test_esmfold2_benchmark(request: pytest.FixtureRequest) -> None:
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend("reference")
 def test_esmfold2_fold_accepts_pinned_msa_max_depth():
-    """fold() takes the msa_max_depth the wrapper pins and reports."""
+    """fold() takes the msa_max_depth the wrapper pins and reports.
+
+    Pinned to the reference backend: this reads Biohub's own Python API, which lives in that env
+    alone. The colabfold backend pins the same depth as ``cf-ef2``'s ``--msa-max-depth`` flag, which
+    ``test_esmfold2_colabfold.py`` covers instead.
+    """
     from proto_tools.utils import run_in_env
 
     code = (

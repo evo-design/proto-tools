@@ -8,7 +8,12 @@ from __future__ import annotations
 
 import pytest
 
-from proto_tools.tools.structure_prediction.prediction_job import InlineMSA, colabfold_job, colabfold_metrics
+from proto_tools.tools.structure_prediction.prediction_job import (
+    InlineMSA,
+    colabfold_fold_metrics,
+    colabfold_job,
+    colabfold_metrics,
+)
 from proto_tools.tools.structure_prediction.shared_data_models import Complex
 
 _A, _B = "GWSTELEKHREELKEFLKK", "MKTAYIAKQRQ"
@@ -71,3 +76,17 @@ def test_pde_means_over_no_contacts_are_none():
     confidences = {"pae": [[0.5]], "pde": [[21.4]], "contact_probs": [[0.0]], "token_chain_ids": ["A"]}
     metrics = colabfold_metrics(confidences, summary)
     assert (metrics["gpde"], metrics["complex_pde"], metrics["complex_ipde"]) == (None, None, 0.0)
+
+
+def test_fold_metrics_read_a_summary_the_ef2_ports_actually_write():
+    """``cf-ef2`` writes no per-chain pLDDT on Apple silicon, and writes it conditionally on CUDA.
+
+    The Metal build's ``ef2/output.mm`` emits ``chain_ptm``, ``chain_iptm`` for a multimer,
+    ``chain_pair_iptm``, ``ptm``, ``iptm`` and ``mean_plddt``, and nothing else. The CUDA build
+    writes ``chain_plddt`` only when its atom and pLDDT arrays agree in length. So a reader that
+    subscripts it fails every fold on a Mac, which is the default path there.
+    """
+    summary = {"chain_ptm": [0.9], "chain_pair_iptm": [[0.9]], "ptm": 0.7, "iptm": None, "mean_plddt": 80.0}
+    metrics = colabfold_fold_metrics({"pae": [[1.0, 3.0]]}, summary)
+    assert (metrics["ptm"], metrics["iptm"], metrics["plddt"]) == (0.7, None, 0.8)
+    assert metrics["avg_pae"] == pytest.approx(2.0)

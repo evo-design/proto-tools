@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 from pydantic import Field, PositiveFloat, PositiveInt, field_validator
 
+from proto_tools.backends import REFERENCE, BackendDevices
 from proto_tools.entities.structures import BFactorType, Structure
 from proto_tools.tools.structure_prediction.alphafold2.alphafold2 import AlphaFold2Metrics
 from proto_tools.utils import (
@@ -517,6 +518,9 @@ class AlphaFold2DesignGradientConfig(GPUToolConfig, GradientConfig):
             branch (``soft < 1``) still sees the logits as supplied.
         device (str): Device to run the model on.
     """
+
+    # The colabfold ports run inference only; no port ships a backward pass.
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}}
 
     if TYPE_CHECKING:
         # Declared by each leaf config, narrowed to that protocol's own terms.

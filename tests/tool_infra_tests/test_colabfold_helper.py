@@ -75,14 +75,16 @@ if os.environ.get("FAKE_CF_SERVER_CRASH"):
     print(f"Error: the cf-af3 serving {{args['server']}} stopped during this fold", flush=True)
     sys.exit(1)
 out = Path(args["out"])
+fmt = out.suffix
+inputs = {{flag: [Path(path).read_text() for path in args[flag].split(",")] for flag in ("a3m", "paired-a3m") if flag in args}}
 samples = int(args.get("samples", 1))
 seeds = args["seeds"].split(",") if "seeds" in args else []
 names = [f"seed{{seed}}_sample{{index}}" if len(seeds) > 1 else f"sample{{index}}" for seed in seeds or [0] for index in range(samples)]
 stems = [out.stem] + ([f"{{out.stem}}_{{name}}" for name in names] if len(names) > 1 else [])
 for index, stem in enumerate(stems):
-    (out.parent / f"{{stem}}.cif").write_text("data_fold")
+    (out.parent / f"{{stem}}{{fmt}}").write_text("data_fold")
     for suffix in ("_confidences.json", "_summary_confidences.json"):
-        report = {{"args": args, "xdg": os.environ.get("XDG_CACHE_HOME"), "sample": index - 1}}
+        report = {{"args": args, "xdg": os.environ.get("XDG_CACHE_HOME"), "sample": index - 1, "inputs": inputs}}
         (out.parent / f"{{stem}}{{suffix}}").write_text(json.dumps(report))
 """
 
@@ -107,8 +109,22 @@ def fake_colabfold(tmp_path, monkeypatch):
     signal.signal(signal.SIGTERM, sigterm)
 
 
-def _samples(model: str = "boltz2", flags: list[str] | None = None) -> list[dict]:
-    return colabfold.fold({"name": "job"}, toolkit="boltz2", binary="cf-af3", model=model, device="cpu", flags=flags)
+def _samples(
+    model: str = "boltz2",
+    flags: list[str] | None = None,
+    suffix: str = ".cif",
+    input_files: dict[str, list[str]] | None = None,
+) -> list[dict]:
+    return colabfold.fold(
+        {"name": "job"},
+        toolkit="boltz2",
+        binary="cf-af3",
+        model=model,
+        device="cpu",
+        flags=flags,
+        suffix=suffix,
+        input_files=input_files,
+    )
 
 
 def _fold(model: str = "boltz2") -> dict:
@@ -126,6 +142,23 @@ def test_every_seeds_samples_are_returned(fake_colabfold):
     """Several seeds each write their own samples, named for the seed."""
     samples = _samples(flags=["--seeds=11,3", "--samples=2"])
     assert [sample["summary"]["sample"] for sample in samples] == [2, 3, 0, 1]  # seed 3's, then seed 11's
+
+
+def test_the_alignments_go_in_the_files_the_flags_name(fake_colabfold):
+    """A port reading alignments from files takes one path per chain copy, in the job's chain order."""
+    (sample,) = _samples(input_files={"a3m": ["chain one", "chain two"], "paired-a3m": []})
+    args = sample["summary"]["args"]
+    assert [Path(path).name for path in args["a3m"].split(",")] == ["a3m-0.a3m", "a3m-1.a3m"]
+    assert sample["summary"]["inputs"]["a3m"] == ["chain one", "chain two"]
+    assert "paired-a3m" not in args, "a flag with no files must not reach the binary"
+
+
+def test_a_port_that_writes_pdb_reads_its_samples_back(fake_colabfold):
+    """``cf-af2`` and ``cf-ef2`` write PDB on every build, so the suffix asked for is the one read back."""
+    (single,) = _samples(suffix=".pdb")
+    assert (single["structure"], Path(single["summary"]["args"]["out"]).suffix) == ("data_fold", ".pdb")
+    samples = _samples(flags=["--samples=2"], suffix=".pdb")
+    assert [sample["summary"]["sample"] for sample in samples] == [0, 1]
 
 
 def test_a_dead_server_is_restarted(fake_colabfold):
