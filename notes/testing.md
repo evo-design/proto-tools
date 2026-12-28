@@ -133,9 +133,10 @@ do not apply; use `-k` to filter.
 
 ## Unverified platforms
 
-The suite sets `PROTO_STRICT_PLATFORMS=1` for `uses_env` (and `uses_gpu`) tests, turning unverified
-platforms in `platforms.yaml` into `UnverifiedPlatformWarning` skips before env creation (see
-`notes/tool-environments.md`). Subprocess and CLI calls inherit it; non-env tests never build envs.
+The suite sets `PROTO_STRICT_PLATFORMS=1` for `uses_env` (and `uses_gpu`) tests and benchmarks, turning
+unverified platforms in `platforms.yaml` into `UnverifiedPlatformWarning` skips before env creation (see
+`notes/tool-environments.md`). Subprocess and CLI calls inherit it; other tests never build envs. Under
+`--use-modal`, a benchmark dispatched to its deployment builds nothing here, so it runs on any platform.
 Pass `--try-unverified-platforms` (implied by `--env-report`) to unset it and allow builds while
 verifying a new platform.
 

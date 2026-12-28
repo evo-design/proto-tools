@@ -78,6 +78,11 @@ def test_unverified_platform():
     raise UnverifiedPlatformWarning("mock is verified on linux-x86_64; this machine is darwin-arm64")
 
 
+@pytest.mark.benchmark("mock-tool")
+def test_unverified_platform_benchmark():
+    raise UnverifiedPlatformWarning("mock is verified on linux-x86_64; this machine is darwin-arm64")
+
+
 def test_unverified_platform_unmarked():
     raise UnverifiedPlatformWarning("mock is verified on linux-x86_64; this machine is darwin-arm64")
 
@@ -139,7 +144,7 @@ def test_cpu_fallback_after_setting_refusal():
 def test_skips_only_refusals_of_this_machine(pytester: pytest.Pytester) -> None:
     pytester.makepyfile(test_inner=_INNER_TESTS)
     result = pytester.runpytest("-p", "tests._gpu_refusals", "-p", "no:randomly", "-v")
-    result.assert_outcomes(skipped=8, failed=9)
+    result.assert_outcomes(skipped=9, failed=9)
     result.stdout.fnmatch_lines_random(
         [
             "*test_invisible_kind SKIPPED*",
@@ -150,6 +155,7 @@ def test_skips_only_refusals_of_this_machine(pytester: pytest.Pytester) -> None:
             "*test_kind_pinned FAILED*",
             "*test_unmarked FAILED*",
             "*test_unverified_platform SKIPPED*",
+            "*test_unverified_platform_benchmark SKIPPED*",
             "*test_unverified_platform_unmarked FAILED*",
             "*test_hardware_refusal SKIPPED*",
             "*test_hardware_refusal_kind_pinned SKIPPED*",

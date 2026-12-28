@@ -2,7 +2,7 @@
 
 Skip a ``uses_gpu`` test that was refused only because its GPU kinds are not visible here, and a
 ``uses_env`` test whose environment is not verified on this platform, or whose backend refused this
-machine's hardware.
+machine's hardware. A ``benchmark`` skips on an unverified platform too.
 
 A test without a ``kind`` runs on any machine with a GPU, so a tool whose backends run only on cuda
 refuses it on a Mac. That refusal skips the test. A refusal on a kind that is visible fails it, so a
@@ -88,17 +88,25 @@ def _refusals(refusal: BackendUnavailableError) -> list[BackendUnavailableError]
     return list(refusal.errors.values()) if isinstance(refusal, NoCompatibleBackendError) else [refusal]
 
 
+def skips_unverified_platforms(item: pytest.Item) -> bool:
+    """Return whether ``item`` can build a tool env, and so skips where that env is not verified.
+
+    A benchmark dispatched to Modal builds nothing here, so it is never refused for this platform.
+    """
+    return any(item.get_closest_marker(name) is not None for name in ("uses_env", "benchmark"))
+
+
 def _skip_refused(item: pytest.Item, exc: Exception) -> None:
     """Skip ``item`` if it was refused for reasons of this machine alone.
 
-    A ``uses_env`` test (every ``uses_gpu`` test is one) skips on an :class:`UnverifiedPlatformWarning`,
-    which ``PROTO_STRICT_PLATFORMS`` raises. Failing that, it and a ``uses_gpu`` test skip when every
-    backend refused this machine's hardware, or, for a ``uses_gpu`` test without a kind, kinds not
-    visible here (:func:`machine_refusal`).
+    A ``uses_env`` test (every ``uses_gpu`` test is one) or a benchmark skips on an
+    :class:`UnverifiedPlatformWarning`, which ``PROTO_STRICT_PLATFORMS`` raises. Failing that, a
+    ``uses_env`` or ``uses_gpu`` test skips when every backend refused this machine's hardware, or,
+    for a ``uses_gpu`` test without a kind, kinds not visible here (:func:`machine_refusal`).
     """
-    uses_env = item.get_closest_marker("uses_env") is not None
-    if isinstance(exc, UnverifiedPlatformWarning) and uses_env:
+    if isinstance(exc, UnverifiedPlatformWarning) and skips_unverified_platforms(item):
         pytest.skip(str(exc))
+    uses_env = item.get_closest_marker("uses_env") is not None
     markers = list(item.iter_markers("uses_gpu"))
     if not (uses_env or markers):
         return

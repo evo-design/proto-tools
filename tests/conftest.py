@@ -2089,10 +2089,11 @@ def _default_raise_mode(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _strict_platforms_only_for_env_tests(request, monkeypatch):
-    """Keep ``PROTO_STRICT_PLATFORMS`` for ``uses_env`` tests only, since the others never build an env."""
+    """Keep ``PROTO_STRICT_PLATFORMS`` for ``uses_env`` tests and benchmarks, since the others never build an env."""
     from proto_tools.utils.platforms import STRICT_PLATFORMS_ENV_VAR
+    from tests._gpu_refusals import skips_unverified_platforms
 
-    if request.node.get_closest_marker("uses_env") is None:
+    if not skips_unverified_platforms(request.node):
         monkeypatch.delenv(STRICT_PLATFORMS_ENV_VAR, raising=False)
 
 
