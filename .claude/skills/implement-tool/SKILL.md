@@ -1023,7 +1023,7 @@ Review the **actual diff**, not just the files in isolation, against the quality
    before the first run unless already asked to):
    ```bash
    python3 -m proto_tools.cli deploy --apps {toolkit} --env proto-env
-   pytest --benchmark-toolkit={toolkit} --use-modal --benchmark-report=/tmp/{toolkit}-bench
+   pytest --toolkit={toolkit} --use-modal --benchmark-report=/tmp/{toolkit}-bench
    ```
    `--benchmark-report` is what writes the runtime table into the deployment README;
    without it the benchmarks run but nothing is recorded. Commit that generated README.

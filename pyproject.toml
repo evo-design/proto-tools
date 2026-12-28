@@ -126,9 +126,11 @@ markers = [
     "network: Calls a live external service (NCBI, UniProt, RCSB, EBI, ...). Skipped unless --network is passed; NOT enabled by --all or --ext",
     "skip_ci: Skip test in GitHub Actions CI",
     "extensive: Combinatorial tests (e.g., every tool × device transition). Skipped unless --ext (or --extensive) is passed",
-    "benchmark: Marks the e2e benchmark test for a tool. Required arg: tool_key, e.g. @pytest.mark.benchmark('esm2-embedding'). Skipped by default; opt in additively via --benchmark (or --benchmark-report / --benchmark-tool / --benchmark-toolkit). NOT enabled by --all or --slow.",
+    "benchmark: Marks the e2e benchmark test for a tool. Required arg: tool_key, e.g. @pytest.mark.benchmark('esm2-embedding'). Skipped by default; opt in additively via --benchmark (or --benchmark-report / --benchmark-app); --tool and --toolkit narrow it. NOT enabled by --all or --slow.",
     "test_on_platforms: mark test as requiring specific platform architectures. Args: architecture strings (e.g., 'x86_64', 'aarch64')",
-    "include_in_env_report: Include test in --env-report. Requires kwargs: tool='tool-key', category='category_name'. Applied by test_env_report.py",
+    "include_in_env_report: Include test in --env-report. Requires kwargs: tool='tool-key', category='category_name'; optional backend='name' (default reference). Applied by test_env_report.py",
+    "pins_backend(*names): The backends this test pins in its calls (config.backend, ToolInstance, run_in_env); selection under --backend reads it, and a guard enforces it (tests/_selection.py)",
+    "tests_tool(*keys): The tools this test tests, where they cannot be inferred; --tool, --toolkit and --backend select by them (tests/_selection.py)",
 ]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

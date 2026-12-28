@@ -36,10 +36,12 @@ Canonical reference is `pyproject.toml [tool.pytest.ini_options].markers`. Tool-
 - **`@pytest.mark.network`**: Tests that call a live external service (NCBI, UniProt, RCSB, EBI, Ensembl, remote Foldseek, ...) rather than a mocked transport. Skipped unless `--network` is passed. Not enabled by `--all` or `--ext`, so an upstream queue or outage never decides how long a run takes. Mark the test (or the module with `pytestmark`) whenever it would fail with the network blocked
 - **`@pytest.mark.slow`**: Tests that may take several minutes. Skipped by default. Run with `--slow` or `--all`
 - **`@pytest.mark.extensive`**: Combinatorial tests (e.g. every tool × device transition). Skipped unless `--ext` (or `--extensive`) is passed
-- **`@pytest.mark.benchmark('<tool-key>')`**: E2E benchmark for one tool. Required arg. Skipped by default. Opt in via `--benchmark` (or `--benchmark-report` / `--benchmark-tool` / `--benchmark-toolkit` / `--benchmark-app`). `--benchmark-app=in-process --use-modal` benchmarks every tool one Modal app serves. Not enabled by `--all` or `--slow`
+- **`@pytest.mark.benchmark('<tool-key>')`**: E2E benchmark for one tool. Required arg. Skipped by default. Opt in via `--benchmark` (or `--benchmark-report` / `--benchmark-app`), and narrow with `--tool` and `--toolkit`, which read the marker's tool. Each benchmark runs on every backend its tool implements (see "Choosing a backend"). `--benchmark-app=in-process --use-modal` benchmarks every tool one Modal app serves. Not enabled by `--all` or `--slow`
 - **`@pytest.mark.skip_ci`**: Only for tests requiring optional/external dependencies not in `pyproject.toml`. Do not add for core deps, or for tests that submit jobs to shared public compute services (e.g. EBI Job Dispatcher), whose fair-use policies block automated submitters
 - **`@pytest.mark.include_in_env_report`**: Applied automatically by `test_env_report.py` parametrization. Do not add manually
 - **`@pytest.mark.test_on_platforms('x86_64', ...)`**: Restrict to specific architectures
+- **`@pytest.mark.tests_tool('<tool-key>', ...)`**: The tools a test tests, only where inference cannot find them. See [Selecting by tool](#selecting-by-tool)
+- **`@pytest.mark.pins_backend('<backend>', ...)`**: Every backend a test pins in its calls. A guard enforces it. See [Choosing a backend](#choosing-a-backend)
 
 ## GPU kinds
 
@@ -52,6 +54,46 @@ A `uses_env` or `uses_gpu` test, pinned or not, also skips when a backend's own 
 ## Environment reports
 
 `--env-report` runs one smoke test per toolkit and backend with its own environment: `reference` for `standalone/`, and each backend with a `standalone_<backend>/` folder. Each test pins its backend and runs the example of a tool whose config lists it, the one needing the fewest GPUs. A backend this machine cannot run shows as a skipped row with the reason. The report has one row per tool and backend, and a `-k` run merges its rows into the existing report by both. Select with `-k` on the test ID, `{tool_key}-{backend}`, as in `-k mock-mps-tool` or `-k mock_metal`.
+
+## Selecting by tool
+
+Each test belongs to tools, a toolkit, or neither (`tested_tool_keys` and `toolkit_of` in `tests/_warm_workers.py`). A test belongs to the tools it tests, found in a `@pytest.mark.tests_tool(...)` marker, among its parameters (a `ToolSpec`, a tool key or a tool function), or in the tool functions its body calls, and to their toolkits. A test that calls several tools, such as a workflow that fetches from UniProt and then from the AlphaFold DB, belongs to each. A test whose tools cannot be found but whose toolkit can, such as an env check through `run_in_env("boltz2", ...)`, belongs to that toolkit only. Entity tests and device tests belong to neither. Mark a test `tests_tool` only where inference cannot find its tool; calling the tool directly, or parametrizing on its key, is better.
+
+`--tool` and `--toolkit` select by them (`tests/_selection.py`). Both repeat, and together they keep a test of either:
+
+| Option | What runs |
+|---|---|
+| `--tool KEY` | The tests of tool KEY (a registry key, such as `boltz2-prediction`). |
+| `--toolkit NAME` | The tests of NAME's tools, plus the tests that belong to NAME only. |
+
+## Choosing a backend
+
+A run without `--backend` leaves each call's backend unset, so it resolves as it does for users: the backend preferred on this platform when the config's settings allow it, else `reference`. Every test runs once.
+
+`--backend` selects backends on purpose, and combines with `--tool` and `--toolkit`:
+
+| Option | What runs |
+|---|---|
+| `--backend NAME` (an alias works) | Only env tests (`uses_env`, which every `uses_gpu` test is) of tools that implement NAME, plus tests marked `pins_backend(..., NAME, ...)`, each once on NAME. A test that belongs to a toolkit only counts when one of the toolkit's tools implements NAME. Everything else is deselected, CPU unit tests included. |
+| `--backend all` | The same selection. An unmarked env test runs once per backend its tools implement, as copies with the backend in the ID (`test_x[reference]`, `test_x[a-mock_metal]`), so `-k mock_metal` selects them. Pass `-k`, not a copy's full ID, which pytest reports not found because it resolves IDs before the copies exist. pytest's "N selected" count also leaves the copies out. A `pins_backend` test runs once. |
+
+A test that belongs to neither tools nor a toolkit counts as `reference`, which every tool has. Each selected test runs with `PROTO_BACKEND` set to its backend and `PROTO_BACKEND_STRICT=1`, so a call that leaves `backend` unset runs on it, and a refusal raises instead of resolving another backend. A hardware refusal then skips the test and a settings refusal fails it, as above. A tool that lacks the backend skips a test that belongs to its toolkit only. In a test of several tools it runs as usual, beside the tools that run the backend. Nested calls into toolkits the test does not test, such as the MSA search a structure predictor runs, resolve as usual, even when that toolkit implements the backend too. Warm workers are held per backend, and each backend's copies run back to back. `--backend` cannot be combined with `--use-modal`, since remote calls ignore `PROTO_BACKEND`.
+
+```bash
+pytest --toolkit boltz2 --all --ext --backend colabfold   # boltz2's colabfold tests, on colabfold
+pytest --tool boltz2-prediction --all --ext --backend all  # boltz2-prediction's tests, on each of its backends
+```
+
+A test that pins a backend in its calls (`config.backend`, `ToolInstance(..., backend=...)`, `run_in_env(..., backend=...)`, whose default is `reference`) lists every backend it pins in `@pytest.mark.pins_backend(...)`. `--backend NAME` keeps it only when NAME is listed. A guard enforces the marker: under `--backend`, a resolved or requested backend the test does not allow fails it, and in a run without `--backend`, an explicit non-`reference` `config.backend` missing from the marker fails it. Both check only calls into the test's own toolkits. The failure names the marker to add.
+
+```python
+@pytest.mark.pins_backend("reference", "mock_metal")
+def test_reference_and_mock_metal_workers_run_side_by_side(): ...
+```
+
+Benchmark mode (`--benchmark`, `--benchmark-report`, `--benchmark-app`) runs every backend by default, as `--backend all` does, and still runs the benchmarks that use no tool env, once each. `--backend NAME` narrows it. `--benchmark-report` writes one file per tool with a section per backend. A run replaces only the sections it measured, and a skip never replaces a section, so one machine's skip keeps another machine's numbers. Under `--use-modal` each benchmark runs once, on its deployment.
+
+With `--env-report`, every backend is reported by default. `--backend NAME` narrows the report to NAME and counts as a filtered run, so only that backend's envs are deleted and its rows merge into the existing report. `--tool` and `--toolkit` do not apply to it; narrow it with `-k`.
 
 ## Unverified platforms
 

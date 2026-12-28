@@ -39,6 +39,8 @@ from typing import Any
 
 import pytest
 
+from proto_tools.backends import REFERENCE
+
 logger = logging.getLogger("proto_tools.tests.warm_workers")
 
 PLUGIN_NAME = "warm_workers"
@@ -68,7 +70,8 @@ def _toolkit_of_spec(spec: Any) -> str:
 
 
 @functools.cache
-def _toolkit_names() -> frozenset[str]:
+def toolkit_names() -> frozenset[str]:
+    """Every registered toolkit."""
     return frozenset(_toolkit_of_spec(s) for s in _registry().values())
 
 
@@ -83,23 +86,12 @@ def _function_toolkits() -> dict[str, list[Any]]:
     return by_name
 
 
-def _toolkit_of_value(value: Any) -> str | None:
-    from proto_tools.tools.tool_registry import ToolSpec
-
-    if isinstance(value, ToolSpec):
-        return _toolkit_of_spec(value)
-    if callable(value) and not isinstance(value, type):
-        # A tool function passed as a parameter (``run_fn``, ``sample_fn``).
-        toolkits = {_toolkit_of_spec(spec) for spec in _function_toolkits().get(getattr(value, "__name__", ""), ())}
-        if len(toolkits) == 1:
-            return toolkits.pop()
-    if isinstance(value, str):
-        spec = _registry().get(value)
-        if spec is not None:
-            return _toolkit_of_spec(spec)
-        if value in _toolkit_names():
-            return value
-    return None
+def _toolkit_of_name(name: str) -> str | None:
+    """The toolkit a tool key or toolkit name names, or None."""
+    spec = _registry().get(name)
+    if spec is not None:
+        return _toolkit_of_spec(spec)
+    return name if name in toolkit_names() else None
 
 
 @functools.cache
@@ -135,7 +127,7 @@ def _named_toolkits(func: Any) -> frozenset[str]:
         name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
         first = node.args[0]
         if name in _TOOLKIT_CALLS and isinstance(first, ast.Constant) and isinstance(first.value, str):
-            toolkit = _toolkit_of_value(first.value)
+            toolkit = _toolkit_of_name(first.value)
             if toolkit is not None:
                 found.add(toolkit)
     return frozenset(found)
@@ -159,7 +151,7 @@ def _module_toolkits(module: Any) -> frozenset[str]:
         name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
         first = node.args[0]
         if name in _TOOLKIT_CALLS and isinstance(first, ast.Constant) and isinstance(first.value, str):
-            toolkit = _toolkit_of_value(first.value)
+            toolkit = _toolkit_of_name(first.value)
             if toolkit is not None:
                 found.add(toolkit)
     return frozenset(found)
@@ -183,44 +175,110 @@ def warm_eligible(item: pytest.Item) -> bool:
     return bool(_MODULE_TOOLKITS.get(module.__name__)) or bool(getattr(module, "WARM_WORKERS", False))
 
 
+def _tool_keys_of_value(value: Any) -> frozenset[str]:
+    """The tools a test parameter names: a ``ToolSpec``, a tool key, or a tool function (``run_fn``)."""
+    from proto_tools.tools.tool_registry import ToolSpec
+
+    if isinstance(value, ToolSpec):
+        return frozenset({value.key})
+    if isinstance(value, str):
+        return frozenset({value}) if value in _registry() else frozenset()
+    if callable(value) and not isinstance(value, type):
+        return frozenset(spec.key for spec in _function_toolkits().get(getattr(value, "__name__", ""), ()))
+    return frozenset()
+
+
+def _marked_tool_keys(item: pytest.Item, name: str = "tests_tool") -> frozenset[str]:
+    """The tools ``tests_tool`` (or ``benchmark``) markers name, at every level, by their registry keys.
+
+    Raises:
+        pytest.UsageError: If a marker names no tool, or one that is not registered.
+    """
+    from proto_tools.tools.tool_registry import ToolRegistry
+
+    keys = set()
+    for marker in item.iter_markers(name):
+        if not marker.args:
+            raise pytest.UsageError(f"{item.nodeid}: {name} needs at least one tool key")
+        for key in marker.args:
+            try:
+                keys.add(ToolRegistry.get(key).key)
+            except ValueError as exc:
+                raise pytest.UsageError(f"{item.nodeid}: {name}: {exc}") from None
+    return frozenset(keys)
+
+
+def _param_tool_keys(item: pytest.Item) -> frozenset[str]:
+    callspec = getattr(item, "callspec", None)
+    if callspec is None:
+        return frozenset()
+    return frozenset().union(*(_tool_keys_of_value(value) for value in callspec.params.values()))
+
+
+def tested_tool_keys(item: pytest.Item) -> frozenset[str]:
+    """The tools a test tests, by registry key, or none when they cannot be told.
+
+    In order: a ``tests_tool`` marker; a ``benchmark`` marker's tool; the ``ToolSpec``s, tool keys
+    and tool functions among its parameters; the tool functions its body calls.
+    """
+    return _explicit_tool_keys(item) or frozenset(spec.key for spec in _source_specs(item))
+
+
+def _explicit_tool_keys(item: pytest.Item) -> frozenset[str]:
+    """The tools a test's markers or parameters name, in :func:`tested_tool_keys`'s order."""
+    return _marked_tool_keys(item) or _marked_tool_keys(item, "benchmark") or _param_tool_keys(item)
+
+
+def toolkit_of_key(key: str) -> str:
+    """The toolkit a registered tool belongs to."""
+    return _toolkit_of_spec(_registry()[key])
+
+
+def _sole_toolkit(keys: frozenset[str], registered: set[str]) -> str | None:
+    """The one toolkit ``keys`` belong to, narrowed to the file's warm toolkits when they span several."""
+    toolkits = {toolkit_of_key(key) for key in keys}
+    if len(toolkits) > 1 and registered:
+        toolkits &= registered
+    return toolkits.pop() if len(toolkits) == 1 else None
+
+
 def toolkit_of(item: pytest.Item) -> str | None:
     """The toolkit a test runs, or None for a test that runs no tool worker.
 
-    In order: a ``toolkit`` marker; a ``ToolSpec``, tool key or toolkit name among its parameters;
-    the toolkit its file keeps warm (when there is exactly one); the toolkit of the tool functions
-    its body calls or names (``run_in_env("x", ...)``, ``ToolInstance.get("x")``), when they all
-    belong to one; failing that, the one toolkit its whole file refers to, for a test that runs its
-    tool through a helper or fixture. The last two only for tests that opted into persistence, use a GPU, or are
-    marked ``uses_env`` (they run a tool env), so CPU unit tests keep their order.
+    Taken from its tools first: the one toolkit of the tools :func:`tested_tool_keys` finds in a
+    ``tests_tool`` or ``benchmark`` marker or its parameters, then in its body. Failing that, from what names a
+    toolkit: a parameter named ``toolkit``, or a toolkit name in its case ID (``[esm2-single_pass]``); the
+    toolkit its file keeps warm (when there is exactly one); the toolkits its body names
+    (``run_in_env("x", ...)``, ``ToolInstance.get("x")``), when they are one; the one toolkit its
+    whole file refers to, for a test that runs its tool through a helper or fixture. Everything
+    after its parameters only for tests that opted into persistence, use a GPU, or are marked
+    ``uses_env`` (they run a tool env), so CPU unit tests keep their order.
     """
-    marker = item.get_closest_marker("toolkit")
-    if marker is not None and marker.args:
-        return str(marker.args[0])
+    module = getattr(item, "module", None)
+    registered = set(_MODULE_TOOLKITS.get(module.__name__, [])) if module is not None else set()
+    toolkit = _sole_toolkit(_explicit_tool_keys(item), registered)
+    if toolkit is not None:
+        return toolkit
     callspec = getattr(item, "callspec", None)
-    if callspec is not None:
-        for value in callspec.params.values():
-            toolkit = _toolkit_of_value(value)
-            if toolkit is not None:
-                return toolkit
+    # Only a parameter named for it: "pdb" and "blast" name toolkits, but also formats a CPU test passes
+    if callspec is not None and (value := callspec.params.get("toolkit")) in toolkit_names():
+        return value
     runs_a_tool = any(item.get_closest_marker(name) is not None for name in ("uses_gpu", "uses_env"))
     if not (warm_eligible(item) or runs_a_tool):
         return None
+    toolkit = _sole_toolkit(frozenset(spec.key for spec in _source_specs(item)), registered)
+    if toolkit is not None:
+        return toolkit
     if callspec is not None:
-        # A case named after its toolkit (``[esm2-single_pass]``), as a parameter list built from
-        # lambdas often is.
-        named = {token for token in re.split(r"[-\[\]]", callspec.id) if token in _toolkit_names()}
+        named = {token for token in re.split(r"[-\[\]]", callspec.id) if token in toolkit_names()}
         if len(named) == 1:
             return named.pop()
-    module = getattr(item, "module", None)
-    registered = _MODULE_TOOLKITS.get(module.__name__, []) if module is not None else []
     if len(registered) == 1:
-        return registered[0]
-    toolkits = {_toolkit_of_spec(spec) for spec in _source_specs(item)}
+        return next(iter(registered))
     func = getattr(item, "function", None)
-    if func is not None:
-        toolkits |= _named_toolkits(func)
+    toolkits = set(_named_toolkits(func)) if func is not None else set()
     if registered:
-        toolkits &= set(registered)
+        toolkits &= registered
     if not toolkits and module is not None:
         # The test runs its tool through a helper or fixture: use the file's, if it has only one.
         toolkits = set(_module_toolkits(module))
@@ -316,8 +374,11 @@ def restart_group(item: pytest.Item, toolkit: str) -> tuple[tuple[str, str], ...
 
 
 def order_items(items: list[pytest.Item]) -> None:
-    """Sort tool tests by toolkit, restart group and file; keep everything else first, in order."""
+    """Sort tool tests by toolkit, backend, restart group and file; keep everything else first, in order."""
+    from tests import _selection
+
     toolkit_rank: dict[str, int] = {}
+    backend_rank: dict[tuple[str, str], int] = {}
     group_rank: dict[tuple[str, tuple], int] = {}
     module_rank: dict[str, int] = {}
     keyed = []
@@ -329,10 +390,12 @@ def order_items(items: list[pytest.Item]) -> None:
             continue
         group = restart_group(item, toolkit)
         t = toolkit_rank.setdefault(toolkit, len(toolkit_rank))
+        # Each backend's tests together, so one warm worker carries across them (tests/_selection.py)
+        b = backend_rank.setdefault((toolkit, _selection.warm_backend(item) or ""), len(backend_rank))
         g = group_rank.setdefault((toolkit, group), len(group_rank))
         # Opted-in files first within a group, so their worker carries straight across them.
         opted = 0 if warm_eligible(item) else 1
-        keyed.append(((1, t, g, opted, module_rank[item.nodeid.split("::", 1)[0]], index), item))
+        keyed.append(((1, t, b, g, opted, module_rank[item.nodeid.split("::", 1)[0]], index), item))
     keyed.sort(key=lambda pair: pair[0])
     items[:] = [item for _, item in keyed]
     logger.debug("ordered %d tests into %d toolkits, %d restart groups", len(items), len(toolkit_rank), len(group_rank))
@@ -341,59 +404,89 @@ def order_items(items: list[pytest.Item]) -> None:
 # ── The pool ──────────────────────────────────────────────────────────────────
 
 
+def worker_key(toolkit: str, backend: str = REFERENCE) -> str:
+    """The cache key of ``toolkit``'s instance for ``backend``: the toolkit, or ``<toolkit>__<backend>``."""
+    from proto_tools.utils.tool_instance import ToolInstance
+
+    return ToolInstance._qualified_name(toolkit, backend)
+
+
+def _warmable(toolkit: str, backend: str) -> bool:
+    """Whether ``toolkit`` implements ``backend``, so a worker can be kept warm on it."""
+    from tests import _selection
+
+    return backend in _selection.toolkit_backends(toolkit)
+
+
 class WarmWorkers:
-    """Session-level persistent workers, kept while consecutive tests use them."""
+    """Session-level persistent workers, kept while consecutive tests use them, one per toolkit and backend."""
 
     def __init__(self) -> None:
         self._held: dict[str, Any] = {}
         self.stats: dict[str, Counter] = defaultdict(Counter)
 
-    def acquire(self, toolkit: str, nodeid: str) -> None:
-        """Make sure ``toolkit`` has a cached persistent instance for the coming test."""
+    def acquire(self, toolkit: str, nodeid: str, backend: str = REFERENCE) -> None:
+        """Make sure ``toolkit`` has a cached persistent instance on ``backend`` for the coming test.
+
+        Nothing, for a toolkit without ``backend``: a file can keep several toolkits warm, and a
+        test runs only on its own tools' backends.
+        """
         from proto_tools.utils.tool_instance import ToolInstance, _lookup_instance
 
-        held = self._held.get(toolkit)
-        cached = _lookup_instance(toolkit)
+        if not _warmable(toolkit, backend):
+            return
+        key = worker_key(toolkit, backend)
+        held = self._held.get(key)
+        cached = _lookup_instance(key)
         if held is not None and cached is held:
-            self.stats[toolkit]["reused"] += 1
-            logger.info("warm workers: keeping %s warm for %s", toolkit, nodeid)
+            self.stats[key]["reused"] += 1
+            logger.info("warm workers: keeping %s warm for %s", key, nodeid)
             return
         if held is not None:
             # Something else stopped it (clear_all, a reset DeviceManager): start over.
-            self.stats[toolkit]["lost"] += 1
-            logger.info("warm workers: %s was stopped outside the pool; starting it again", toolkit)
-        instance = ToolInstance.get(toolkit)
-        self._held[toolkit] = instance
-        self.stats[toolkit]["started"] += 1
-        logger.info("warm workers: starting %s for %s", toolkit, nodeid)
+            self.stats[key]["lost"] += 1
+            logger.info("warm workers: %s was stopped outside the pool; starting it again", key)
+        instance = ToolInstance.get(toolkit, backend=backend)
+        self._held[key] = instance
+        self.stats[key]["started"] += 1
+        logger.info("warm workers: starting %s for %s", key, nodeid)
 
-    def release(self, toolkit: str, reason: str) -> None:
+    def release(self, key: str, reason: str) -> None:
         from proto_tools.utils.tool_instance import ToolInstance, _lookup_instance
 
-        instance = self._held.pop(toolkit, None)
+        instance = self._held.pop(key, None)
         if instance is None:
             return
-        if _lookup_instance(toolkit) is instance:
-            ToolInstance.shutdown_instance(toolkit)
+        if _lookup_instance(key) is instance:
+            ToolInstance.shutdown_instance(key)
         else:
             instance.shutdown()
-        self.stats[toolkit]["released"] += 1
-        logger.info("warm workers: releasing %s (%s)", toolkit, reason)
+        self.stats[key]["released"] += 1
+        logger.info("warm workers: releasing %s (%s)", key, reason)
 
     def release_except(self, keep: set[str], next_nodeid: str | None) -> None:
-        for toolkit in list(self._held):
-            if toolkit in keep:
+        for key in list(self._held):
+            if key in keep:
                 continue
             reason = f"next test {next_nodeid} does not use it" if next_nodeid else "end of session"
-            self.release(toolkit, reason)
+            self.release(key, reason)
 
     def report(self) -> dict[str, dict[str, int]]:
         return {toolkit: dict(counter) for toolkit, counter in sorted(self.stats.items())}
 
 
-def wanted_toolkits(item: pytest.Item | None) -> set[str]:
-    """The toolkits the pool keeps for ``item``: its file's, and its own in a WARM_WORKERS file."""
+def wanted_workers(item: pytest.Item | None) -> set[str]:
+    """The workers the pool keeps for ``item``: its file's toolkits, and its own in a WARM_WORKERS file.
+
+    Each on the backend ``item`` runs (``tests/_selection.py``), for the toolkits that implement it;
+    none for a test that runs several.
+    """
+    from tests import _selection
+
     if item is None or not warm_eligible(item):
+        return set()
+    backend = _selection.warm_backend(item)
+    if backend is None:
         return set()
     module = item.module
     wanted = set(_MODULE_TOOLKITS.get(module.__name__, ()))
@@ -401,7 +494,7 @@ def wanted_toolkits(item: pytest.Item | None) -> set[str]:
         toolkit = toolkit_of(item)
         if toolkit is not None:
             wanted.add(toolkit)
-    return wanted
+    return {worker_key(toolkit, backend) for toolkit in wanted if _warmable(toolkit, backend)}
 
 
 class WarmWorkersPlugin:
@@ -423,7 +516,7 @@ class WarmWorkersPlugin:
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_teardown(self, item: pytest.Item, nextitem: pytest.Item | None):
         yield
-        self.pool.release_except(wanted_toolkits(nextitem), nextitem.nodeid if nextitem else None)
+        self.pool.release_except(wanted_workers(nextitem), nextitem.nodeid if nextitem else None)
 
     def pytest_sessionfinish(self, session: pytest.Session) -> None:
         self.pool.release_except(set(), None)

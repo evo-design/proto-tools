@@ -25,6 +25,7 @@ from pydantic import Field
 import proto_tools.backends as backends
 from proto_tools.backends import (
     BACKEND_ENV_VAR,
+    BACKEND_STRICT_ENV_VAR,
     REFERENCE,
     BackendDevices,
     BackendHardwareError,
@@ -1027,6 +1028,15 @@ def test_proto_backend_is_the_backend_when_none_is_set(
     config = MockMPSToolConfig(**settings)
     assert config.resolve_execution(device, cpu_fallback=default) == expected
     assert config.backend is None
+
+
+@fake_gpus(0, mps=1)
+def test_strict_proto_backend_raises_its_refusal(monkeypatch, on_apple_silicon):
+    """With ``PROTO_BACKEND_STRICT=1`` a refused ``PROTO_BACKEND`` raises instead of resolving another backend."""
+    monkeypatch.setenv(BACKEND_ENV_VAR, MOCK_METAL)
+    monkeypatch.setenv(BACKEND_STRICT_ENV_VAR, "1")
+    with pytest.raises(IncompatibleConfigSettingError, match="fp64"):
+        MockMPSToolConfig(precision="fp64").resolve_execution("gpu", cpu_fallback=False)
 
 
 @fake_gpus(0, mps=1)

@@ -623,12 +623,14 @@ def test_resolve_jax_device_refuses_mps():
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend("reference")
 def test_device_helpers_dispatch_on_kind_in_a_torch_env():
     output = run_in_env("mock_mps_tool", script=str(_DEVICE_HELPERS_CHECK), timeout=1800)
     assert "DEVICE_HELPERS_OK" in output, output
 
 
 @pytest.mark.uses_gpu(kind="mps")
+@pytest.mark.pins_backend("reference")
 def test_device_helpers_on_the_apple_gpu():
     """Memory stats, seeding, moves and cache freeing run on mps:0 for real."""
     output = run_in_env("mock_mps_tool", script=str(_DEVICE_HELPERS_CHECK), device="mps", timeout=1800)

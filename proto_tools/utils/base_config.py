@@ -28,6 +28,7 @@ from pydantic_core import CoreSchema
 
 from proto_tools.backends import (
     BACKEND_ENV_VAR,
+    BACKEND_STRICT_ENV_VAR,
     REFERENCE,
     BackendDevices,
     BackendHardwareError,
@@ -719,7 +720,8 @@ class BaseConfig(BaseModel):
 
         A remote device runs the explicit ``backend``, or ``reference`` when it is unset. Locally an
         unset ``backend`` takes ``PROTO_BACKEND`` when this tool has that backend; if it cannot run the
-        call, a warning names why and resolution continues as if it were unset. Otherwise the
+        call, a warning names why and resolution continues as if it were unset, unless
+        ``PROTO_BACKEND_STRICT=1``, which raises its refusal instead. Otherwise the
         candidates are the explicit ``backend`` alone, or else the backends preferred on this
         platform, then ``reference``, with those whose environment is verified on this platform moved
         ahead of the rest. For each one, the device's kind is resolved
@@ -739,8 +741,9 @@ class BaseConfig(BaseModel):
 
         Raises:
             ValueError: If ``PROTO_BACKEND`` names no registered backend.
-            BackendUnavailableError: If the explicit backend cannot run the call (a subclass names
-                why, :class:`NoVisibleDeviceError` when its kinds are not visible here), or
+            BackendUnavailableError: If the explicit backend, or a strict ``PROTO_BACKEND``, cannot
+                run the call (a subclass names why, :class:`NoVisibleDeviceError` when its kinds are
+                not visible here), or
                 :class:`NoCompatibleBackendError` if no candidate can.
         """
         if is_remote_device(device):
@@ -771,6 +774,8 @@ class BaseConfig(BaseModel):
             try:
                 return resolve([requested], strict=True)
             except BackendUnavailableError as refusal:
+                if os.environ.get(BACKEND_STRICT_ENV_VAR) == "1":
+                    raise
                 reason = f"{BACKEND_ENV_VAR}={requested!r} cannot run this call: {refusal.reason}"
                 _warn_once(type(self).tool_key, requested, reason)
                 refused[requested] = refusal

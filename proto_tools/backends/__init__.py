@@ -32,6 +32,7 @@ from proto_tools.backends.errors import (
 
 __all__ = [
     "BACKEND_ENV_VAR",
+    "BACKEND_STRICT_ENV_VAR",
     "BackendDevices",
     "REFERENCE",
     "BackendHardwareError",
@@ -58,6 +59,9 @@ REFERENCE = "reference"
 
 # Names a backend to prefer when a config leaves ``backend`` unset.
 BACKEND_ENV_VAR = "PROTO_BACKEND"
+
+# "1" makes a refused ``PROTO_BACKEND`` raise instead of resolving another backend.
+BACKEND_STRICT_ENV_VAR = "PROTO_BACKEND_STRICT"
 
 # A config's ``supported_backend_devices``: each backend it implements, with the device kinds it runs on
 BackendDevices: TypeAlias = Mapping[str, AbstractSet[str]]

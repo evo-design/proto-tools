@@ -42,6 +42,8 @@ after the names.
 backend nor an alias raises. A tool that does not implement the named backend logs a warning and
 resolves its backend automatically (step 2 of resolution below). So `PROTO_BACKEND=mock-metal`
 runs `mock_metal` in every tool that implements it and leaves the others on their own choice.
+`PROTO_BACKEND_STRICT=1` makes a refused `PROTO_BACKEND` raise its refusal instead of resolving
+another backend; `pytest --backend` sets both.
 Since an alias names one backend, one alias cannot stand for different backends on different
 platforms.
 
@@ -154,7 +156,8 @@ before any cache key, and stamps the result on its copy of the config, so the ca
 1. A remote device (`"modal"`) runs the explicit `backend`, or `reference` when it is unset.
 2. An explicit `backend` is the only candidate. An unset `backend` takes `PROTO_BACKEND` when the
    tool has that backend, as if it were set (an unregistered name raises). If the tool lacks it, or
-   it cannot run the call, a warning says why and resolution continues as if it were unset: the
+   it cannot run the call, a warning says why and resolution continues as if it were unset (with
+   `PROTO_BACKEND_STRICT=1`, a call it cannot run raises its refusal instead): the
    candidates are backends in the table whose `preferred_on` holds this platform, then `reference`,
    with those verified on this platform first. `PROTO_BACKEND` is read per call and never written
    to the config.

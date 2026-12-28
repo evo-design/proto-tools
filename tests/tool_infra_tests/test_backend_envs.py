@@ -359,6 +359,7 @@ def test_the_source_hash_covers_a_shared_env_a_backend_folder_names(fake_tools):
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend(REFERENCE, MOCK_METAL)
 def test_reference_and_mock_metal_workers_run_side_by_side(monkeypatch):
     """Both envs build, both workers stay alive in one process, and calls switch between them."""
     # mock_metal's hardware check accepts only an Apple silicon Mac
@@ -380,6 +381,7 @@ def test_reference_and_mock_metal_workers_run_side_by_side(monkeypatch):
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend(MOCK_METAL)
 def test_run_in_env_runs_in_the_backend_env_with_its_worker_importable():
     """``run_in_env(backend=...)`` uses that backend's env and puts its own folder's worker on the path."""
     code = (
@@ -396,6 +398,7 @@ def test_run_in_env_runs_in_the_backend_env_with_its_worker_importable():
 
 
 @pytest.mark.uses_gpu(1, kind="mps")
+@pytest.mark.pins_backend(MOCK_METAL)
 def test_run_in_env_places_gpu_on_mps_for_a_backend_that_runs_there():
     """Without a config, ``device="gpu"`` resolves among the backend's own kinds, here mock_metal's mps."""
     output = run_in_env(
