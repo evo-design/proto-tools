@@ -49,11 +49,15 @@ class MockCLIMultiGPUToolConfig(GPUToolConfig):
     """
 
     device: str = ConfigField(
-        default="cudax2",
+        default="gpux2",
         title="Device",
-        description="Device spec for 2 GPUs (cudax2, cuda:0,1)",
+        description="Device spec for 2 GPUs (gpux2, gpu:0,1)",
         include_in_key=False,
     )
+
+    def cpu_warning(self) -> str | None:
+        """A mock tool runs anywhere, so tests stay quiet."""
+        return None
 
     scale_factor: float = ConfigField(
         default=2.0,

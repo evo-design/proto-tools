@@ -17,7 +17,7 @@ that affects model initialization with ``reload_on_change=True``.
 Usage::
 
     # Default - safe, no leak (device comes from config → input_dict)
-    result = ToolInstance.dispatch("esm2", {"device": "cuda", ...})
+    result = ToolInstance.dispatch("esm2", {"device": "gpu", ...})
 
     # Auto-persist everything (recommended) - all tools auto-cached
     with ToolInstance.persist():
@@ -67,7 +67,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from proto_tools.utils.base_config import DEFAULT_TIMEOUT, BaseConfig
 from proto_tools.utils.dependency_caps import write_env_caps
-from proto_tools.utils.device import parse_device_string
+from proto_tools.utils.device import parse_device_string, resolve_device
 from proto_tools.utils.device_manager import DeviceManager
 from proto_tools.utils.download_progress import ProgressDeadline
 from proto_tools.utils.env_warmup import warm_environment
@@ -180,7 +180,7 @@ def _device_change_needed(current: str, requested: str) -> bool:
     if not requested:
         return False
     try:
-        cur, req = parse_device_string(current), parse_device_string(requested)
+        cur, req = parse_device_string(current), parse_device_string(resolve_device(requested))
     except ValueError:
         return current != requested  # unparseable form: compare verbatim
     if req.devices is None:  # auto request (cuda / cudaxN) satisfied by any same-kind, same-count allocation
@@ -654,6 +654,9 @@ class ToolInstance:
         inst = cls(toolkit)
         effective_script = Path(script_path) if script_path else inst.script_path
         device = input_dict.get("device")
+        if device:
+            device = resolve_device(device)
+            input_dict = {**input_dict, "device": device}
         pinned = _dispatch_pins_worker()
 
         if device and device.startswith("cuda"):

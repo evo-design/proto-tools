@@ -262,7 +262,7 @@ def test_multi_device_tool_defaults_to_its_minimum(spec):
     assert issubclass(spec.config_model, GPUToolConfig), f"{spec.key} needs {minimum} devices but is not a GPU tool."
     assert parse_device_string(default).count >= minimum, (
         f"{spec.config_model.__name__}.device defaults to {default!r}, but {spec.key} needs "
-        f'device_count={spec.device_count!r}. Declare device with default="cudax{minimum}".'
+        f'device_count={spec.device_count!r}. Declare device with default="gpux{minimum}".'
     )
 
 

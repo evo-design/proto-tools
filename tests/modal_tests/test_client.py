@@ -9,6 +9,8 @@ including against a container built before the flags carried their parts separat
 
 import pytest
 
+from tests._gpu_mocks import fake_gpus
+
 
 def test_a_missing_asset_is_rebuilt_rather_than_reported_as_a_bad_schema():
     """A container cannot send an exception, so the client rebuilds it from the flag it sends.
@@ -91,3 +93,24 @@ def test_a_container_declares_itself_a_hosted_environment():
         assert seen["hosted"] == "1", "the tool must see the flag while it runs"
     finally:
         os.environ.pop("PROTO_IS_HOSTED_ENV", None)
+
+
+@pytest.mark.parametrize(
+    ("device", "service", "physical"),
+    [
+        ("gpu", "PreprocessService", "cpu"),
+        ("gpu", "AbLangService", "cuda"),
+        ("gpux2", "AbLangService", "cudax2"),
+        ("cpu", "AbLangService", "cuda"),
+        ("modal", "AbLangService", "cuda"),
+        ("cuda:1", "AbLangService", "cuda:1"),
+    ],
+)
+@fake_gpus(2)
+def test_a_gpu_request_becomes_the_containers_device(device, service, physical):
+    """A gpu request is resolved by the client to the container's device, so a cpu container never resolves it."""
+    from proto_tools.modal.client import _resolve_device
+    from proto_tools.tools.testing.mock_pytorch_tool import MockPyTorchToolConfig
+
+    config = MockPyTorchToolConfig(device=device)
+    assert _resolve_device(config, service).device == physical

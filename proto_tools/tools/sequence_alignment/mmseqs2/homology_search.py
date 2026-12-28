@@ -34,7 +34,7 @@ from proto_tools.utils import (
     propagate,
     resolve_num_threads,
 )
-from proto_tools.utils.device import RemoteDevice
+from proto_tools.utils.device import RemoteDevice, is_remote_device
 from proto_tools.utils.system_info import available_memory_bytes
 
 logger = logging.getLogger(__name__)
@@ -347,7 +347,7 @@ class Mmseqs2HomologySearchConfig(GPUToolConfig):
     device: str = ConfigField(
         title="Device",
         default="cpu",
-        description="`cuda` (or `cuda:N`) runs MMseqs2-GPU, needing a `.idx_pad` index and Linux; `cpu` runs on CPU.",
+        description="`gpu` (or `gpu:N`) runs MMseqs2-GPU, needing a `.idx_pad` index and Linux; `cpu` runs on CPU.",
     )
     use_metagenomic_db: bool = ConfigField(
         title="Use Metagenomic Database",
@@ -381,12 +381,16 @@ class Mmseqs2HomologySearchConfig(GPUToolConfig):
         include_in_key=False,
     )
 
+    def cpu_warning(self) -> str | None:
+        """MMseqs2 defaults to cpu by design, so a cpu run carries no GPU advice."""
+        return None
+
     @property
     def uses_gpu_search(self) -> bool:
         """Whether ``device`` selects MMseqs2-GPU. Ignored when the search is remote."""
         from proto_tools.utils.device import parse_device_string
 
-        return parse_device_string(self.device).kind == "cuda"
+        return parse_device_string(self.device).kind in ("cuda", "gpu")
 
     @model_validator(mode="after")
     def _validate_gpu_device_platform(self) -> Any:
@@ -397,6 +401,16 @@ class Mmseqs2HomologySearchConfig(GPUToolConfig):
                 "Set device='cpu' to fall back to CPU search."
             )
         return self
+
+    def check_device_kind(self) -> None:
+        """Check the device kind for a local search only; a remote search ignores the device."""
+        if self.search_mode == "local":
+            super().check_device_kind()
+
+    def resolve_execution(self, device: str) -> tuple[str, str]:
+        """Resolve a local remote-mode search for cpu, since it ignores the device."""
+        local_remote_search = self.search_mode == "remote" and not is_remote_device(device)
+        return super().resolve_execution("cpu" if local_remote_search else device)
 
     @property
     def gpus_per_instance(self) -> int:

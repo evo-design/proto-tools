@@ -25,6 +25,7 @@ from proto_tools.tools.sequence_alignment.mmseqs2.homology_search import (
 from proto_tools.tools.sequence_alignment.mmseqs2.remote_search import _parse_pair_a3m
 from proto_tools.utils import ConfigField
 from proto_tools.utils.tool_instance import ToolInstance
+from tests._gpu_mocks import fake_gpus
 from tests.conftest import make_persistent_fixture
 
 _persistent_tool = make_persistent_fixture("mmseqs2")
@@ -228,6 +229,29 @@ def test_local_cuda_device_is_honoured() -> None:
     assert cfg.device == "cuda:1"
     assert cfg.uses_gpu_search is True
     assert cfg.gpus_per_instance == 1
+
+
+@pytest.mark.skipif(platform.system() != "Linux", reason="GPU validation is Linux-only")
+@fake_gpus(1)
+def test_local_gpu_device_selects_gpu_search() -> None:
+    """A generic gpu device selects MMseqs2-GPU, as cuda does."""
+    assert Mmseqs2HomologySearchConfig(search_mode="local", device="gpu").uses_gpu_search is True
+
+
+@fake_gpus(0, nvidia_smi=False)
+def test_remote_mode_accepts_gpu_without_a_gpu() -> None:
+    """Remote search ignores the device, so an explicit gpu builds on a machine without one."""
+    assert Mmseqs2HomologySearchConfig(search_mode="remote", device="gpu").gpus_per_instance == 0
+
+
+def test_remote_mode_skips_device_kind_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remote search ignores the device, so a kind no backend runs on still constructs; local still refuses."""
+    monkeypatch.setattr(
+        Mmseqs2HomologySearchConfig, "backend_supported_devices", lambda self, backend: frozenset({"cpu"})
+    )
+    assert Mmseqs2HomologySearchConfig(search_mode="remote", device="cuda").device == "cuda"
+    with pytest.raises(ValidationError, match="not cuda"):
+        Mmseqs2HomologySearchConfig(search_mode="local", device="cuda")
 
 
 def test_gpus_per_instance_zero_when_cpu() -> None:
@@ -1055,3 +1079,10 @@ def test_remote_search_live_homooligomer_broadcasts_paired_msa() -> None:
     # Paired output is row-aligned: all per-chain MSAs share the same depth.
     depths = {m.num_sequences for m in grp.paired_msas}
     assert len(depths) == 1 and depths.pop() > 1
+
+
+@fake_gpus(0, nvidia_smi=False)
+def test_remote_mode_resolves_an_explicit_gpu_without_a_gpu() -> None:
+    """Remote search ignores the device, so an explicit gpu resolves on a machine without one."""
+    config = Mmseqs2HomologySearchConfig(search_mode="remote", device="gpu")
+    assert config.resolve_execution("gpu")[1] == "cpu"

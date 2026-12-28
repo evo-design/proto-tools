@@ -16,12 +16,12 @@ layer), and the backend step in `ToolRegistry`'s wrapper.
 | Field | Meaning |
 |---|---|
 | `name` | Identifier used in `config.backend` and `PROTO_BACKEND`. A lowercase identifier. |
-| `devices` | Device kinds it runs on, e.g. `{"cpu", "cuda"}`. |
+| `supported_devices` | Concrete device kinds it runs on, e.g. `{"cpu", "cuda"}`. `gpu` is a request, never listed here. |
 | `hardware_reason(device)` | Why this machine cannot run it on `device`, or None. Checks the machine itself, such as a driver or GPU architecture. Device kind is checked separately. |
 | `preferred_on` | Platform keys (`platform_key()`, e.g. `darwin-arm64`) where an unset backend tries this one before `reference`. |
 
 `register_backend(spec)` adds one and `get_backend(name)` returns it. `reference` is registered
-with `devices={"cpu", "cuda"}` and no hardware requirement.
+with `supported_devices={"cpu", "cuda"}` and no hardware requirement.
 
 ## Configs
 
@@ -39,8 +39,8 @@ Every config has backends; nothing opts in.
 
 Four hooks, from most to least declarative:
 
-1. **Devices.** `backend_devices(backend)` returns the device kinds this tool runs on with that
-   backend. It defaults to the backend's `devices`. Override it where this tool's
+1. **Devices.** `backend_supported_devices(backend)` returns the device kinds this tool runs on with that
+   backend. It defaults to the backend's `supported_devices`. Override it where this tool's
    implementation runs on fewer kinds.
 2. **Field marker.** `ConfigField(backend_incompatible_values=...)` maps each backend with a
    conflict to the values of the field it does not implement:
@@ -83,11 +83,12 @@ Neither a marker nor a combination may refuse the defaults
 
 Every `@tool(uses_gpu=True)` config inherits `GPUToolConfig`, and every CPU tool's config does
 not; registration refuses either mismatch.
-It defaults `device` to `"cuda"`. At construction it refuses an explicit device of a kind no
-backend of the tool runs on (only the chosen backend when `backend` is set), so
-`device="cpu"` with a backend that has no CPU build fails before dispatch. A tool that defaults
-to another device (MMseqs2's `"cpu"`) keeps its own `device` field. A tool whose `device_count`
-needs more than one device declares a default of that many (`"cudax2"`), so its own default can
+It defaults `device` to `"gpu"`, a request for any GPU. At construction it refuses an explicit
+device of a kind no backend of the tool runs on (only the chosen backend when `backend` is set), so
+`device="cpu"` with a backend that has no CPU build fails before dispatch. Construction never probes
+the GPUs, so a config builds on any machine; the GPUs are checked when the call runs. A tool that
+defaults to another device (MMseqs2's `"cpu"`) keeps its own `device` field. A tool whose `device_count`
+needs more than one device declares a default of that many (`"gpux2"`), so its own default can
 run; one that only can use several (`"1-2"`) keeps the one-device default.
 
 A class that inherits `GPUToolConfig` through a second base must list that base first or keep its
@@ -106,10 +107,19 @@ before any cache key, and stamps the result on its copy of the config, so the ca
    (an unregistered name raises), then backends whose `preferred_on` holds this platform, then
    `reference`. Candidates the tool does not implement are passed over.
 3. The first candidate whose settings pass `incompatible_backend_reason`, whose
-   `backend_devices` include the device's kind, and whose `hardware_reason` is None wins.
+   `backend_supported_devices` include the device's kind, and whose `hardware_reason` is None wins.
 
-The returned device equals the requested one for now. The tuple shape leaves room for resolving a
-generic GPU request among the winning backend's device kinds.
+A local `gpu` request resolves first to this machine's GPUs (`gpu:1` becomes `cuda:1`), so the
+steps above see the concrete kind. The returned device is the resolved one.
+
+### Running a GPU tool on cpu
+
+A GPU tool runs on cpu when asked (`device="cpu"`), except a `gpu_only` tool. When a call finds
+no GPU, a config left on the default `gpu` runs on cpu, while an explicit `gpu` form fails before
+any work starts.
+
+`GPUToolConfig.cpu_warning()` returns the advice logged for a cpu run, or None where cpu is
+reasonable (IgLM, Cherimoya, small ESM2 checkpoints). Each message is logged once per process.
 
 ## Refusals
 
@@ -131,9 +141,9 @@ skip.
 
 ## Adding a backend
 
-1. Register a `BackendSpec` with its `devices`, and a `hardware_reason` for any machine
+1. Register a `BackendSpec` with its `supported_devices`, and a `hardware_reason` for any machine
    requirement beyond the device kind.
 2. List it in the `available_backends` of each config that implements it.
 3. Mark the values it does not implement with `backend_incompatible_values`, list values it does
-   not implement together in `backend_incompatible_combinations`, and override `backend_devices`
+   not implement together in `backend_incompatible_combinations`, and override `backend_supported_devices`
    where the tool runs on fewer kinds than the backend.

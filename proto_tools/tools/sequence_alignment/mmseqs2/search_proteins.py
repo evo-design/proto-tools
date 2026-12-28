@@ -254,7 +254,7 @@ class Mmseqs2SearchProteinsConfig(GPUToolConfig):
         max_seqs (int): Max prefilter results per query.
         only_top_hits (bool): Wrapper filter; keep only the best hit
             (highest pident) per query sequence.
-        device (str): A ``cuda`` device runs MMseqs2-GPU (``--gpu 1``); requires a ``.idx_pad``
+        device (str): A ``gpu`` or ``cuda`` device runs MMseqs2-GPU (``--gpu 1``); requires a ``.idx_pad``
             sibling on the target DB (built via ``mmseqs makepaddedseqdb``).
         extra_args (list[str]): Verbatim ``mmseqs easy-search`` CLI tokens
             for niche flags (e.g. ``["--alignment-mode", "3"]``).
@@ -334,7 +334,7 @@ class Mmseqs2SearchProteinsConfig(GPUToolConfig):
     device: str = ConfigField(
         title="Device",
         default="cpu",
-        description="`cuda` (or `cuda:N`) runs MMseqs2-GPU, needing a `*.idx_pad` index beside the DB; `cpu` runs on CPU.",
+        description="`gpu` (or `gpu:N`) runs MMseqs2-GPU, needing a `*.idx_pad` index beside the DB; `cpu` runs on CPU.",
     )
     extra_args: list[str] = ConfigField(
         title="Extra CLI Arguments",
@@ -342,12 +342,16 @@ class Mmseqs2SearchProteinsConfig(GPUToolConfig):
         description="Verbatim `mmseqs easy-search` tokens for niche flags (e.g. `['--alignment-mode', '3']`).",
     )
 
+    def cpu_warning(self) -> str | None:
+        """MMseqs2 defaults to cpu by design, so a cpu run carries no GPU advice."""
+        return None
+
     @property
     def uses_gpu_search(self) -> bool:
         """Whether ``device`` selects MMseqs2-GPU."""
         from proto_tools.utils.device import parse_device_string
 
-        return parse_device_string(self.device).kind == "cuda"
+        return parse_device_string(self.device).kind in ("cuda", "gpu")
 
     @field_validator("target_sequences", mode="before")
     @classmethod
@@ -450,7 +454,7 @@ def run_mmseqs2_search_proteins(
     if config.target_sequences is not None:
         if config.uses_gpu_search:
             raise ValueError(
-                "mmseqs2-search-proteins: a cuda device requires a pre-built GPU-padded "
+                "mmseqs2-search-proteins: a GPU device requires a pre-built GPU-padded "
                 "MMseqs2 DB; inline `target_sequences` aren't supported in GPU mode."
             )
     else:
@@ -464,7 +468,7 @@ def run_mmseqs2_search_proteins(
             padded_stem = _resolve_gpu_db_stem(mmseqs_db_for_dispatch)
             if padded_stem is None:
                 raise ValueError(
-                    f"mmseqs2-search-proteins: a cuda device requires a GPU-padded MMseqs2 DB "
+                    f"mmseqs2-search-proteins: a GPU device requires a GPU-padded MMseqs2 DB "
                     f"alongside {config.mmseqs_db!r}. Build one with:\n"
                     f"  mmseqs createdb <fasta> <db>     # only if your input is a FASTA file\n"
                     f"  mmseqs makepaddedseqdb <db> <db>.idx_pad\n"

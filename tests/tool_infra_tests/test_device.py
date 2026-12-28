@@ -1,126 +1,117 @@
 """tests/tool_infra_tests/test_device.py.
 
-Tests for device string parsing and CUDA_VISIBLE_DEVICES generation.
+Tests for device string parsing, gpu resolution, and CUDA_VISIBLE_DEVICES generation.
 """
 
+import logging
 import os
+import subprocess
 
 import pytest
 
+from proto_tools.utils import device
 from proto_tools.utils.device import (
     determine_visible_devices,
-    number_of_physical_gpus,
     number_of_visible_gpus,
     parse_device_string,
+    resolve_device,
 )
+from tests._gpu_mocks import fake_gpus, fake_inventory, install_fake_gpus
 
-# ── parse_device_string() ────────────────────────────────────────────────────
+# Every test runs on the same fake 8-GPU machine, so CUDA_VISIBLE_DEVICES checks are hermetic
+pytestmark = fake_gpus(8)
 
-
-def test_parse_device_string_cpu():
-    """Test parsing CPU device string."""
-    spec = parse_device_string("cpu")
-    assert spec.kind == "cpu"
-    assert spec.devices == ["cpu"]
-    assert spec.count == 1
+_HOST_GPUS = fake_inventory(8)
+_REAL_CUDA_INVENTORY = device._cuda_inventory
 
 
-def test_parse_device_string_single_auto():
-    """Test parsing single auto-allocate GPU."""
-    spec = parse_device_string("cuda")
-    assert spec.kind == "cuda"
-    assert spec.devices is None
-    assert spec.count == 1
+@pytest.mark.parametrize(
+    ("text", "kind", "devices", "count"),
+    [
+        ("cpu", "cpu", ["cpu"], 1),
+        ("modal", "modal", ["modal"], 1),
+        *[
+            row
+            for x in ("cuda", "gpu")
+            for row in (
+                (x, x, None, 1),
+                (f"{x}x3", x, None, 3),
+                (f"{x}:2", x, [f"{x}:2"], 1),
+                (f"{x}:0,1", x, [f"{x}:0", f"{x}:1"], 2),
+                (f"{x}:1,{x}:3", x, [f"{x}:1", f"{x}:3"], 2),
+            )
+        ],
+        ("  gpux2  ", "gpu", None, 2),
+        (" gpu:0, 1 ", "gpu", ["gpu:0", "gpu:1"], 2),
+    ],
+)
+def test_parse_device_string_grammar(text, kind, devices, count):
+    """The cuda and gpu prefixes share one grammar: X, XxN, X:N and X:0,1 (or X:0,X:1)."""
+    spec = parse_device_string(text)
+    assert (spec.kind, spec.devices, spec.count) == (kind, devices, count)
 
 
-def test_parse_device_string_single_explicit():
-    """Test parsing single explicit GPU."""
-    spec = parse_device_string("cuda:0")
-    assert spec.devices == ["cuda:0"]
-    assert spec.count == 1
-
-    spec = parse_device_string("cuda:2")
-    assert spec.devices == ["cuda:2"]
-    assert spec.count == 1
-
-
-def test_parse_device_string_multi_auto():
-    """Test parsing multi-GPU auto-allocate."""
-    spec = parse_device_string("cudax2")
-    assert spec.devices is None
-    assert spec.count == 2
-
-    spec = parse_device_string("cudax4")
-    assert spec.devices is None
-    assert spec.count == 4
-
-
-def test_parse_device_string_multi_explicit_shorthand():
-    """Test parsing multi-GPU explicit shorthand syntax."""
-    spec = parse_device_string("cuda:0,1")
-    assert spec.devices == ["cuda:0", "cuda:1"]
-    assert spec.count == 2
-
-    spec = parse_device_string("cuda:2,3,4")
-    assert spec.devices == ["cuda:2", "cuda:3", "cuda:4"]
-    assert spec.count == 3
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [
+        ("gpux0", "must be >= 1"),
+        ("cudax0", "must be >= 1"),
+        ("cudax-1", "must be >= 1"),
+        ("0,1", "shorthand '0' without prefix"),
+        ("tpu:0", "Invalid device"),
+        ("cuda:", "missing index"),
+        ("cuda:-1", "non-negative"),
+        ("gpu:", "missing index"),
+        ("gpu:0,-1", "non-negative"),
+        ("gpu:abc", "index must be integer"),
+        ("cuda:abc", "index must be integer"),
+        ("cuda:0,gpu:1", "one GPU kind"),
+        ("cuda:1,1", "names cuda:1 twice"),
+        ("gpu:0,gpu:0", "names gpu:0 twice"),
+        ("gpus", "Invalid device"),
+        ("mps", "Invalid device"),
+    ],
+)
+def test_parse_device_string_rejects(text, match):
+    """Malformed strings, mixed kinds and a GPU named twice are rejected, as CUDA refuses a repeated GPU."""
+    with pytest.raises(ValueError, match=match):
+        parse_device_string(text)
 
 
-def test_parse_device_string_multi_explicit_verbose():
-    """Test parsing multi-GPU explicit verbose syntax."""
-    spec = parse_device_string("cuda:0,cuda:1")
-    assert spec.devices == ["cuda:0", "cuda:1"]
-    assert spec.count == 2
-
-    spec = parse_device_string("cuda:1,cuda:3,cuda:5")
-    assert spec.devices == ["cuda:1", "cuda:3", "cuda:5"]
-    assert spec.count == 3
-
-
-def test_parse_device_string_invalid_zero_count():
-    """Test that cudax0 raises ValueError."""
-    with pytest.raises(ValueError, match="must be >= 1"):
-        parse_device_string("cudax0")
-
-
-def test_parse_device_string_invalid_negative_count():
-    """Test that negative count raises ValueError."""
-    with pytest.raises(ValueError, match="must be >= 1"):
-        parse_device_string("cudax-1")
+@pytest.mark.parametrize(
+    ("gpus", "requested", "resolved"),
+    [
+        (2, "gpu", "cuda"),
+        (2, "gpux2", "cudax2"),
+        (2, "gpu:1", "cuda:1"),
+        (2, "gpu:0,1", "cuda:0,cuda:1"),
+        (0, "cpu", "cpu"),
+        (0, "cuda:3", "cuda:3"),
+        (0, "modal", "modal"),
+    ],
+)
+def test_resolve_device(monkeypatch, gpus, requested, resolved):
+    """A gpu request becomes cuda with the same count or virtual indices; other devices pass through."""
+    install_fake_gpus(monkeypatch, gpus)
+    assert resolve_device(requested) == resolved
+    assert resolve_device(resolved) == resolved
 
 
-def test_parse_device_string_invalid_missing_prefix():
-    """Test that shorthand without prefix raises ValueError."""
-    with pytest.raises(ValueError, match=r"shorthand .* without prefix"):
-        parse_device_string("0,1")
-
-
-def test_parse_device_string_invalid_malformed():
-    """Test that malformed strings raise ValueError."""
-    with pytest.raises(ValueError, match="Invalid device"):
-        parse_device_string("gpu:0")
-
-    with pytest.raises(ValueError, match="Invalid device"):
-        parse_device_string("cuda:")
-
-
-def test_parse_device_string_rejects_negative_index():
-    """Negative CUDA indices must raise (single and multi forms), not silently wrap to the last GPU."""
-    with pytest.raises(ValueError, match="non-negative"):
-        parse_device_string("cuda:-1")
-    with pytest.raises(ValueError, match="non-negative"):
-        parse_device_string("cuda:0,-1")
-
-
-def test_parse_device_string_whitespace_handling():
-    """Test that whitespace is properly stripped."""
-    spec = parse_device_string("  cudax2  ")
-    assert spec.devices is None
-    assert spec.count == 2
-
-    spec = parse_device_string(" cuda:0, 1 ")
-    assert spec.devices == ["cuda:0", "cuda:1"]
-    assert spec.count == 2
+@pytest.mark.parametrize(
+    ("gpus", "requested", "error", "match"),
+    [
+        (2, "gpu:2", ValueError, "names GPU 2, but only 2 are visible"),
+        (0, "gpu", RuntimeError, "needs a GPU, but none is visible"),
+        (0, "gpux2", RuntimeError, "needs a GPU, but none is visible"),
+        (0, "gpu:0", RuntimeError, "device='cpu'"),
+        (1, "gpux2", ValueError, "asks for 2 GPUs, but only 1 are visible"),
+    ],
+)
+def test_resolve_device_rejects(monkeypatch, gpus, requested, error, match):
+    """An index past the visible GPUs, or any gpu form on a machine with none, raises; gpu never becomes cpu."""
+    install_fake_gpus(monkeypatch, gpus)
+    with pytest.raises(error, match=match):
+        resolve_device(requested)
 
 
 def _expected_physical(*logical_indices: int) -> str:
@@ -410,63 +401,246 @@ def test_determine_visible_devices_list_int_invalid():
         determine_visible_devices([100])
 
 
-# ── number_of_physical_gpus() and number_of_visible_gpus() ───────────────────
+# ── CUDA_VISIBLE_DEVICES as the CUDA runtime reads it ────────────────────────
+# Expected values are what libcuda's cuDeviceGetCount reported: _ONE_GPU on an H100 host (driver
+# 560), _EIGHT_GPUS on an 8x H100 host (driver 535), each value in a fresh process.
+
+_UUID = "GPU-1234abcd-0000-1111-2222-333344445555"
+_ONE_GPU = [(0, _UUID)]
+_EIGHT_GPUS = [(i, f"GPU-{i}{i}{i}{i}aaaa-0000-0000-0000-00000000000{i}") for i in range(8)]
 
 
-def test_number_of_visible_gpus_without_cuda_visible_devices(monkeypatch):
-    """Test number_of_visible_gpus() without CUDA_VISIBLE_DEVICES set."""
-    # Remove CUDA_VISIBLE_DEVICES if it exists
-    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+@pytest.mark.parametrize(
+    ("raw", "gpus", "honoured"),
+    [
+        (None, _ONE_GPU, None),
+        ("", _ONE_GPU, []),
+        ("2,,3", _ONE_GPU, []),
+        ("3,7", _ONE_GPU, []),
+        ("1,0", _ONE_GPU, []),
+        (",0", _ONE_GPU, []),
+        ("x,0", _ONE_GPU, []),
+        ("GPU-bogus,0", _ONE_GPU, []),
+        (" 1 , 0 ", _ONE_GPU, []),
+        ("0,-1,1", _ONE_GPU, ["0"]),
+        ("0,,0", _ONE_GPU, ["0"]),
+        ("0,x", _ONE_GPU, ["0"]),
+        ("0,7", _ONE_GPU, ["0"]),
+        (" 0 , 1", _ONE_GPU, ["0"]),
+        (_UUID, _ONE_GPU, [_UUID]),
+        (_UUID[:12], _ONE_GPU, [_UUID]),
+        (f"bogus,{_UUID}", _ONE_GPU, []),
+        ("\u00b2", _ONE_GPU, []),  # a non-ASCII digit is malformed
+        ("0,\u00b2", _ONE_GPU, ["0"]),
+        ("3,1", _EIGHT_GPUS, ["3", "1"]),
+        ("2,1,0", _EIGHT_GPUS, ["2", "1", "0"]),
+        ("7,0", _EIGHT_GPUS, ["7", "0"]),
+        ("8,0", _EIGHT_GPUS, []),
+        ("1,x,2", _EIGHT_GPUS, ["1"]),
+        (" 3 , 1 ", _EIGHT_GPUS, ["3", "1"]),
+        ("1,1", _EIGHT_GPUS, []),
+        ("1,1,2", _EIGHT_GPUS, []),
+        ("0,0,1", _EIGHT_GPUS, []),
+        # Measured against CUDA: the first entry's form (index or UUID) holds; an entry of the other form ends the list
+        (f"0,{_UUID}", _ONE_GPU, ["0"]),
+        (f"2,{_EIGHT_GPUS[3][1]}", _EIGHT_GPUS, ["2"]),
+        (f"2,{_EIGHT_GPUS[3][1]},4", _EIGHT_GPUS, ["2"]),
+        (f"{_EIGHT_GPUS[2][1]},3", _EIGHT_GPUS, [_EIGHT_GPUS[2][1]]),
+        (f"{_EIGHT_GPUS[2][1]},{_EIGHT_GPUS[3][1]},4", _EIGHT_GPUS, [_EIGHT_GPUS[2][1], _EIGHT_GPUS[3][1]]),
+        (f"2,3,{_EIGHT_GPUS[4][1]}", _EIGHT_GPUS, ["2", "3"]),
+        (f"{_EIGHT_GPUS[2][1]},{_EIGHT_GPUS[2][1]}", _EIGHT_GPUS, []),
+        (",".join(uuid for _, uuid in reversed(_EIGHT_GPUS)), _EIGHT_GPUS, [u for _, u in reversed(_EIGHT_GPUS)]),
+    ],
+)
+def test_cuda_visible_devices_parse_as_cuda_does(raw, gpus, honoured):
+    assert device.parse_cuda_visible_devices(raw, gpus) == honoured
 
-    # Should return same as physical GPUs
-    physical = number_of_physical_gpus()
-    visible = number_of_visible_gpus()
-    assert visible == physical
+
+_FORMS = [
+    None,
+    "",
+    "0,\u00b2",
+    " ",
+    "0",
+    "3,1",
+    " 3 , 1 ",
+    "1,x,2",
+    ",0",
+    "0,,1",
+    "1,1",
+    "0,-1",
+    _UUID,
+    f"{_UUID},0",
+    f"0,{_UUID}",
+    f"{_UUID},{_UUID}",
+    "MIG-a,MIG-b",
+]
 
 
-def test_number_of_visible_gpus_with_cuda_visible_devices(monkeypatch):
-    """Test number_of_visible_gpus() with CUDA_VISIBLE_DEVICES set."""
-    # Set CUDA_VISIBLE_DEVICES to a subset of GPUs
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,2,5")
+@pytest.mark.parametrize("raw", _FORMS)
+def test_worker_helper_parses_cuda_visible_devices_like_the_host(raw):
+    """Tool workers cannot import proto_tools, so they hold a copy of the parser; it must agree."""
+    from proto_tools.utils.standalone_helpers_source.standalone_helpers.device import (
+        parse_cuda_visible_devices as worker_parse,
+    )
 
-    # Should return count of devices in CUDA_VISIBLE_DEVICES
-    visible = number_of_visible_gpus()
-    assert visible == 3
-
-
-def test_number_of_visible_gpus_with_single_device(monkeypatch):
-    """Test number_of_visible_gpus() with single GPU visible."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3")
-
-    visible = number_of_visible_gpus()
-    assert visible == 1
+    assert worker_parse(raw) == device.parse_cuda_visible_devices(raw)
 
 
-def test_number_of_visible_gpus_with_empty_cuda_visible_devices(monkeypatch):
-    """Test number_of_visible_gpus() with empty CUDA_VISIBLE_DEVICES (no GPUs visible)."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
-
-    visible = number_of_visible_gpus()
-    assert visible == 0
-
-
-@pytest.mark.uses_gpu
-def test_number_of_visible_gpus_with_invalid_indices(monkeypatch, caplog):
-    """Test number_of_visible_gpus() warns when CUDA_VISIBLE_DEVICES has invalid indices."""
+@pytest.mark.parametrize(
+    ("raw", "physical"),
+    [
+        (None, [0, 1, 2, 3, 4, 5, 6, 7]),
+        ("0,2,5", [0, 2, 5]),
+        ("3", [3]),
+        ("3,1", [3, 1]),
+        ("", []),
+        ("0,99,100", [0]),
+        (f"{_HOST_GPUS[5][1]},2", [5]),  # a UUID list stops at an index, as measured
+        ("1,x,2", [1]),
+        ("1,1", []),
+    ],
+)
+def test_cuda_numbering_maps_to_nvidia_smi_indices(monkeypatch, caplog, raw, physical):
+    """cuda:N is the Nth GPU CUDA honours; a truncated list is logged once, however often it is read."""
     import logging
 
-    # Set CUDA_VISIBLE_DEVICES with indices that exceed physical GPU count
-    # (assuming system has < 100 GPUs)
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,99,100")
-
+    if raw is None:
+        monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    else:
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", raw)
     with caplog.at_level(logging.WARNING):
-        visible = number_of_visible_gpus()
-        # Should still return the count (3 devices specified)
-        assert visible == 3
-        # Should log warning about invalid indices
-        assert "non-existent GPU(s)" in caplog.text
+        assert device.cuda_physical_indices() == physical
+        assert number_of_visible_gpus() == len(physical)
+    listed = [entry for entry in (raw or "").split(",") if entry.strip()]
+    assert caplog.text.count("CUDA stops at") == (len(physical) < len(listed))
 
 
-def test_parse_device_string_cuda_non_integer_index():
-    with pytest.raises(ValueError, match="index must be integer"):
-        parse_device_string("cuda:abc")
+@pytest.mark.parametrize(
+    ("gpus", "raw", "device_str", "pinned"),
+    [(2, "", "cudax2", ""), (1, "GPU-fa", "cuda:0", "GPU-fake0")],
+)
+def test_pinning_writes_the_honoured_entries(monkeypatch, gpus, raw, device_str, pinned):
+    """A pinned worker's CUDA_VISIBLE_DEVICES is the parent's honoured entry, UUIDs expanded."""
+    install_fake_gpus(monkeypatch, gpus, cuda_visible_devices=raw)
+    assert determine_visible_devices(device_str) == pinned
+
+
+def test_workers_number_gpus_in_pci_order():
+    from proto_tools.utils.persistent_worker import _build_subprocess_env
+
+    assert _build_subprocess_env("cpu")["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
+
+
+def test_virtual_gpu_index_maps_to_physical_only_when_pinned(monkeypatch):
+    """gpu:1 under CUDA_VISIBLE_DEVICES=6,4 is virtual cuda:1; only a pinned worker sees physical 4."""
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "6,4")
+    resolved = resolve_device("gpu:1")
+    assert resolved == "cuda:1"
+    assert determine_visible_devices(resolved) == "4"
+    with pytest.raises(ValueError, match="names GPU 2, but only 2 are visible"):
+        resolve_device("gpu:2")
+
+
+def test_gpu_memory_used_reads_the_physical_gpu_of_a_uuid_entry(monkeypatch):
+    """A UUID entry in CUDA_VISIBLE_DEVICES maps cuda:0 to that GPU's nvidia-smi index."""
+    from proto_tools.utils.device_manager import DeviceManager
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", _HOST_GPUS[5][1])
+    monkeypatch.setattr(device, "get_gpu_memory_used_physical", lambda index: index * 2**20)
+    DeviceManager.reset_instance()
+    try:
+        assert DeviceManager.get_instance().get_gpu_memory_used("cuda:0") == 5 * 2**20
+    finally:
+        DeviceManager.reset_instance()
+
+
+def test_gpu_request_retries_a_cold_start_under_a_set_cuda_visible_devices(monkeypatch):
+    """A CUDA_VISIBLE_DEVICES that names a GPU waits out nvidia-smi's cold start, and logs no truncation."""
+    polls = {"n": 0}
+
+    def gpus() -> int:
+        polls["n"] += 1
+        return 0 if polls["n"] <= 2 else 8
+
+    monkeypatch.setattr(device.time, "sleep", lambda _s: None)
+    install_fake_gpus(monkeypatch, gpus, cuda_visible_devices="0")
+    assert resolve_device("gpu") == "cuda"
+    assert "0" not in device._WARNED_CUDA_VISIBLE
+
+
+@pytest.mark.parametrize("cvd", ["", "x,0", "1,1"])
+def test_gpu_request_does_not_retry_a_cuda_visible_devices_that_hides_every_gpu(monkeypatch, cvd):
+    """A value whose form hides every GPU cannot recover, so it is not polled."""
+    monkeypatch.setattr(device.time, "sleep", lambda _s: pytest.fail("polled a value that can never show a GPU"))
+    install_fake_gpus(monkeypatch, 8, cuda_visible_devices=cvd)
+    with pytest.raises(RuntimeError, match="needs a GPU"):
+        resolve_device("gpu")
+
+
+@pytest.mark.parametrize("cvd", ["0", "0,1", None])
+def test_cuda_visible_devices_cannot_create_gpus(monkeypatch, caplog, cvd):
+    install_fake_gpus(monkeypatch, None, nvidia_smi=False, cuda_visible_devices=cvd)
+    with caplog.at_level(logging.WARNING):
+        assert number_of_visible_gpus() == 0
+    assert "CUDA stops at" not in caplog.text, "no GPU list means nothing was truncated"
+    with pytest.raises(RuntimeError, match="needs a GPU, but none is visible"):
+        resolve_device("gpu")
+
+
+def test_libcuda_inventory_stands_in_for_nvidia_smi(monkeypatch):
+    monkeypatch.setattr(device, "_cuda_inventory", _REAL_CUDA_INVENTORY)
+    monkeypatch.setattr(device, "_run_nvidia_smi_query", lambda *args: None)
+    monkeypatch.setattr(device, "_libcuda_inventory", lambda: [(0, "GPU-aaaa"), (1, "GPU-bbbb")])
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1")
+    assert device.cuda_physical_indices() == [1]
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-bb")
+    assert device.cuda_physical_indices() == [1]
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES")
+    assert number_of_visible_gpus() == 2
+
+
+def _driver_answers(monkeypatch, *answers: tuple[int, str]) -> list[int]:
+    """Make the libcuda subprocess return ``answers`` in turn, with an empty cache; returns the call log."""
+    calls: list[int] = []
+    pending = iter(answers)
+
+    def run(args, **kwargs):
+        returncode, stdout = next(pending)
+        calls.append(returncode)
+        return subprocess.CompletedProcess(args, returncode, stdout, "")
+
+    monkeypatch.setattr(device.ctypes, "CDLL", lambda name: None)
+    monkeypatch.setattr(device.subprocess, "run", run)
+    monkeypatch.setattr(device, "_LIBCUDA_INVENTORY", {})
+    return calls
+
+
+def test_libcuda_inventory_asks_the_driver_once_per_process(monkeypatch):
+    """A failed answer is kept too, so a host without a usable driver starts one subprocess."""
+    calls = _driver_answers(monkeypatch, (1, ""))
+    assert [device._libcuda_inventory() for _ in range(3)] == [None, None, None]
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("entry", ["resolve", "device_manager"])
+def test_cold_start_retry_asks_the_driver_again(monkeypatch, entry):
+    """The retry forgets the driver's failed answer, so a GPU that appears is found."""
+    from proto_tools.utils.device_manager import DeviceManager
+
+    calls = _driver_answers(monkeypatch, (1, ""), (0, "0, GPU-aaaa\n"))
+    monkeypatch.setattr(device, "_cuda_inventory", _REAL_CUDA_INVENTORY)
+    monkeypatch.setattr(device, "_run_nvidia_smi_query", lambda *args: None)
+    monkeypatch.setattr(device.time, "sleep", lambda seconds: None)
+    if entry == "resolve":
+        assert device.resolve_device("gpu") == "cuda"
+    else:
+        monkeypatch.setattr("proto_tools.utils.device_manager.time.sleep", lambda seconds: None)
+        assert DeviceManager()._resolve_gpu_devices("probe") == ["cuda:0"]
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("cvd", [None, "1", ""])
+def test_physical_count_ignores_cuda_visible_devices(monkeypatch, cvd):
+    install_fake_gpus(monkeypatch, 3, cuda_visible_devices=cvd)
+    assert device.number_of_physical_gpus() == 3

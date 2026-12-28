@@ -92,8 +92,10 @@ class BackendSpec:
         name (str): Identifier used in ``config.backend`` and ``PROTO_BACKEND``.
         label (str): Human-readable name.
         description (str): One line on what the backend is.
-        devices (frozenset[str]): Device kinds the backend runs on, e.g. ``{"cpu", "cuda"}``. A
-            tool narrows this per backend with ``BaseConfig.backend_devices``.
+        supported_devices (frozenset[str]): Concrete device kinds the backend runs on, e.g.
+            ``{"cpu", "cuda"}``. ``gpu`` is never listed: it is a request for one of the GPU kinds
+            listed here and never resolves to ``cpu``, which is a separate kind. A tool narrows
+            this per backend with ``BaseConfig.backend_supported_devices``.
         hardware_reason (Callable[[str], str | None]): Returns why this machine cannot run the
             backend on a local device string such as ``"cuda:0"``, or None when it can.
         preferred_on (frozenset[str]): Platform keys (see :func:`platform_key`) where an
@@ -103,7 +105,7 @@ class BackendSpec:
     name: str
     label: str
     description: str
-    devices: frozenset[str]
+    supported_devices: frozenset[str]
     hardware_reason: Callable[[str], str | None] = _runs_anywhere
     preferred_on: frozenset[str] = field(default_factory=frozenset)
 
@@ -176,6 +178,6 @@ register_backend(
         name=REFERENCE,
         label="Reference",
         description="The model's upstream implementation, in its own environment.",
-        devices=frozenset({"cpu", "cuda"}),
+        supported_devices=frozenset({"cpu", "cuda"}),
     )
 )

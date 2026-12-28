@@ -49,6 +49,10 @@ class MockJAXToolConfig(GPUToolConfig):
         memory_mb (int): GPU memory to allocate via buffer.
     """
 
+    def cpu_warning(self) -> str | None:
+        """A mock tool runs anywhere, so tests stay quiet."""
+        return None
+
     hidden_size: int = ConfigField(
         default=128,
         title="Hidden Size",

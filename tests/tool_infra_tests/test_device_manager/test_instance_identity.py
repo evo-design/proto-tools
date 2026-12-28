@@ -1,25 +1,21 @@
 """Tests for the DeviceManager allocation name each ToolInstance carries."""
 
-from unittest.mock import patch
-
 import pytest
 
 from proto_tools.utils.device_manager import DeviceManager
 from proto_tools.utils.tool_instance import ToolInstance
+from tests._gpu_mocks import install_fake_gpus
 
 _TOOLKIT = "mock_pytorch_tool"
 
 
 @pytest.fixture
-def exclusive_1gpu_manager():
+def exclusive_1gpu_manager(monkeypatch):
     """A fresh DeviceManager on one GPU in Exclusive_Process mode, as on Sherlock."""
-    with (
-        patch("proto_tools.utils.device_manager.number_of_visible_gpus", return_value=1),
-        patch("proto_tools.utils.device_manager.is_exclusive_process_mode", return_value=True),
-    ):
-        DeviceManager.reset_instance()
-        yield DeviceManager.get_instance()
-        DeviceManager.reset_instance()
+    install_fake_gpus(monkeypatch, 1, exclusive=True)
+    DeviceManager.reset_instance()
+    yield DeviceManager.get_instance()
+    DeviceManager.reset_instance()
 
 
 @pytest.fixture(autouse=True)

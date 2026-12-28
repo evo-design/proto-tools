@@ -77,9 +77,11 @@ from typing import Any
 from uuid import uuid4
 
 from proto_tools.utils.device import (
+    forget_libcuda_inventory,
     is_exclusive_process_mode,
     number_of_visible_gpus,
     nvidia_smi_present,
+    resolve_device,
 )
 
 logger = logging.getLogger(__name__)
@@ -446,6 +448,7 @@ class DeviceManager:
             return gpu_devices
         for attempt in range(1, _GPU_DETECT_RETRIES + 1):
             time.sleep(_GPU_DETECT_INTERVAL_S)
+            forget_libcuda_inventory()
             gpu_devices = [d for d in self._get_available_devices() if self._is_gpu(d)]
             if gpu_devices:
                 logger.warning(
@@ -919,6 +922,7 @@ class DeviceManager:
         Raises:
             ValueError: If eviction_callback is None for a GPU allocation.
         """
+        device = resolve_device(device)
         with self._instance_lock:
             existing = self._check_existing_allocation(
                 instance_name,
@@ -1024,6 +1028,7 @@ class DeviceManager:
         RuntimeError
             If no GPUs exist in the system.
         """
+        device = resolve_device(device)
         self._validate_device(device)
 
         # Non-GPU devices: passthrough, no tracking
@@ -1129,11 +1134,11 @@ class DeviceManager:
                 allocation.last_used = time.time()
 
     def get_device_status(self) -> dict[str, Any]:
-        """Return current device allocation status with GPU memory information.
+        """Return current device allocation status.
 
         Returns:
             dict[str, Any]: Status dictionary with available_devices, allocations,
-                offload_strategy, allow_multiple_per_device, and gpu_memory.
+                offload_strategy, and allow_multiple_per_device.
         """
         with self._instance_lock:
             allocations_info = {}
@@ -1148,33 +1153,11 @@ class DeviceManager:
                     "allocation_type": alloc.allocation_type.value,
                 }
 
-            # Get GPU memory information
-            from proto_tools.utils.device import get_gpu_memory_info
-
-            raw_gpu_info = get_gpu_memory_info()
-
-            # Convert to GB and add device_id
-            gpu_memory = [
-                {
-                    "device_id": f"cuda:{gpu['index']}",
-                    "name": gpu["name"],
-                    "total_gb": round(gpu["total_bytes"] / 1e9, 1),  # type: ignore[operator]
-                    "used_gb": round(gpu["used_bytes"] / 1e9, 1),  # type: ignore[operator]
-                    "free_gb": round(gpu["free_bytes"] / 1e9, 1),  # type: ignore[operator]
-                    "utilization_percent": round(
-                        (gpu["used_bytes"] / gpu["total_bytes"] * 100) if gpu["total_bytes"] > 0 else 0,  # type: ignore[operator]
-                        1,
-                    ),
-                }
-                for gpu in raw_gpu_info
-            ]
-
             return {
                 "available_devices": self._get_available_devices(),
                 "allocations": allocations_info,
                 "offload_strategy": self._offload_strategy.value,
                 "allow_multiple_per_device": self._allow_multiple_per_device,
-                "gpu_memory": gpu_memory,
             }
 
     def get_gpu_memory_used(self, device: str) -> int:
@@ -1214,7 +1197,7 @@ class DeviceManager:
         - Uses nvidia-smi via get_gpu_memory_used_physical() from device.py
         - Automatically handles CUDA_VISIBLE_DEVICES mapping
         """
-        from proto_tools.utils.device import get_gpu_memory_used_physical
+        from proto_tools.utils.device import cuda_physical_indices, get_gpu_memory_used_physical
 
         # Only support CUDA devices
         if not self._is_gpu(device):
@@ -1226,22 +1209,11 @@ class DeviceManager:
         except (IndexError, ValueError):
             return 0
 
-        # Map logical to physical device ID
-        cuda_visible = os.environ.get("CUDA_VISIBLE_DEVICES")
-        if cuda_visible and cuda_visible.strip():
-            # CUDA_VISIBLE_DEVICES is set - map logical to physical
-            visible_devices = [d.strip() for d in cuda_visible.split(",")]
-            if logical_idx >= len(visible_devices):
-                return 0
-            try:
-                physical_idx = int(visible_devices[logical_idx])
-            except ValueError:
-                # CUDA_VISIBLE_DEVICES might contain UUIDs
-                return 0
-        else:
-            # No CUDA_VISIBLE_DEVICES - logical == physical
-            physical_idx = logical_idx
-
+        # Map logical to physical through CUDA_VISIBLE_DEVICES as the runtime reads it (indices or UUIDs)
+        physical = cuda_physical_indices()
+        physical_idx = physical[logical_idx] if logical_idx < len(physical) else None
+        if physical_idx is None:
+            return 0
         return get_gpu_memory_used_physical(physical_idx)
 
     def get_instance_memory_stats(self, instance_name: str) -> dict[str, Any]:
@@ -1325,6 +1297,7 @@ class DeviceManager:
         Returns:
             str | None: The resolved device string, or None if the instance is not allocated.
         """
+        target_device = resolve_device(target_device)
         self._validate_device(target_device)
 
         with self._instance_lock:

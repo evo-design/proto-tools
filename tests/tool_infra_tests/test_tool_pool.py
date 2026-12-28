@@ -23,6 +23,7 @@ from proto_tools.utils.tool_pool import (
     _pool_executing,
     lpt_schedule,
 )
+from tests._gpu_mocks import fake_gpus, install_fake_gpus
 from tests.tool_infra_tests.test_export_functionality import MockToolOutputBase
 
 # ── Fixtures ────────────────────────────────────────────────────────────────
@@ -228,34 +229,62 @@ def test_contextvar_nesting_raises_error():
 # ── gpus / cpus argument resolution ──────────────────────────────────────────
 
 
+@fake_gpus(4)
 def test_gpus_int_takes_first_n_visible():
     """gpus=N resolves to the first N visible GPU device strings."""
-    with patch("proto_tools.utils.tool_pool.number_of_visible_gpus", return_value=4):
-        pool = ToolPool(gpus=2, cpus=1)
-        assert pool._resolve_gpus() == ["cuda:0", "cuda:1"]
+    pool = ToolPool(gpus=2, cpus=1)
+    assert pool._resolve_gpus() == ["cuda:0", "cuda:1"]
 
 
-def test_gpus_int_zero_skips_detection():
+def test_gpus_int_zero_skips_detection(monkeypatch):
     """gpus=0 returns an empty list and never queries available GPUs."""
-    with patch("proto_tools.utils.tool_pool.number_of_visible_gpus") as mock_n:
-        pool = ToolPool(gpus=0, cpus=1)
-        assert pool._resolve_gpus() == []
-        mock_n.assert_not_called()
+    inventory = install_fake_gpus(monkeypatch, 4)
+    pool = ToolPool(gpus=0, cpus=1)
+    assert pool._resolve_gpus() == []
+    inventory.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("gpus", "listed", "resolved"),
+    [(1, ["gpu"], ["cuda"]), (2, ["gpu:1"], ["cuda:1"]), (1, ["cuda"], ["cuda"])],
+)
+def test_listed_gpus_resolve_to_this_machines_gpus(monkeypatch, gpus, listed, resolved):
+    """A gpu entry resolves to cuda against the visible GPUs."""
+    install_fake_gpus(monkeypatch, gpus)
+    assert ToolPool(gpus=listed, cpus=1)._resolve_gpus() == resolved
+
+
+@pytest.mark.parametrize(
+    ("gpus", "listed", "error", "match"),
+    [
+        (1, ["gpu:1"], ValueError, "names GPU 1, but only 1 are visible"),
+        (1, ["gpux2"], ValueError, "asks for 2 GPUs, but only 1 are visible"),
+        (0, ["gpu"], RuntimeError, "needs a GPU, but none is visible"),
+        (0, ["cuda"], RuntimeError, "lists 'cuda' but only 0 are visible"),
+        (1, ["cudax2"], RuntimeError, "lists 'cudax2' but only 1 are visible"),
+        (2, ["cpu"], ValueError, "lists 'cpu', which is not a GPU"),
+    ],
+)
+def test_listed_gpus_this_machine_cannot_give_are_refused(monkeypatch, gpus, listed, error, match):
+    """A listed GPU that is not there, more GPUs than are visible, or a non-GPU entry raises."""
+    install_fake_gpus(monkeypatch, gpus)
+    with pytest.raises(error, match=match):
+        ToolPool(gpus=listed, cpus=1)._resolve_gpus()
+
+
+@fake_gpus(2)
 def test_gpus_int_too_many_raises():
     """gpus=N where N > visible raises RuntimeError."""
-    with patch("proto_tools.utils.tool_pool.number_of_visible_gpus", return_value=2):
-        pool = ToolPool(gpus=4, cpus=1)
-        with pytest.raises(RuntimeError, match="requested gpus=4 but only 2 are visible"):
-            pool._resolve_gpus()
+    pool = ToolPool(gpus=4, cpus=1)
+    with pytest.raises(RuntimeError, match="requested gpus=4 but only 2 are visible"):
+        pool._resolve_gpus()
 
 
+@fake_gpus(3)
 def test_gpus_all_resolves_to_visible_set():
     """gpus='all' (default) returns every visible GPU."""
-    with patch("proto_tools.utils.tool_pool.number_of_visible_gpus", return_value=3):
-        pool = ToolPool(cpus=1)  # gpus defaults to "all"
-        assert pool._resolve_gpus() == ["cuda:0", "cuda:1", "cuda:2"]
+    pool = ToolPool(cpus=1)  # gpus defaults to "all"
+    assert pool._resolve_gpus() == ["cuda:0", "cuda:1", "cuda:2"]
 
 
 def test_gpus_negative_raises():
@@ -278,27 +307,25 @@ def test_cpus_default_capped_at_four():
         assert pool.cpus == 4
 
 
-def test_cpu_only_pool_enters_without_gpus():
+def test_cpu_only_pool_enters_without_gpus(monkeypatch):
     """gpus=0 enters cleanly on a 0-GPU host (no GPU validation runs)."""
-    with patch("proto_tools.utils.tool_pool.number_of_visible_gpus") as mock_n:
-        pool = ToolPool(gpus=0, cpus=4)
-        try:
-            pool.__enter__()
-            assert pool._gpu_devices == []
-            assert pool.cpus == 4
-            mock_n.assert_not_called()
-        finally:
-            pool.__exit__(None, None, None)
+    inventory = install_fake_gpus(monkeypatch, 0)
+    pool = ToolPool(gpus=0, cpus=4)
+    try:
+        pool.__enter__()
+        assert pool._gpu_devices == []
+        assert pool.cpus == 4
+        inventory.assert_not_called()
+    finally:
+        pool.__exit__(None, None, None)
 
 
+@fake_gpus(0)
 def test_no_parallelism_warning(caplog):
     """gpus=0 + cpus=1 logs a warning that the pool will short-circuit everything."""
     import logging
 
-    with (
-        patch("proto_tools.utils.tool_pool.number_of_visible_gpus", return_value=0),
-        caplog.at_level(logging.WARNING, logger="proto_tools.utils.tool_pool"),
-    ):
+    with caplog.at_level(logging.WARNING, logger="proto_tools.utils.tool_pool"):
         pool = ToolPool(gpus=0, cpus=1)
         try:
             pool.__enter__()
@@ -549,15 +576,14 @@ def test_dispatch_collects_warnings_and_errors(clean_registry):
     assert result.errors == ["err_d"]
 
 
+@fake_gpus(1)
 def test_dispatch_persistence_entered():
     """Pool still enters ToolInstance.persist()."""
     with patch("proto_tools.utils.tool_instance.ToolInstance.persist") as mock_persist:
         mock_ctx = MagicMock()
         mock_persist.return_value = mock_ctx
         pool = ToolPool(gpus=["cuda:0"])
-        # Patch GPU validation
-        with patch("proto_tools.utils.tool_pool.determine_visible_devices"):
-            pool.__enter__()
+        pool.__enter__()
         try:
             assert pool._persist_ctx is mock_ctx
             mock_ctx.__enter__.assert_called_once()

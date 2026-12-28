@@ -8,11 +8,12 @@ GPU is idle, so the only reliable signal is where its processes actually hold co
 
 from __future__ import annotations
 
-import os
 import subprocess
 import threading
 
 import psutil
+
+from proto_tools.utils.device import cuda_physical_indices
 
 _POLL_S = 1.0
 
@@ -30,9 +31,9 @@ def _gpu_index_by_bus_id() -> dict[str, int]:
 
 def physical_index(device: str) -> int:
     """The physical GPU index a parent-side ``cuda:N`` names, through the parent's CUDA_VISIBLE_DEVICES."""
-    logical = int(device.split(":")[1])
-    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
-    return int(visible.split(",")[logical]) if visible else logical
+    physical = cuda_physical_indices()[int(device.split(":")[1])]
+    assert physical is not None, f"{device} maps to a GPU nvidia-smi does not list"
+    return physical
 
 
 class GpuProcessWatcher:

@@ -61,6 +61,40 @@ def _parse_cuda_indices(device: str) -> list[int] | None:
     return indices
 
 
+def parse_cuda_visible_devices(raw: str | None) -> list[str] | None:
+    """Return the ``CUDA_VISIBLE_DEVICES`` entries the CUDA runtime honours, checking only their form.
+
+    A copy of ``proto_tools.utils.device.parse_cuda_visible_devices`` without the nvidia-smi checks
+    (tool workers cannot import proto_tools; a parity test keeps the two in step). The runtime reads
+    left to right, trims each entry, and stops at the first one that is empty, malformed, or switches
+    between index and UUID form; a GPU named twice makes it refuse the whole list.
+
+    Args:
+        raw (str | None): The variable's value, or None when it is unset.
+
+    Returns:
+        list[str] | None: None when unset; otherwise the honoured entries, possibly empty.
+    """
+    if raw is None:
+        return None
+    honoured: list[str] = []
+    for entry in (part.strip() for part in raw.split(",")):
+        if not entry.isascii():  # str.isdigit accepts digits such as "²", which CUDA does not
+            break
+        if honoured and entry.isdigit() != honoured[0].isdigit():
+            break
+        if entry.isdigit():
+            name = str(int(entry))
+        elif entry.startswith(("GPU-", "MIG-")):
+            name = entry
+        else:
+            break
+        if name in honoured:
+            return []
+        honoured.append(name)
+    return honoured
+
+
 def _apply_jax_subprocess_env(env: dict[str, str]) -> dict[str, str]:
     """Apply JAX environment settings based on subprocess GPU visibility.
 
@@ -76,8 +110,7 @@ def _apply_jax_subprocess_env(env: dict[str, str]) -> dict[str, str]:
     - If CUDA_VISIBLE_DEVICES is empty (CPU-only): set JAX_PLATFORMS=cpu to
       prevent JAX from probing for GPUs.
     """
-    cvd = env.get("CUDA_VISIBLE_DEVICES", "")
-    if cvd and cvd.strip():
+    if parse_cuda_visible_devices(env.get("CUDA_VISIBLE_DEVICES", "")):
         # Subprocess has GPU access; allow JAX preallocation (ephemeral process)
         env.pop("XLA_PYTHON_CLIENT_PREALLOCATE", None)
         env.pop("XLA_PYTHON_CLIENT_ALLOCATOR", None)
@@ -140,21 +173,19 @@ def get_subprocess_device_env(device: str) -> dict[str, str]:
         raise ValueError(f"get_subprocess_device_env: unrecognized device {device!r}; expected 'cpu' or 'cuda[:N]'")
 
     # Get parent's CUDA_VISIBLE_DEVICES to map logical → physical indices
-    parent_visible = os.environ.get("CUDA_VISIBLE_DEVICES", "")
+    parent_visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    parent_devices = parse_cuda_visible_devices(parent_visible)
 
-    if not parent_visible or not parent_visible.strip():
+    if parent_devices is None:
         # No parent CUDA_VISIBLE_DEVICES; use the logical indices directly.
         env["CUDA_VISIBLE_DEVICES"] = ",".join(str(idx) for idx in indices)
         return _apply_jax_subprocess_env(env)
-
-    # Parent has CUDA_VISIBLE_DEVICES; map logical to physical
-    parent_devices = [d.strip() for d in parent_visible.split(",")]
 
     for idx in indices:
         if idx >= len(parent_devices):
             raise RuntimeError(
                 f"get_subprocess_device_env: device index {idx} out of range "
-                f"(parent CUDA_VISIBLE_DEVICES={parent_visible!r}, len={len(parent_devices)})"
+                f"(parent CUDA_VISIBLE_DEVICES={parent_visible!r} honours {parent_devices})"
             )
 
     physical_devices = [parent_devices[idx] for idx in indices]

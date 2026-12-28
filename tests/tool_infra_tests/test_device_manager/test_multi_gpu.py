@@ -4,22 +4,11 @@ Tests for multi-GPU allocation.
 """
 
 import time
-from unittest.mock import patch
 
 import pytest
 
 from proto_tools.utils.device_manager import DeviceManager, OffloadStrategy
-
-
-@pytest.fixture(autouse=True)
-def _mock_exclusive_process():
-    """Disable Exclusive_Process auto-escalation so tests control the strategy."""
-    with patch(
-        "proto_tools.utils.device_manager.is_exclusive_process_mode",
-        return_value=False,
-    ):
-        yield
-
+from tests._gpu_mocks import fake_gpus
 
 # ── Auto allocation ─────────────────────────────────────────────────────
 
@@ -36,24 +25,21 @@ def test_allocate_2_gpus_auto(device_manager, mock_callback):
     ], "Should store both device IDs"
 
 
+@fake_gpus(3)
 def test_allocate_3_gpus_auto(mock_callback):
     """Test auto-allocating 3 GPUs (cudax3) with mocked 3 GPUs."""
     DeviceManager.reset_instance()
 
-    with patch(
-        "proto_tools.utils.device_manager.number_of_visible_gpus",
-        return_value=3,
-    ):
-        dm = DeviceManager.get_instance()
+    dm = DeviceManager.get_instance()
 
-        devices = dm.request_device("tool1", "instance1", device="cudax3", eviction_callback=mock_callback)
+    devices = dm.request_device("tool1", "instance1", device="cudax3", eviction_callback=mock_callback)
 
-        assert devices == "cuda:0,cuda:1,cuda:2"
-        assert dm._allocations["instance1"].device_ids == [
-            "cuda:0",
-            "cuda:1",
-            "cuda:2",
-        ]
+    assert devices == "cuda:0,cuda:1,cuda:2"
+    assert dm._allocations["instance1"].device_ids == [
+        "cuda:0",
+        "cuda:1",
+        "cuda:2",
+    ]
 
     DeviceManager.reset_instance()
 
@@ -61,31 +47,28 @@ def test_allocate_3_gpus_auto(mock_callback):
 # ── Explicit allocation ─────────────────────────────────────────────────
 
 
+@fake_gpus(3)
 def test_allocate_2_gpus_explicit_shorthand():
     """Test explicit 2-GPU allocation with shorthand (cuda:0,2) with 3 visible GPUs."""
     DeviceManager.reset_instance()
 
-    with patch(
-        "proto_tools.utils.device_manager.number_of_visible_gpus",
-        return_value=3,
-    ):
-        dm = DeviceManager.get_instance()
+    dm = DeviceManager.get_instance()
 
-        def mock_callback(action):
-            return None
+    def mock_callback(action):
+        return None
 
-        devices = dm.request_device(
-            "tool1",
-            "instance1",
-            device="cuda:0,2",
-            eviction_callback=mock_callback,
-        )
+    devices = dm.request_device(
+        "tool1",
+        "instance1",
+        device="cuda:0,2",
+        eviction_callback=mock_callback,
+    )
 
-        assert devices == "cuda:0,cuda:2", "Should allocate cuda:0 and cuda:2"
-        assert dm._allocations["instance1"].device_ids == [
-            "cuda:0",
-            "cuda:2",
-        ], "Should store both device IDs"
+    assert devices == "cuda:0,cuda:2", "Should allocate cuda:0 and cuda:2"
+    assert dm._allocations["instance1"].device_ids == [
+        "cuda:0",
+        "cuda:2",
+    ], "Should store both device IDs"
 
     DeviceManager.reset_instance()
 
@@ -121,54 +104,51 @@ def test_multi_gpu_lru_eviction(device_manager, mock_callback):
     assert calls1 == ["cpu"], "Multi-GPU eviction should call the callback once even though 2 GPUs were freed"
 
 
+@fake_gpus(3)
 def test_lru_eviction_multi_gpu_request():
     """Test LRU eviction when requesting 2 GPUs with 3 single-GPU allocations (mocked 3 GPUs)."""
     DeviceManager.reset_instance()
 
-    with patch(
-        "proto_tools.utils.device_manager.number_of_visible_gpus",
-        return_value=3,
-    ):
-        dm = DeviceManager.get_instance()
-        dm.configure(offload_strategy=OffloadStrategy.CPU)
+    dm = DeviceManager.get_instance()
+    dm.configure(offload_strategy=OffloadStrategy.CPU)
 
-        calls1, calls2, calls3 = [], [], []
+    calls1, calls2, calls3 = [], [], []
 
-        def cb1(action):
-            return calls1.append(action)
+    def cb1(action):
+        return calls1.append(action)
 
-        def cb2(action):
-            return calls2.append(action)
+    def cb2(action):
+        return calls2.append(action)
 
-        def cb3(action):
-            return calls3.append(action)
+    def cb3(action):
+        return calls3.append(action)
 
-        dm.request_device("tool1", "instance1", device="cuda:0", eviction_callback=cb1)
-        time.sleep(0.01)
-        dm.request_device("tool2", "instance2", device="cuda:1", eviction_callback=cb2)
-        time.sleep(0.01)
-        dm.request_device("tool3", "instance3", device="cuda:2", eviction_callback=cb3)
+    dm.request_device("tool1", "instance1", device="cuda:0", eviction_callback=cb1)
+    time.sleep(0.01)
+    dm.request_device("tool2", "instance2", device="cuda:1", eviction_callback=cb2)
+    time.sleep(0.01)
+    dm.request_device("tool3", "instance3", device="cuda:2", eviction_callback=cb3)
 
-        assert dm._allocations["instance1"].device_ids == ["cuda:0"]
-        assert dm._allocations["instance2"].device_ids == ["cuda:1"]
-        assert dm._allocations["instance3"].device_ids == ["cuda:2"]
+    assert dm._allocations["instance1"].device_ids == ["cuda:0"]
+    assert dm._allocations["instance2"].device_ids == ["cuda:1"]
+    assert dm._allocations["instance3"].device_ids == ["cuda:2"]
 
-        def cb4(action):
-            return None
+    def cb4(action):
+        return None
 
-        dm.request_device("tool4", "instance4", device="cudax2", eviction_callback=cb4)
+    dm.request_device("tool4", "instance4", device="cudax2", eviction_callback=cb4)
 
-        assert dm._allocations["instance1"].device_ids == ["cpu"], "instance1 should be evicted to CPU"
-        assert dm._allocations["instance2"].device_ids == ["cpu"], "instance2 should be evicted to CPU"
-        assert dm._allocations["instance3"].device_ids == ["cuda:2"], "instance3 should still be on cuda:2"
-        assert dm._allocations["instance4"].device_ids == [
-            "cuda:0",
-            "cuda:1",
-        ], "instance4 should get cuda:0 and cuda:1"
+    assert dm._allocations["instance1"].device_ids == ["cpu"], "instance1 should be evicted to CPU"
+    assert dm._allocations["instance2"].device_ids == ["cpu"], "instance2 should be evicted to CPU"
+    assert dm._allocations["instance3"].device_ids == ["cuda:2"], "instance3 should still be on cuda:2"
+    assert dm._allocations["instance4"].device_ids == [
+        "cuda:0",
+        "cuda:1",
+    ], "instance4 should get cuda:0 and cuda:1"
 
-        assert len(calls1) == 1, "instance1 callback should be called"
-        assert len(calls2) == 1, "instance2 callback should be called"
-        assert len(calls3) == 0, "instance3 callback should not be called"
+    assert len(calls1) == 1, "instance1 callback should be called"
+    assert len(calls2) == 1, "instance2 callback should be called"
+    assert len(calls3) == 0, "instance3 callback should not be called"
 
     DeviceManager.reset_instance()
 
@@ -176,27 +156,24 @@ def test_lru_eviction_multi_gpu_request():
 # ── Multi-GPU move and release ──────────────────────────────────────────
 
 
+@fake_gpus(4)
 def test_multi_gpu_move():
     """Test moving a multi-GPU allocation to different devices with mocked 4 GPUs."""
     DeviceManager.reset_instance()
 
-    with patch(
-        "proto_tools.utils.device_manager.number_of_visible_gpus",
-        return_value=4,
-    ):
-        dm = DeviceManager.get_instance()
+    dm = DeviceManager.get_instance()
 
-        def cb(action):
-            return None
+    def cb(action):
+        return None
 
-        dm.request_device("tool1", "instance1", device="cuda:0,1", eviction_callback=cb)
+    dm.request_device("tool1", "instance1", device="cuda:0,1", eviction_callback=cb)
 
-        def move_cb(dev):
-            return {"success": True}
+    def move_cb(dev):
+        return {"success": True}
 
-        dm.move_to_device("instance1", "cuda:2,3", move_cb)
+    dm.move_to_device("instance1", "cuda:2,3", move_cb)
 
-        assert dm._allocations["instance1"].device_ids == ["cuda:2", "cuda:3"]
+    assert dm._allocations["instance1"].device_ids == ["cuda:2", "cuda:3"]
 
     DeviceManager.reset_instance()
 
@@ -217,26 +194,23 @@ def test_multi_gpu_release(device_manager, mock_callback):
 # ── Mixed single and multi-GPU ──────────────────────────────────────────
 
 
+@fake_gpus(3)
 def test_mixed_single_and_multi_gpu():
     """Test mixing single-GPU and multi-GPU allocations with mocked 3 GPUs."""
     DeviceManager.reset_instance()
 
-    with patch(
-        "proto_tools.utils.device_manager.number_of_visible_gpus",
-        return_value=3,
-    ):
-        dm = DeviceManager.get_instance()
+    dm = DeviceManager.get_instance()
 
-        def cb(action):
-            return None
+    def cb(action):
+        return None
 
-        result1 = dm.request_device("tool1", "instance1", device="cuda", eviction_callback=cb)
-        assert result1 == "cuda:0"
+    result1 = dm.request_device("tool1", "instance1", device="cuda", eviction_callback=cb)
+    assert result1 == "cuda:0"
 
-        result2 = dm.request_device("tool2", "instance2", device="cudax2", eviction_callback=cb)
-        assert result2 == "cuda:1,cuda:2"
+    result2 = dm.request_device("tool2", "instance2", device="cudax2", eviction_callback=cb)
+    assert result2 == "cuda:1,cuda:2"
 
-        assert dm._allocations["instance1"].device_ids == ["cuda:0"]
-        assert dm._allocations["instance2"].device_ids == ["cuda:1", "cuda:2"]
+    assert dm._allocations["instance1"].device_ids == ["cuda:0"]
+    assert dm._allocations["instance2"].device_ids == ["cuda:1", "cuda:2"]
 
     DeviceManager.reset_instance()

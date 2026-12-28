@@ -578,6 +578,9 @@ def _build_subprocess_env(
         path_parts.append(str(foundation_bin))
     env["PATH"] = ":".join(path_parts)
 
+    # The CUDA runtime numbers GPUs (and reads CUDA_VISIBLE_DEVICES) in nvidia-smi's PCI order, not fastest first.
+    env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+
     # CUDA_VISIBLE_DEVICES: pinned workers see only their physical GPU(s) as local cuda:0..N-1; else pass parent's through.
     if pin_visible_devices:
         from proto_tools.utils.device import determine_visible_devices

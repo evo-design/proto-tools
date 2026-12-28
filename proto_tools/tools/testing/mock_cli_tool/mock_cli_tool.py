@@ -48,6 +48,10 @@ class MockCLIToolConfig(GPUToolConfig):
         scale_factor (float): Scale factor applied to input data.
     """
 
+    def cpu_warning(self) -> str | None:
+        """A mock tool runs anywhere, so tests stay quiet."""
+        return None
+
     scale_factor: float = ConfigField(
         default=2.0,
         title="Scale Factor",

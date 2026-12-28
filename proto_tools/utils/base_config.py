@@ -37,7 +37,7 @@ from proto_tools.backends import (
     get_backend,
     platform_key,
 )
-from proto_tools.utils.device import RemoteDevice, is_remote_device, parse_device_string
+from proto_tools.utils.device import GPU_KINDS, RemoteDevice, is_remote_device, parse_device_string, resolve_device
 from proto_tools.utils.file_inputs import coerce_path_field, coerce_path_values
 from proto_tools.utils.tool_io import (
     BaseToolInput,
@@ -50,6 +50,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT = 3600  # seconds (generous default; heavy GPU tools need headroom under load)
 RANDOM_SEED_UPPER_BOUND = 2**31
+
 
 # Set by an environment that hosts tools rather than running on a user's own machine. Read rather
 # than sniffed from any one provider, so proto-tools stays unaware of which it is running on.
@@ -403,7 +404,7 @@ class BaseConfig(BaseModel):
     device: str = ConfigField(
         title="Device",
         default="cpu",
-        description="Device to run the tool on (e.g., 'cpu', 'cuda', 'cuda:0', 'modal')",
+        description="Device to run the tool on (e.g., 'cpu', 'gpu', 'gpu:0', 'cuda', 'modal')",
         include_in_key=False,
     )
 
@@ -454,7 +455,7 @@ class BaseConfig(BaseModel):
                     f"{cls.__name__}: IncompatibleCombination({combination.backend!r}) names no field {unknown}"
                 )
 
-    def backend_devices(self, backend: str) -> frozenset[str]:
+    def backend_supported_devices(self, backend: str) -> frozenset[str]:
         """Return the device kinds this tool runs on with ``backend``.
 
         Defaults to everything the backend runs on. Override to narrow it where this tool's
@@ -466,7 +467,7 @@ class BaseConfig(BaseModel):
         Returns:
             frozenset[str]: Device kinds, e.g. ``{"cpu", "cuda"}``.
         """
-        return get_backend(backend).devices
+        return get_backend(backend).supported_devices
 
     def _settings_conflict(self, backend: str, device: str) -> tuple[dict[str, Any], str | None] | None:
         """Return the settings the first marker or combination refusing ``backend`` on ``device`` names.
@@ -474,7 +475,10 @@ class BaseConfig(BaseModel):
         Returns the refused field values with the device kind of a build-specific key, or None.
         """
         kind = parse_device_string(device).kind
-        keys: dict[str, str | None] = {backend: None, f"{backend}:{kind}": kind}
+        keys: dict[str, str | None] = {backend: None}
+        # An unresolved "gpu" names no build yet; resolve_execution checks the resolved kind's keys
+        if kind != "gpu":
+            keys[f"{backend}:{kind}"] = kind
         for name, info in type(self).model_fields.items():
             marker = _extra_dict(info).get("backend_incompatible_values", {})
             for key, build in keys.items():
@@ -536,11 +540,13 @@ class BaseConfig(BaseModel):
 
     def _device_refusal(self, backend: str, device: str) -> IncompatibleDeviceError | None:
         """Return why ``backend`` does not run on ``device``'s kind for this tool, or None."""
-        kinds = self.backend_devices(backend)
+        kinds = self.backend_supported_devices(backend)
         kind = parse_device_string(device).kind
-        if kind in kinds:
+        # "gpu" is a request for any GPU kind, so a backend on at least one satisfies it
+        if kind in kinds or (kind == "gpu" and kinds & set(GPU_KINDS)):
             return None
-        reason = f"backend {backend!r} runs on {', '.join(sorted(kinds))}, not {kind}"
+        wanted = "a GPU" if kind == "gpu" else kind
+        reason = f"backend {backend!r} runs on {', '.join(sorted(kinds))}, not {wanted}"
         return IncompatibleDeviceError(type(self).tool_key, backend, reason, device=device)
 
     def resolve_execution(self, device: str) -> tuple[str, str]:
@@ -552,14 +558,20 @@ class BaseConfig(BaseModel):
         ``reference``. The first candidate this config supports, that runs on the device's kind and
         whose hardware check passes, wins.
 
+        A local ``gpu`` request is resolved first to this machine's GPUs (see
+        :func:`~proto_tools.utils.device.resolve_device`), so the backend checks and build-specific
+        markers see the concrete kind. ``gpu`` never resolves to ``cpu``; with no GPU visible it raises.
+
         Args:
-            device (str): The call's device, e.g. ``"cuda:0"`` or ``"modal"``.
+            device (str): The call's device, e.g. ``"gpu"``, ``"cuda:0"`` or ``"modal"``.
 
         Returns:
             tuple[str, str]: The backend and the device to run on.
 
         Raises:
-            ValueError: If ``PROTO_BACKEND`` names no registered backend.
+            ValueError: If ``PROTO_BACKEND`` names no registered backend, or ``gpu:N`` names a GPU
+                past the visible count.
+            RuntimeError: If a ``gpu`` form is requested and no GPU is visible.
             BackendUnavailableError: If the explicit backend cannot run the call (a subclass names
                 why), or :class:`NoCompatibleBackendError` if no candidate can.
         """
@@ -581,10 +593,11 @@ class BaseConfig(BaseModel):
             here = platform_key()
             candidates += [name for name in self.available_backends if here in get_backend(name).preferred_on]
             candidates.append(REFERENCE)
+        target = resolve_device(device)
         refusals: dict[str, BackendUnavailableError] = {}
         for name in dict.fromkeys(candidates):
-            if (refusal := self._backend_refusal(name, device)) is None:
-                return name, device
+            if (refusal := self._backend_refusal(name, target)) is None:
+                return name, target
             if self.backend is not None:
                 raise refusal
             logger.debug("Not resolving to backend %r: %s", name, refusal.reason)
@@ -621,8 +634,8 @@ class BaseConfig(BaseModel):
 
         Default is derived from ``self.device`` via :func:`parse_device_string`:
             - ``"cpu"`` → 0 (no GPUs needed)
-            - ``"cuda"`` / ``"cuda:N"`` → 1
-            - ``"cudaxN"`` / ``"cuda:0,cuda:1"`` → N
+            - ``"gpu"`` / ``"cuda"`` / ``"gpu:N"`` → 1
+            - ``"gpuxN"`` / ``"cudaxN"`` / ``"gpu:0,1"`` → N
             - ``"modal"`` → 1 (remote dispatch happens before pool partitioning)
 
         Override in subclasses when GPU need is decoupled from the device
@@ -811,40 +824,69 @@ class BaseConfig(BaseModel):
 class GPUToolConfig(BaseConfig):
     """Config of a tool that uses a GPU.
 
-    Every ``@tool(uses_gpu=True)`` config inherits this. It defaults ``device`` to a GPU and
-    refuses, at construction, an explicit device of a kind no backend of the tool runs on (see
-    :meth:`BaseConfig.backend_devices`), so an incompatible call fails before it reaches dispatch.
+    Every ``@tool(uses_gpu=True)`` config inherits this. It defaults ``device`` to ``"gpu"``, which
+    each call resolves to this machine's GPU; ``gpu`` itself never resolves to ``cpu``. At
+    construction it refuses an explicit device of a kind no backend of the tool runs on (see
+    :meth:`BaseConfig.backend_supported_devices`), without probing the GPUs, so a config builds on
+    any machine. The machine that runs the call checks its GPUs: an explicitly set ``gpu`` form
+    with no GPU visible fails there, and a call left on the default falls back to cpu.
+    :meth:`cpu_warning` decides how loudly a cpu run is reported.
 
     Attributes:
-        device (str): Device to run the tool on. Defaults to ``"cuda"``.
+        device (str): Device to run the tool on. Defaults to ``"gpu"``.
     """
 
     device: str = ConfigField(
         title="Device",
-        default="cuda",
-        description="Device to run the tool on (e.g., 'cuda', 'cuda:0', 'cudax2', 'cpu', 'modal')",
+        default="gpu",
+        description="Device to run the tool on (e.g., 'gpu', 'gpu:0', 'gpux2', 'cuda', 'cpu', 'modal')",
         include_in_key=False,
     )
 
+    def cpu_warning(self) -> str | None:
+        """Return the warning logged when a call with this config runs on cpu, or None for none.
+
+        A GPU tool runs on cpu when ``device="cpu"`` is asked for, or when the default device finds
+        no GPU, but most are slow there. None also makes that fallback an info log, not a warning.
+        Override for a model that runs well on cpu (return None), or to name a better option, such
+        as a smaller checkpoint, from this config's settings.
+
+        Returns:
+            str | None: The advice, or None when cpu is a reasonable place to run.
+        """
+        return "a GPU is recommended; use device='gpu' or 'modal'"
+
     @model_validator(mode="after")
     def _validate_device_kind(self) -> "GPUToolConfig":
-        """Refuse a device of a kind the chosen backend, or every backend, does not run on."""
+        """Run :meth:`check_device_kind` at construction."""
+        self.check_device_kind()
+        return self
+
+    def check_device_kind(self) -> None:
+        """Refuse a device no backend can use. This never probes the machine's GPUs.
+
+        Override to skip the check where this config ignores the device.
+
+        Raises:
+            BackendUnavailableError: When no candidate backend runs on the device's kind.
+        """
         if is_remote_device(self.device):
-            return self
+            return
         if self.backend is not None:
             if self.backend in self.available_backends and (refusal := self._device_refusal(self.backend, self.device)):
                 raise refusal
-            return self
-        refusals: dict[str, BackendUnavailableError] = {
-            name: refusal for name in self.available_backends if (refusal := self._device_refusal(name, self.device))
-        }
-        if len(refusals) == len(self.available_backends):
-            raise (
-                next(iter(refusals.values()))
-                if len(refusals) == 1
-                else NoCompatibleBackendError(type(self).tool_key, refusals)
-            )
-        return self
+        else:
+            refusals: dict[str, BackendUnavailableError] = {
+                name: refusal
+                for name in self.available_backends
+                if (refusal := self._device_refusal(name, self.device))
+            }
+            if len(refusals) == len(self.available_backends):
+                raise (
+                    next(iter(refusals.values()))
+                    if len(refusals) == 1
+                    else NoCompatibleBackendError(type(self).tool_key, refusals)
+                )
 
 
 def _cache_exclude_map(model: BaseModel, _visited: set[int] | None = None) -> dict[str, Any]:

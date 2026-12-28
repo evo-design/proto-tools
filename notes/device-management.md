@@ -23,19 +23,26 @@ workers restart the next time they are used.
 `DeviceSpec`. You can request a device in two ways.
 
 - **General**. Name a class and let DeviceManager choose the physical device,
-  such as `"cpu"`, `"cuda"` (one GPU), or `"cudax2"` / `"cudax3"` / … (N GPUs). This form is
+  such as `"cpu"`, `"gpu"` (one GPU), or `"gpux2"` / `"gpux3"` / … (N GPUs). This form is
   preferred because it needs no knowledge of which GPUs are free and triggers eviction
   automatically when they are not.
-- **Specific**. Name exact devices, such as `"cuda:0"`, `"cuda:0,1"` or
+- **Specific**. Name exact devices, such as `"gpu:0"`, `"gpu:0,1"`, `"cuda:0"` or
   `"cuda:0,cuda:1"`. DeviceManager honors the request and evicts whatever
   occupies the slot if it is taken.
 
-Which device kinds a tool accepts depends on its backend; a GPU tool's config inherits
-`GPUToolConfig`, which defaults to `"cuda"` and refuses a kind no backend of the tool runs on. See
-`backends.md`.
+A GPU tool's config inherits `GPUToolConfig`, which defaults to `"gpu"`. See `backends.md` for how
+it resolves and when a GPU tool runs on cpu.
 
-Device indices are **logical**. They refer to the GPUs visible after
-`CUDA_VISIBLE_DEVICES` filtering, not physical bus IDs.
+Device indices are **virtual**: `cuda:N` is the N-th GPU `CUDA_VISIBLE_DEVICES` leaves visible,
+read as the CUDA driver reads it. A pinned worker sees only its GPUs, renumbered from `cuda:0`. An
+unpinned worker inherits the parent's `CUDA_VISIBLE_DEVICES`, so a PyTorch model can move between
+GPUs with `.to(device)` without a restart. The GPUs come from nvidia-smi, or from the CUDA driver
+where nvidia-smi is not installed. Tool environments then read the driver version from the kernel
+module, so they still get a CUDA build of torch and JAX.
+
+The memory display helpers (`get_gpu_memory_info`, `get_gpu_process_memory`,
+`display_gpu_memory_usage`) are the exception: they show every GPU on the machine by its nvidia-smi
+index, so the display matches nvidia-smi. Allocation never reads them.
 
 <img src="../guides/assets/device-management/general-specific.svg" alt="A general request lands on any free managed GPU, while a specific request pins to the named device." width="560">
 
@@ -61,9 +68,9 @@ To reuse a worker, pass the same instance (`instance=`, or its cache key) rather
 than creating another.
 
 `get_device_status()` reports the current placement, including `available_devices`,
-`allocations` (name → device, ages, type), `offload_strategy`,
-`allow_multiple_per_device`, and per-GPU `gpu_memory` (used/free/total GB), so you can
-inspect placement without reading internal state.
+`allocations` (name → device, ages, type), `offload_strategy`, and
+`allow_multiple_per_device`, so you can inspect placement without reading internal state.
+For memory per GPU, use the memory display helpers above.
 
 ```python
 DeviceManager.get_instance().get_device_status()["allocations"]

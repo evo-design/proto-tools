@@ -205,6 +205,10 @@ class IgLMGenerationConfig(GPUToolConfig):
         kwargs.setdefault("model_checkpoint", "IgLM-S")
         return cast("IgLMGenerationConfig", super().minimal(**kwargs))
 
+    def cpu_warning(self) -> str | None:
+        """IgLM checkpoints are small enough to run on cpu."""
+        return None
+
 
 # ============================================================================
 # Generation output

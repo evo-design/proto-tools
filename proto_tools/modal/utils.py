@@ -59,7 +59,7 @@ def ensure_gpu_ready(toolkit: str, *, timeout_s: float = _GPU_READY_TIMEOUT_S) -
             devices, or no GPU within ``timeout_s`` — a GPU-less or misconfigured
             container, surfaced loudly at startup.
     """
-    from proto_tools.utils.device import number_of_visible_gpus, nvidia_smi_present
+    from proto_tools.utils.device import number_of_visible_gpus, nvidia_smi_present, parse_cuda_visible_devices
 
     visible: int = number_of_visible_gpus()
     if visible > 0:
@@ -71,14 +71,12 @@ def ensure_gpu_ready(toolkit: str, *, timeout_s: float = _GPU_READY_TIMEOUT_S) -
             f"(CUDA_VISIBLE_DEVICES={cvd}); set device='cpu' to run on CPU"
         )
 
-    # A CUDA_VISIBLE_DEVICES that lists no usable indices ("", "   ", "," or ",,")
-    # makes number_of_visible_gpus() report 0 *permanently* without ever consulting
-    # nvidia-smi, so polling could never recover — that's a deliberate "no GPU"
-    # signal, not the cold-start race (which shows CVD unset or valid indices). The
-    # check mirrors proto-tools' own emptiness test (drop blank comma entries) so it
-    # tracks that permanent-0 state exactly; fail fast instead of burning the timeout.
+    # A CUDA_VISIBLE_DEVICES whose form hides every GPU ("", "   ", ",0", "x,0" or a repeated
+    # entry) keeps number_of_visible_gpus() at 0 whatever nvidia-smi later reports, so polling
+    # cannot recover; fail fast instead of burning the timeout. Only the form is checked, since
+    # nvidia-smi may not list the GPUs yet.
     cvd_raw = os.environ.get("CUDA_VISIBLE_DEVICES")
-    if cvd_raw is not None and not [d for d in cvd_raw.split(",") if d.strip()]:
+    if parse_cuda_visible_devices(cvd_raw) == []:
         raise RuntimeError(
             f"{toolkit}: CUDA_VISIBLE_DEVICES={cvd_raw!r} lists no usable devices — no GPU "
             f"can become visible, so the readiness poll cannot recover; set device='cpu' to run on CPU"

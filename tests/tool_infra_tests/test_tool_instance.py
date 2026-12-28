@@ -357,7 +357,10 @@ def test_oneshot_injects_tool_env_path():
     fake_proc.stderr.__iter__ = lambda self: iter([])
     fake_proc.wait.return_value = 0  # success; output.json read will fail and we suppress
 
-    with patch("proto_tools.utils.tool_instance.subprocess.Popen", return_value=fake_proc) as mock_popen:
+    with (
+        patch("proto_tools.utils.device._cuda_inventory", return_value=None),  # keep the GPU query off the mock
+        patch("proto_tools.utils.tool_instance.subprocess.Popen", return_value=fake_proc) as mock_popen,
+    ):
         # Will fail on output read, but we only care about the env arg
         with contextlib.suppress(Exception):
             inst._run_oneshot(
@@ -1145,6 +1148,7 @@ def test_oneshot_timeout_raises():
     fake_proc.wait.side_effect = _never_exits
 
     with (
+        patch("proto_tools.utils.device._cuda_inventory", return_value=None),  # keep the GPU query off the mock
         patch("proto_tools.utils.tool_instance.subprocess.Popen", return_value=fake_proc),
         patch("proto_tools.utils.tool_instance.os.killpg") as mock_killpg,
         pytest.raises(TimeoutError, match="timed out after 1s"),

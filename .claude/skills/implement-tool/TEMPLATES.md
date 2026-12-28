@@ -71,7 +71,7 @@ class {ToolName}Input(BaseToolInput):
 class {ToolName}Config(GPUToolConfig):  # BaseConfig for CPU tools
     """Configuration object for {ToolName}.
 
-    GPU tools (uses_gpu=True) inherit GPUToolConfig, which defaults device to "cuda";
+    GPU tools (uses_gpu=True) inherit GPUToolConfig, which defaults device to "gpu";
     registration refuses a GPU tool on any other base. CPU tools inherit BaseConfig
     (device "cpu"). Do not redeclare device to restate either default.
 
@@ -224,7 +224,7 @@ def example_input():
     config_class={ToolName}Config,
     output_class={ToolName}Output,
     description="One-line description of what this tool does",
-    uses_gpu=False,  # Set True for GPU/AI model tools (MUST also override device="cuda" in Config)
+    uses_gpu=False,  # Set True for GPU/AI model tools (MUST also inherit GPUToolConfig in Config)
     device_count="1",  # Optional: Device count requirement ("1", "1-2", ">=1", "<=2"). Defaults to "1"
     example_input=example_input,  # Factory returning minimal valid input for parametrized tests
     # cacheable=True,  # Optional: enable wrapper cache
@@ -319,7 +319,7 @@ def test_export_csv(tmp_path):
 def test_gpu_execution():
     """GPU dispatch test — auto-skipped if no GPU is visible."""
     inputs = {ToolName}Input(sequences=["ATGCGT"])
-    config = {ToolName}Config(device="cuda")
+    config = {ToolName}Config(device="gpu")
     result = run_{tool_key_snake}(inputs, config)
     assert result.success
 ```

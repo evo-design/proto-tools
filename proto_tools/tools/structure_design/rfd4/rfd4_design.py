@@ -907,7 +907,7 @@ class RFD4CommonConfig(GPUToolConfig):
     )
     device: str = ConfigField(
         title="Device",
-        default="cuda",
+        default="gpu",
         description="Device to run the model on; RFD4 requires a GPU",
         include_in_key=False,
     )

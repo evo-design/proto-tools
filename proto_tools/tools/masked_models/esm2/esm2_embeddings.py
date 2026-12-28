@@ -8,6 +8,7 @@ from typing import Any, Literal, cast
 
 from pydantic import field_validator
 
+from proto_tools.tools.masked_models.esm2.cpu_warning import esm2_cpu_warning
 from proto_tools.tools.masked_models.shared_data_models import (
     MaskedModelEmbeddingsConfig,
     MaskedModelEmbeddingsOutput,
@@ -126,6 +127,10 @@ class ESM2EmbeddingsConfig(MaskedModelEmbeddingsConfig):
         """Smallest checkpoint, so smoke and device tests load the model in seconds."""
         kwargs.setdefault("model_checkpoint", "esm2_t6_8M_UR50D")
         return cast("ESM2EmbeddingsConfig", super().minimal(**kwargs))
+
+    def cpu_warning(self) -> str | None:
+        """Advise a smaller checkpoint or a GPU, or nothing for a checkpoint small enough for cpu."""
+        return esm2_cpu_warning(self.model_checkpoint)
 
 
 # Output:

@@ -16,6 +16,7 @@ Supports the same CLI options and markers as the main proto-language tests:
 
 import functools
 import hashlib
+import importlib
 import json
 import logging
 import os
@@ -1022,6 +1023,11 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "uses_gpu: mark test as requiring GPU")
     config.addinivalue_line(
         "markers",
+        "fake_gpus(cuda, *, nvidia_smi, cuda_visible_devices, exclusive): run on a fake machine with this many "
+        "NVIDIA GPUs (tests/_gpu_mocks.install_fake_gpus); unlike uses_gpu, it needs no GPU",
+    )
+    config.addinivalue_line(
+        "markers",
         "uses_env: test builds or runs a tool env; runs by default, skipped with --no-envs. "
         "Applied automatically to uses_gpu tests",
     )
@@ -1101,6 +1107,75 @@ def pytest_runtest_logreport(report):
             if report.longrepr:
                 # Use DEBUG level to keep it file-only, but prefix with ERROR for visibility in logs
                 logger.debug(f"Error Traceback:\n{report.longreprtext}")
+
+
+# The GPU detection a fake replaces, as (module, attribute); compared by identity after each test
+_GPU_DETECTION = [
+    *(
+        ("proto_tools.utils.device", name)
+        for name in (
+            "_cuda_inventory",
+            "_libcuda_inventory",
+            "_LIBCUDA_INVENTORY",
+            "_WARNED_CUDA_VISIBLE",
+            "_run_nvidia_smi_query",
+            "nvidia_smi_present",
+            "is_exclusive_process_mode",
+            "number_of_visible_gpus",
+            "cuda_physical_indices",
+        )
+    ),
+    *(
+        ("proto_tools.utils.device_manager", name)
+        for name in ("nvidia_smi_present", "is_exclusive_process_mode", "number_of_visible_gpus")
+    ),
+    ("proto_tools.utils.system_info", "get_gpu_info"),
+    ("proto_tools.utils.system_info", "_NVIDIA_DRIVER_VERSION_FILES"),
+]
+_HOST_GPU_DETECTION: dict[Any, Any] = {}  # filled at session start, after pytest_configure's --skip-ci
+
+
+def pytest_sessionstart(session):
+    """Record the host's GPU detection and CUDA_VISIBLE_DEVICES, which every test must leave as found."""
+    _HOST_GPU_DETECTION["CUDA_VISIBLE_DEVICES"] = os.environ.get("CUDA_VISIBLE_DEVICES")
+    for module, name in _GPU_DETECTION:
+        _HOST_GPU_DETECTION[module, name] = getattr(importlib.import_module(module), name)
+
+
+def _restore_host_gpu_detection() -> list[str]:
+    """Put the host's GPU detection and CUDA_VISIBLE_DEVICES back, returning what had been left changed."""
+    changed = []
+    for module, name in _GPU_DETECTION:
+        original = _HOST_GPU_DETECTION[module, name]
+        if getattr(importlib.import_module(module), name) is not original:
+            changed.append(f"{module}.{name}")
+            setattr(importlib.import_module(module), name, original)
+    host, left = _HOST_GPU_DETECTION["CUDA_VISIBLE_DEVICES"], os.environ.get("CUDA_VISIBLE_DEVICES")
+    if left != host:
+        changed.append(f"CUDA_VISIBLE_DEVICES={left!r} (host: {host!r})")
+        if host is None:
+            os.environ.pop("CUDA_VISIBLE_DEVICES", None)
+        else:
+            os.environ["CUDA_VISIBLE_DEVICES"] = host
+    return changed
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item, nextitem):
+    """Fail a test that leaves the host's GPU detection or CUDA_VISIBLE_DEVICES changed, after restoring both.
+
+    Runs after every fixture has torn down, so it sees what the next test would inherit.
+    """
+    try:
+        result = yield
+    finally:
+        changed = _restore_host_gpu_detection()
+    if changed:
+        raise AssertionError(
+            f"{item.nodeid} left GPU detection changed: {', '.join(changed)}. Fake GPUs with "
+            "@fake_gpus(N) or install_fake_gpus(monkeypatch, ...) from tests/_gpu_mocks.py"
+        )
+    return result
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -1863,6 +1938,28 @@ def _default_raise_mode(monkeypatch):
     ``capture_errors`` fixture in ``tool_infra_tests/test_tool_registry.py``).
     """
     monkeypatch.delenv("PROTO_CAPTURE_ERRORS", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _forget_device_state(monkeypatch):
+    """Start every test with no log-once device notices and no cached GPU report from an earlier test."""
+    from proto_tools.tools import tool_registry
+    from proto_tools.utils import device, system_info
+
+    monkeypatch.setattr(tool_registry, "_CPU_NOTICES_LOGGED", set())
+    monkeypatch.setattr(device, "_WARNED_CUDA_VISIBLE", set())
+    system_info.get_gpu_info.cache_clear()
+    yield
+    system_info.get_gpu_info.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _install_fake_gpus_marker(request, monkeypatch):
+    """Run a test marked ``@fake_gpus(N, ...)`` on that fake machine (see ``tests/_gpu_mocks.py``)."""
+    if (marker := request.node.get_closest_marker("fake_gpus")) is not None:
+        from tests._gpu_mocks import install_fake_gpus
+
+        install_fake_gpus(monkeypatch, *marker.args, **marker.kwargs)
 
 
 # ============================================================================

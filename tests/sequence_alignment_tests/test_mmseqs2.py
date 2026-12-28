@@ -30,6 +30,7 @@ from proto_tools.tools.sequence_alignment.mmseqs2.search_proteins import (
     _resolve_gpu_db_stem,
     _resolve_registered_mmseqs_db,
 )
+from tests._gpu_mocks import fake_gpus
 from tests.conftest import benchmark_twice, random_dna_sequences, random_protein_sequences
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
@@ -274,6 +275,13 @@ def test_search_proteins_gpus_per_instance_reflects_device():
     """Per-call GPU need: 1 on a cuda device, 0 otherwise."""
     assert Mmseqs2SearchProteinsConfig().gpus_per_instance == 0
     assert Mmseqs2SearchProteinsConfig(device="cuda").gpus_per_instance == 1
+
+
+@pytest.mark.parametrize("device", ["gpu", "gpu:1", "cuda"])
+@fake_gpus(2)
+def test_search_proteins_gpu_device_selects_gpu_search(device):
+    """A generic gpu device selects MMseqs2-GPU, as cuda does."""
+    assert Mmseqs2SearchProteinsConfig(device=device).uses_gpu_search is True
 
 
 def test_standalone_dispatch_rejects_unknown_operation():

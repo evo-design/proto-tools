@@ -330,6 +330,10 @@ class CherimoyaModelsConfig(GPUToolConfig):
             return f"models {paths} are local checkpoint files not available on device='{device}'. Run locally."
         return None
 
+    def cpu_warning(self) -> str | None:
+        """Cherimoya models are small enough to run on cpu."""
+        return None
+
 
 class CherimoyaScoreMetrics(Metrics):
     """Cherimoya predictions for one model on one sequence.

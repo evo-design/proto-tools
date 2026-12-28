@@ -13,6 +13,7 @@ from proto_tools.tools.causal_models.progen3 import (
     run_progen3_score,
 )
 from proto_tools.utils import PROTEIN_AMINO_ACIDS
+from tests._gpu_mocks import fake_gpus
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_protein_sequences
 from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 
@@ -24,6 +25,8 @@ _persistent_tool = make_persistent_fixture("progen3")
 # ── Unit tests ──────────────────────────────────────────────────────────────
 
 
+# ProGen3 refuses cpu, so the registry needs a visible GPU before it reaches the mock
+@fake_gpus(1)
 def test_sample_dispatches_one_sequence_per_prompt(monkeypatch):
     """Multi-prompt input goes through a single dispatch carrying the full batch."""
     captured_payloads = []

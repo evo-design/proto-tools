@@ -119,6 +119,7 @@ from proto_tools.utils.deadlines import DeadlineExceededError, deadline, sleep_w
 from proto_tools.utils.device import (
     is_remote_device,
     parse_device_string,
+    resolve_device,
     validate_device_allocation,
 )
 from proto_tools.utils.fanout import (
@@ -155,6 +156,66 @@ ToolDispatchBackend = Callable[[str, BaseToolInput, BaseConfig], BaseToolOutput 
 # Closes every local_only refusal, so each tool states only its own reason and this stays in one place.
 _REMOTE_ROADMAP_NOTE = "We are looking into supporting remote options for these tools in the future."
 
+_CPU_NOTICES_LOGGED: set[str] = set()  # cpu-run notices already logged, so each is logged once per process
+
+
+def _cpu_run_notice(key: str, config: BaseConfig, device: str) -> str | None:
+    """Return the warning for a GPU tool's call that runs on cpu, or None when there is none.
+
+    Args:
+        key (str): The tool's registry key.
+        config (BaseConfig): The call's config; a :class:`GPUToolConfig` supplies ``cpu_warning``.
+        device (str): The device the call runs on.
+
+    Returns:
+        str | None: The notice, or None when the call runs on a GPU or the config has no advice.
+    """
+    if device.strip() != "cpu" or not isinstance(config, GPUToolConfig):
+        return None
+    if (advice := config.cpu_warning()) is None:
+        return None
+    return f"{key} runs on cpu as requested: {advice}"
+
+
+def _falls_back_to_cpu(device: str, device_set: bool) -> bool:
+    """Whether a call left on the default ``gpu`` device runs on cpu because no GPU is visible.
+
+    An explicitly set ``gpu`` form never falls back; it is refused when the config is built.
+
+    Args:
+        device (str): The call's device.
+        device_set (bool): Whether the caller set the device rather than leaving the default.
+
+    Returns:
+        bool: True when ``device`` is the default ``gpu`` form and no GPU is visible.
+    """
+    if device_set or parse_device_string(device).kind != "gpu":
+        return False
+    try:
+        resolve_device(device)
+    except RuntimeError:
+        return True
+    return False
+
+
+def _cpu_fallback_notice(key: str, config: BaseConfig) -> tuple[int, str]:
+    """Return the log level and message for a default ``gpu`` call that falls back to cpu.
+
+    A warning when the config advises a GPU (see ``GPUToolConfig.cpu_warning``), else an info log.
+    """
+    advice = config.cpu_warning() if isinstance(config, GPUToolConfig) else None
+    if advice is None:
+        return logging.INFO, f"{key}: No GPU detected. Running on CPU."
+    return logging.WARNING, f"{key}: No GPU detected. Attempting to run on CPU. {advice}"
+
+
+def _log_cpu_run_notice(key: str, config: BaseConfig, device: str) -> None:
+    """Log :func:`_cpu_run_notice`'s warning once per process."""
+    if (notice := _cpu_run_notice(key, config, device)) is not None and notice not in _CPU_NOTICES_LOGGED:
+        _CPU_NOTICES_LOGGED.add(notice)
+        logger.warning(notice)
+
+
 # Distinguishes "the author omitted max_chunk_size" from "the author chose None", which is a
 # real choice meaning the whole batch goes to one execution.
 _UNSET_CHUNK_SIZE = -1
@@ -162,7 +223,7 @@ _UNSET_CHUNK_SIZE = -1
 # Default local_only reason for an out-of-tree toolkit with a standalone environment; remote workers only ship proto_tools.
 _EXTERNAL_LOCAL_ONLY_REASON = (
     "{key} is defined outside proto_tools, so no remote worker has its environment. Run locally with "
-    "device='cpu' or device='cuda'."
+    "device='cpu' or device='gpu'."
 )
 
 
@@ -1328,6 +1389,8 @@ class ToolRegistry:
                 # a remote device gets the same deduplicated, cached, preprocessed work a local one
                 # does. ``None`` means run locally.
                 remote_dispatch: Callable[[BaseToolInput, BaseConfig], BaseToolOutput] | None = None
+                # How a GPU tool came to run on cpu, so it is reported only once the backend accepts it
+                cpu_reason: Literal["requested", "fallback", "answered_here"] = "requested"
                 # Set when the endpoint can take several chunks at once and overlap them. An entry
                 # is an output, or the exception that chunk hit — a failure never ends the batch.
                 remote_dispatch_many: (
@@ -1364,6 +1427,7 @@ class ToolRegistry:
                                 logger.warning("Tool %s: %s Running on this machine instead.", key, reason)
                                 config = config.model_copy(update={"device": "cpu"})
                                 device_str = "cpu"
+                                cpu_reason = "answered_here"
                             else:
                                 # Two refusals, in order of how fixed they are. A tool declared
                                 # local_only never runs remotely whatever the config says; otherwise
@@ -1384,9 +1448,18 @@ class ToolRegistry:
                     # --- Local hardware ---
                     # A remote endpoint allocates its own, so this validates only local devices.
                     if remote_dispatch is None:
+                        if uses_gpu and _falls_back_to_cpu(device_str, "device" in config.model_fields_set):
+                            if gpu_only_flag:
+                                raise ValueError(
+                                    f"Tool {key!r} is gpu_only and needs a GPU, but none is visible "
+                                    f"(CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES', '(unset)')}); "
+                                    "use device='modal'"
+                                )
+                            device_str = "cpu"
+                            cpu_reason = "fallback"
                         if gpu_only_flag and device_str == "cpu":
                             raise ValueError(
-                                f"Tool {key!r} is gpu_only and rejects device='cpu'; use 'cuda', 'cuda:N', or 'cudaxN'"
+                                f"Tool {key!r} is gpu_only and rejects device='cpu'; use 'gpu', 'gpu:N', or 'gpuxN'"
                             )
                         if device_str != "cpu" and not uses_gpu:
                             logger.warning(
@@ -1409,7 +1482,14 @@ class ToolRegistry:
                     updates: dict[str, Any] = {}
                     if config.backend != resolved_backend:
                         updates["backend"] = resolved_backend
-                    if uses_gpu and resolved_device != device_str:
+                    if uses_gpu and remote_dispatch is None and cpu_reason == "fallback":
+                        level, message = _cpu_fallback_notice(key, config)
+                        if message not in _CPU_NOTICES_LOGGED:
+                            _CPU_NOTICES_LOGGED.add(message)
+                            logger.log(level, message)
+                    elif uses_gpu and remote_dispatch is None and cpu_reason == "requested":
+                        _log_cpu_run_notice(key, config, config.device)
+                    if uses_gpu and resolved_device != config.device:
                         updates["device"] = device_str = resolved_device
                     if updates:
                         config = config.model_copy(update=updates)

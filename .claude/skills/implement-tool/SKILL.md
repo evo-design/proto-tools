@@ -258,7 +258,7 @@ These ensure consistent formatting across all generated tools:
    ```python
    logger.debug("Using local venv for {toolkit} {operation}")
    ```
-6. **Don't redefine inherited fields** — Fields like `verbose`, `timeout`, and `device` are inherited from `BaseConfig` (`device="cpu"`) or `GPUToolConfig` (`device="cuda"`). Don't redeclare them in tool-specific Config classes unless overriding the default value. A field a non-reference backend does not implement takes `ConfigField(backend_incompatible_values={backend: (values...)})`, and values it does not implement together take `backend_incompatible_combinations`; see `notes/backends.md`.
+6. **Don't redefine inherited fields** — Fields like `verbose`, `timeout`, and `device` are inherited from `BaseConfig` (`device="cpu"`) or `GPUToolConfig` (`device="gpu"`). Don't redeclare them in tool-specific Config classes unless overriding the default value. A GPU tool that runs acceptably on cpu overrides `cpu_warning()` to return None, or a message that depends on its settings (see `notes/backends.md`). A field a non-reference backend does not implement takes `ConfigField(backend_incompatible_values={backend: (values...)})`, and values it does not implement together take `backend_incompatible_combinations`; see `notes/backends.md`.
 7. **`__init__.py` files** — Sort `__all__` alphabetically.
 
 For the complete tool file template, refer to `.claude/skills/implement-tool/TEMPLATES.md`.
@@ -794,7 +794,7 @@ CRITICAL RULES:
    - [ ] Run function signature: `def run_*(inputs: *Input, config: *Config) -> *Output`
    - [ ] Run function returns Output with `metadata={}` dict of key parameters
    - [ ] `@tool()` has the 7 required kwargs (key, label, category, input_class, config_class, output_class, description); optional kwargs commonly set: `uses_gpu` (default `False`), `example_input` (factory for parametrized tests)
-   - [ ] `@tool()`: `uses_gpu=True` matches Config `device="cuda"` override
+   - [ ] `@tool()`: `uses_gpu=True` matches a Config inheriting `GPUToolConfig` (`device="gpu"`)
    - [ ] `@tool()`: Optional `device_count` specifies expected device allocation ("1", "1-2", ">=1", etc.)
    - [ ] `@tool()`: `stochastic=True` is set when outputs depend on `config.seed`; the tool advances its own RNG per item (framework does not unroll)
    - [ ] `@tool()`: `metrics_class=<Tool>Metrics` is set when the tool emits scalar metric-like values

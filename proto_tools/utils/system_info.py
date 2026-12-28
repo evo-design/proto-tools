@@ -5,7 +5,6 @@ import logging
 import os
 import platform
 import re
-import shutil
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -218,18 +217,22 @@ def resolve_num_threads(configured: int | None) -> int:
 # ============================================================================
 # GPU Info
 # ============================================================================
+_NVIDIA_DRIVER_VERSION_FILES = (Path("/sys/module/nvidia/version"), Path("/proc/driver/nvidia/version"))
+
+
 @functools.lru_cache(maxsize=1)
 def get_gpu_info() -> GPUInfo:
-    """Collect GPU information using nvidia-smi.
+    """Collect GPU information using nvidia-smi, or the CUDA driver where nvidia-smi is unavailable.
 
     Cached for the lifetime of the process
 
     Returns:
         GPUInfo: GPU availability, count, driver/CUDA versions, and device details.
     """
-    # Check if CUDA is explicitly disabled
-    cvd = os.environ.get("CUDA_VISIBLE_DEVICES")
-    if cvd is not None and cvd.strip() == "":
+    # CUDA_VISIBLE_DEVICES can hide every GPU ("", or an invalid or repeated first entry)
+    from proto_tools.utils import device
+
+    if device.parse_cuda_visible_devices(os.environ.get("CUDA_VISIBLE_DEVICES")) == []:
         return GPUInfo(
             available=False,
             count=0,
@@ -238,42 +241,21 @@ def get_gpu_info() -> GPUInfo:
             devices=[],
         )
 
-    # Check if nvidia-smi exists
-    if not shutil.which("nvidia-smi"):
-        return GPUInfo(
-            available=False,
-            count=0,
-            driver_version=None,
-            cuda_version=None,
-            devices=[],
-        )
+    if not device.nvidia_smi_present():
+        return _gpu_info_without_nvidia_smi()
 
     try:
-        # Query GPU info
-        result = subprocess.run(
-            [
-                "nvidia-smi",
-                "--query-gpu=index,name,compute_cap,memory.total,driver_version",
-                "--format=csv,noheader,nounits",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=10,
+        out = device._run_nvidia_smi_query(
+            "--query-gpu=index,name,compute_cap,memory.total,driver_version",
+            "--format=csv,noheader,nounits",
         )
-
-        if result.returncode != 0:
-            return GPUInfo(
-                available=False,
-                count=0,
-                driver_version=None,
-                cuda_version=None,
-                devices=[],
-            )
+        if out is None:
+            return _gpu_info_without_nvidia_smi()
 
         devices = []
         driver_version = None
 
-        for line in result.stdout.strip().split("\n"):
+        for line in out.strip().split("\n"):
             if not line.strip():
                 continue
             parts = [p.strip() for p in line.split(",")]
@@ -319,6 +301,32 @@ def get_gpu_info() -> GPUInfo:
             cuda_version=None,
             devices=[],
         )
+
+
+def _gpu_info_without_nvidia_smi() -> GPUInfo:
+    """Report the CUDA driver's GPUs, with the kernel module's driver version and no device details."""
+    from proto_tools.utils.device import _cuda_inventory
+
+    gpus = _cuda_inventory() or []
+    return GPUInfo(
+        available=bool(gpus),
+        count=len(gpus),
+        driver_version=_kernel_driver_version() if gpus else None,
+        cuda_version=None,
+        devices=[GPUDevice(index=index, name="", compute_capability="", vram_gb=0.0) for index, _ in gpus],
+    )
+
+
+def _kernel_driver_version() -> str | None:
+    """Read the NVIDIA driver version the kernel module reports, or None."""
+    for path in _NVIDIA_DRIVER_VERSION_FILES:
+        try:
+            match = re.search(r"\d+\.\d+(\.\d+)?", path.read_text())
+        except OSError:
+            continue
+        if match:
+            return match.group(0)
+    return None
 
 
 def _get_cuda_version() -> str | None:
@@ -622,8 +630,9 @@ def get_platform_id(
         elif "v100" in gpu_name:
             gpu_part = "v100"
         else:
-            # Fallback: use compute capability
-            gpu_part = f"sm{gpu_info.devices[0].compute_capability.replace('.', '')}"
+            # Fallback: use compute capability, unknown without nvidia-smi
+            compute_capability = gpu_info.devices[0].compute_capability
+            gpu_part = f"sm{compute_capability.replace('.', '')}" if compute_capability else "gpu"
     else:
         gpu_part = "cpu"
 

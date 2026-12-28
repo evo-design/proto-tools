@@ -20,6 +20,8 @@ from proto_tools.utils.base_config import RANDOM_SEED_UPPER_BOUND
 from proto_tools.utils.device import (
     determine_visible_devices,
     number_of_visible_gpus,
+    parse_device_string,
+    resolve_device,
 )
 from proto_tools.utils.fanout import (
     DeviceCapability,
@@ -330,7 +332,18 @@ class ToolPool:
         """Resolve ``gpus_arg`` to a concrete list of device strings."""
         gpus = self._gpus_arg
         if isinstance(gpus, list):
-            devices = list(gpus)
+            devices = [resolve_device(d) for d in gpus]
+            visible = number_of_visible_gpus() if devices else 0
+            for entry in devices:
+                spec = parse_device_string(entry)
+                if spec.kind != "cuda":
+                    raise ValueError(f"ToolPool gpus lists {entry!r}, which is not a GPU")
+                # An auto entry names no index for determine_visible_devices to check
+                if spec.devices is None and spec.count > visible:
+                    raise RuntimeError(
+                        f"ToolPool gpus lists {entry!r} but only {visible} are visible "
+                        f"(CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES', '(unset)')})"
+                    )
             if devices:
                 determine_visible_devices(devices)  # type: ignore[arg-type]
             return devices

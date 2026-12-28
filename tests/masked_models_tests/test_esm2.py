@@ -23,6 +23,7 @@ from proto_tools.tools.masked_models.esm2 import (
     run_esm2_sample,
     run_esm2_score,
 )
+from proto_tools.tools.masked_models.esm2.cpu_warning import esm2_cpu_warning
 from proto_tools.tools.masked_models.esm2.esm2_gradient import ESM2GradientOutput
 from proto_tools.utils import one_hot_protein_logits
 from proto_tools.utils.standalone_helpers_source.standalone_helpers.vocabulary import AMINO_ACIDS_LIST
@@ -534,3 +535,31 @@ def test_esm2_score_logits_disabled_by_default():
 
     for score in result.scores:
         assert score.logits is None, "Logits should be None when return_logits=False"
+
+
+@pytest.mark.parametrize(
+    ("checkpoint", "warns"),
+    [
+        ("esm2_t6_8M_UR50D", False),
+        ("esm2_t12_35M_UR50D", False),
+        ("esm2_t30_150M_UR50D", False),
+        ("esm2_t33_650M_UR50D", True),
+        ("esm2_t48_15B_UR50D", True),
+    ],
+)
+def test_esm2_cpu_warning_follows_the_checkpoint(checkpoint, warns):
+    """Small checkpoints run on cpu silently; larger ones name the smaller checkpoints and device='gpu'."""
+    advice = esm2_cpu_warning(checkpoint)
+    if warns:
+        assert advice is not None and "esm2_t30_150M_UR50D" in advice and "device='gpu'" in advice
+    else:
+        assert advice is None
+
+
+@pytest.mark.parametrize(
+    "config_class", [ESM2EmbeddingsConfig, ESM2GradientConfig, ESM2SampleConfig, ESM2ScoringConfig]
+)
+def test_esm2_configs_report_the_checkpoints_cpu_warning(config_class):
+    """Every ESM2 config reports the cpu warning of its own checkpoint."""
+    for checkpoint in ("esm2_t6_8M_UR50D", "esm2_t33_650M_UR50D"):
+        assert config_class(model_checkpoint=checkpoint).cpu_warning() == esm2_cpu_warning(checkpoint)

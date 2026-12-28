@@ -31,6 +31,7 @@ from proto_tools import (
     run_alphagenome_score_variants,
 )
 from proto_tools.utils.tool_instance import ToolInstance
+from tests._gpu_mocks import fake_gpus
 
 # ── Module-level constants ────────────────────────────────────────────────────
 
@@ -117,6 +118,8 @@ def test_predict_sequences_dispatch(mock_dispatch_factory):
     assert result[1].result == {"predictions": {"signal": "b"}}
 
 
+# The tool is gpu_only, so the registry needs a visible GPU before it reaches the mock
+@fake_gpus(1)
 def test_predict_variants_dispatch(mock_dispatch_factory):
     calls = mock_dispatch_factory({"predictions": [{"signal": 2.0}, {"signal": 2.5}]})
 

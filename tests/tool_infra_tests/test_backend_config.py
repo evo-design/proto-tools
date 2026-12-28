@@ -12,7 +12,9 @@ check the test controls.
 
 from __future__ import annotations
 
+import logging
 import pickle
+from unittest.mock import patch
 
 import pytest
 from pydantic import Field
@@ -33,6 +35,7 @@ from proto_tools.backends import (
 from proto_tools.tools.tool_registry import _CAPTURE_ERRORS_ENV_VAR, ToolRegistry
 from proto_tools.utils import BaseConfig, BaseToolInput, ConfigField, GPUToolConfig
 from proto_tools.utils.tool_cache import ToolCache, _program_tool_cache
+from tests._gpu_mocks import fake_gpus, install_fake_gpus
 from tests.tool_infra_tests.test_export_functionality import MockToolOutputBase
 
 
@@ -71,7 +74,7 @@ def mock_backend(monkeypatch):
             name="mockbe",
             label="Mock",
             description="Test backend.",
-            devices=frozenset({"cuda"}),
+            supported_devices=frozenset({"cuda"}),
             hardware_reason=lambda _device: state["reason"],
         )
         monkeypatch.setitem(backends._BACKENDS, "mockbe", BackendSpec(**{**vars(spec), **overrides}))
@@ -134,8 +137,8 @@ def test_no_candidate_lists_every_refusal(monkeypatch, mock_backend):
     class _NoReference(_Config):
         """Narrows reference to cpu, so a cuda call has nowhere to go once mockbe refuses."""
 
-        def backend_devices(self, backend: str) -> frozenset[str]:
-            return frozenset({"cpu"}) if backend == REFERENCE else super().backend_devices(backend)
+        def backend_supported_devices(self, backend: str) -> frozenset[str]:
+            return frozenset({"cpu"}) if backend == REFERENCE else super().backend_supported_devices(backend)
 
     monkeypatch.setenv(BACKEND_ENV_VAR, "mockbe")
     mock_backend["reason"] = "driver too old"
@@ -211,7 +214,7 @@ def test_device_qualified_marker_refuses_only_that_kind(mock_backend):
             backend_incompatible_values={"mockbe:cpu": ("bf16",)},
         )
 
-    mock_backend["register"](devices=frozenset({"cpu", "cuda"}))
+    mock_backend["register"](supported_devices=frozenset({"cpu", "cuda"}))
     assert _PerBuild(backend="mockbe", device="cuda", precision="bf16").resolve_execution("cuda") == ("mockbe", "cuda")
     with pytest.raises(ValueError) as caught:
         _PerBuild(backend="mockbe", device="cpu", precision="bf16")
@@ -219,7 +222,9 @@ def test_device_qualified_marker_refuses_only_that_kind(mock_backend):
     assert isinstance(error, IncompatibleConfigSettingError)
     assert error.settings == {"precision": "bf16"}
     assert error.reason == "precision='bf16' is not implemented for backend 'mockbe' on cpu"
-    mock_backend["register"](devices=frozenset({"cpu", "cuda"}), preferred_on=frozenset({backends.platform_key()}))
+    mock_backend["register"](
+        supported_devices=frozenset({"cpu", "cuda"}), preferred_on=frozenset({backends.platform_key()})
+    )
     assert _PerBuild(precision="bf16").resolve_execution("cuda") == ("mockbe", "cuda")
     assert _PerBuild(device="cpu", precision="bf16").resolve_execution("cpu") == (REFERENCE, "cpu")
 
@@ -240,7 +245,7 @@ class _Combos(GPUToolConfig):
 
 
 def test_combination_refuses_only_the_full_combination(mock_backend):
-    mock_backend["register"](devices=frozenset({"cpu", "cuda"}))
+    mock_backend["register"](supported_devices=frozenset({"cpu", "cuda"}))
     with pytest.raises(ValueError) as caught:
         _Combos(backend="mockbe", precision="fp8")
     error = find_backend_error(caught.value)
@@ -252,11 +257,13 @@ def test_combination_refuses_only_the_full_combination(mock_backend):
 
 
 def test_build_specific_combination(mock_backend):
-    mock_backend["register"](devices=frozenset({"cpu", "cuda"}))
+    mock_backend["register"](supported_devices=frozenset({"cpu", "cuda"}))
     assert _Combos(backend="mockbe", templates=True, device="cuda").backend == "mockbe"
     with pytest.raises(ValueError, match="templates=True with depth=0 is not implemented for backend 'mockbe' on cpu"):
         _Combos(backend="mockbe", templates=True, device="cpu")
-    mock_backend["register"](devices=frozenset({"cpu", "cuda"}), preferred_on=frozenset({backends.platform_key()}))
+    mock_backend["register"](
+        supported_devices=frozenset({"cpu", "cuda"}), preferred_on=frozenset({backends.platform_key()})
+    )
     assert _Combos(templates=True, device="cpu").resolve_execution("cpu") == (REFERENCE, "cpu")
     assert _Combos(templates=True).resolve_execution("cuda") == ("mockbe", "cuda")
 
@@ -316,8 +323,8 @@ def test_backend_the_tool_does_not_implement_is_refused(mock_backend):
 # ── GPUToolConfig ────────────────────────────────────────────────────────────────
 
 
-def test_gpu_config_defaults_to_cuda():
-    assert _ReferenceOnly().device == "cuda"
+def test_gpu_config_defaults_to_gpu():
+    assert _ReferenceOnly().device == "gpu"
     assert BaseConfig().device == "cpu"
 
 
@@ -341,7 +348,7 @@ def test_gpu_config_refuses_a_kind_no_backend_runs_on(mock_backend):
     class _CudaOnly(_Config):
         """Reference narrowed to cuda, like mockbe."""
 
-        def backend_devices(self, backend: str) -> frozenset[str]:
+        def backend_supported_devices(self, backend: str) -> frozenset[str]:
             return frozenset({"cuda"})
 
     with pytest.raises(ValueError) as caught:
@@ -465,7 +472,7 @@ def _register(registry, key, config_class, *, uses_gpu=False, fail=False, calls=
 @pytest.fixture
 def cpu_backend(mock_backend):
     """``mockbe`` running on cpu, so in-process test tools can resolve to it."""
-    mock_backend["register"](devices=frozenset({"cpu"}))
+    mock_backend["register"](supported_devices=frozenset({"cpu"}))
     return mock_backend
 
 
@@ -530,22 +537,22 @@ def test_mcp_remote_call_on_another_backend_is_refused(clean_registry, mock_back
     assert "has no remote deployment" in result["error"]
 
 
-def test_mcp_local_device_a_backend_cannot_use_is_reported(clean_registry, mock_backend, monkeypatch):
+@fake_gpus(0)
+def test_mcp_local_device_a_backend_cannot_use_is_reported(clean_registry, mock_backend):
     from proto_tools.mcp import tools as mcp_tools
 
-    monkeypatch.setattr(mcp_tools, "_local_device", lambda requested, caller_chose: "cpu")
     _register(clean_registry, "backend-mcp-local-tool", _Config, uses_gpu=True)
     result = mcp_tools.run_tool(
         "backend-mcp-local-tool", inputs={"value": 1}, config={"backend": "mockbe"}, device="local"
     )
     assert result["ok"] is False
-    assert "backend 'mockbe' runs on cuda, not cpu" in result["error"]
+    assert "backend 'mockbe' runs on cuda, not cpu" in result["error"], "the default fell back to cpu"
 
 
 def test_mcp_applies_the_device_before_validating(clean_registry, mock_backend):
     from proto_tools.mcp.tools import run_tool
 
-    mock_backend["register"](devices=frozenset({"cpu"}))
+    mock_backend["register"](supported_devices=frozenset({"cpu"}))
     _register(clean_registry, "backend-mcp-cpu-backend-tool", _Config, uses_gpu=True)
     result = run_tool("backend-mcp-cpu-backend-tool", inputs={"value": 1}, config={"backend": "mockbe"}, device="modal")
     assert result["not_supported_on"] == "modal", "the remote refusal, not the GPU default, must decide"
@@ -561,8 +568,7 @@ def test_mcp_call_answered_locally_is_not_refused_as_remote(clean_registry, mock
         def local_execution_reason(self, device: str) -> str | None:
             return "this mode is an HTTP call."
 
-    mock_backend["register"](devices=frozenset({"cpu", "cuda"}))
-    monkeypatch.setattr(mcp_tools, "_local_device", lambda requested, caller_chose: "cpu")
+    mock_backend["register"](supported_devices=frozenset({"cpu", "cuda"}))
     spec = _register(clean_registry, "backend-mcp-redirect-tool", _Redirect, uses_gpu=True)
     seen: list[tuple[str | None, str]] = []
 
@@ -575,9 +581,246 @@ def test_mcp_call_answered_locally_is_not_refused_as_remote(clean_registry, mock
         "backend-mcp-redirect-tool", inputs={"value": 1}, config={"backend": "mockbe"}, device="modal"
     )
     assert result["ok"] is True and result["ran_on"] == "local"
-    assert seen == [("mockbe", "cpu")]
+    assert seen == [("mockbe", "gpu")], "a call answered here gets a local device, resolved by the registry"
 
 
 def test_device_whitespace_is_stripped(mock_backend):
     assert _Config(device=" modal ").device == "modal"
     assert BaseConfig(device=" cpu ").device == "cpu"
+
+
+# ── device="gpu" ─────────────────────────────────────────────────────────────
+
+
+def test_gpu_request_resolves_to_this_machines_gpus(mock_backend, monkeypatch):
+    install_fake_gpus(monkeypatch, 2)
+    assert _Config(backend="mockbe").resolve_execution("gpu") == ("mockbe", "cuda")
+    assert _Config(backend="mockbe").resolve_execution("gpu:1") == ("mockbe", "cuda:1")
+    assert _ReferenceOnly().resolve_execution("gpux2") == (REFERENCE, "cudax2")
+    install_fake_gpus(monkeypatch, 0)
+    with pytest.raises(RuntimeError, match="needs a GPU, but none is visible"):
+        _ReferenceOnly().resolve_execution("gpu")
+
+
+def test_default_gpu_config_constructs_without_a_gpu(mock_backend, monkeypatch):
+    count = install_fake_gpus(monkeypatch, 0, nvidia_smi=False)
+    assert _Config(backend="mockbe").device == "gpu"
+    count.assert_not_called()
+
+
+@pytest.mark.parametrize(("gpus", "device"), [(0, "gpu"), (0, "gpux2"), (2, "gpu:2"), (2, "gpu:1")])
+def test_explicit_gpu_config_constructs_without_probing_the_gpus(monkeypatch, gpus, device):
+    inventory = install_fake_gpus(monkeypatch, gpus, nvidia_smi=False)
+    assert _ReferenceOnly(device=device).device == device
+    inventory.assert_not_called()
+
+
+@pytest.mark.parametrize("explicit", [False, True], ids=["default", "explicit"])
+def test_a_dumped_gpu_config_rebuilds_without_a_gpu(monkeypatch, explicit):
+    config = _ReferenceOnly(device="gpu") if explicit else _ReferenceOnly()
+    install_fake_gpus(monkeypatch, 0, nvidia_smi=False)
+    assert _ReferenceOnly(**config.model_dump()).device == "gpu"
+
+
+def test_gpu_request_is_refused_by_a_cpu_only_backend(mock_backend):
+    mock_backend["register"](supported_devices=frozenset({"cpu"}))
+    with pytest.raises(ValueError, match="runs on cpu, not a GPU"):
+        _Config(backend="mockbe", device="gpu")
+
+
+@fake_gpus(1)
+def test_build_specific_marker_is_checked_against_the_resolved_kind(mock_backend):
+    class _CudaBuildGap(GPUToolConfig):
+        """``mockbe`` lacks bf16 on its cuda build only."""
+
+        available_backends = (REFERENCE, "mockbe")
+
+        precision: str = ConfigField(
+            default="fp32",
+            title="Precision",
+            description="Compute precision.",
+            backend_incompatible_values={"mockbe:cuda": ("bf16",)},
+        )
+
+    mock_backend["register"](supported_devices=frozenset({"cpu", "cuda"}))
+    config = _CudaBuildGap(backend="mockbe", precision="bf16")
+    with pytest.raises(BackendUnavailableError, match="'mockbe' on cuda"):
+        config.resolve_execution("gpu")
+    assert config.resolve_execution("cpu") == ("mockbe", "cpu")
+
+
+class _Default(GPUToolConfig):
+    """A GPU config with the default cpu advice."""
+
+
+class _Quiet(GPUToolConfig):
+    """A GPU config small enough for cpu."""
+
+    def cpu_warning(self) -> str | None:
+        return None
+
+
+class _Sized(GPUToolConfig):
+    """A GPU config whose cpu advice depends on a setting.
+
+    Attributes:
+        size (str): ``"small"`` runs fine on cpu.
+    """
+
+    size: str = ConfigField(default="large", title="Size", description="Model size.")
+
+    def cpu_warning(self) -> str | None:
+        return None if self.size == "small" else f"size={self.size!r} is slow on cpu; use size='small'"
+
+
+_DEFAULT_ADVICE = "a GPU is recommended; use device='gpu' or 'modal'"
+
+
+@pytest.fixture
+def cpu_notices(caplog):
+    """Capture the cpu notices this test logs (the root conftest forgets earlier ones)."""
+    caplog.set_level(logging.INFO, logger="proto_tools.tools.tool_registry")
+    return caplog
+
+
+def _register_device_probe(registry, key, config_class, *, gpu_only=False) -> list[str]:
+    seen: list[str] = []
+
+    @registry.register(
+        key=key,
+        label=key,
+        category="test",
+        input_class=_Input,
+        config_class=config_class,
+        output_class=_Output,
+        description="A test tool.",
+        uses_gpu=True,
+        gpu_only=gpu_only,
+    )
+    def run(inputs: _Input, config, instance=None) -> _Output:
+        seen.append(config.device)
+        return _Output(doubled=inputs.value * 2)
+
+    return seen
+
+
+@fake_gpus(2)
+def test_gpu_device_reaches_the_tool_resolved(clean_registry, cpu_notices):
+    seen = _register_device_probe(clean_registry, "gpu-default-tool", _Default)
+    config = _Default()
+    clean_registry.get("gpu-default-tool").function(_Input(value=1), config)
+    assert seen == ["cuda"]
+    assert config.device == "gpu", "the caller's config keeps its request"
+    assert "cpu" not in cpu_notices.text
+
+
+@pytest.mark.parametrize(
+    ("config_class", "settings", "advice"),
+    [
+        (_Default, {}, _DEFAULT_ADVICE),
+        (_Quiet, {}, None),
+        (_Sized, {}, "size='large' is slow on cpu; use size='small'"),
+        (_Sized, {"size": "small"}, None),
+    ],
+)
+@fake_gpus(2)
+def test_explicit_cpu_runs_with_the_configs_advice(clean_registry, cpu_notices, config_class, settings, advice):
+    seen = _register_device_probe(clean_registry, "cpu-advice-tool", config_class)
+    for _ in range(2):
+        clean_registry.get("cpu-advice-tool").function(_Input(value=1), config_class(device="cpu", **settings))
+    assert seen == ["cpu", "cpu"]
+    notices = [r.getMessage() for r in cpu_notices.records if "runs on cpu" in r.getMessage()]
+    assert notices == ([] if advice is None else [f"cpu-advice-tool runs on cpu as requested: {advice}"])
+
+
+@pytest.mark.parametrize(
+    ("config_class", "level", "message"),
+    [
+        (_Default, "WARNING", f"No GPU detected. Attempting to run on CPU. {_DEFAULT_ADVICE}"),
+        (_Quiet, "INFO", "No GPU detected. Running on CPU."),
+    ],
+)
+@fake_gpus(0)
+def test_no_gpu_default_falls_back_to_cpu(clean_registry, cpu_notices, config_class, level, message):
+    seen = _register_device_probe(clean_registry, "gpu-fallback-tool", config_class)
+    for _ in range(2):
+        clean_registry.get("gpu-fallback-tool").function(_Input(value=1), config_class())
+    assert seen == ["cpu", "cpu"]
+    assert [(r.levelname, r.getMessage()) for r in cpu_notices.records if "No GPU" in r.getMessage()] == [
+        (level, f"gpu-fallback-tool: {message}")
+    ]
+
+
+class _Preprocessing(GPUToolConfig):
+    """A GPU config that records each preprocess."""
+
+    def preprocess(self, inputs):
+        _PREPROCESSED.append(inputs.value)
+        return inputs
+
+
+_PREPROCESSED: list[int] = []
+
+
+@pytest.mark.parametrize(
+    ("gpus", "device", "error", "match"),
+    [
+        (0, "gpu", RuntimeError, "needs a GPU, but none is visible"),
+        (0, "gpux2", RuntimeError, "needs a GPU"),
+        (2, "gpu:2", ValueError, "names GPU 2, but only 2 are visible"),
+    ],
+)
+def test_unsatisfiable_explicit_gpu_fails_when_called_before_any_work(
+    clean_registry, cpu_notices, monkeypatch, gpus, device, error, match
+):
+    seen = _register_device_probe(clean_registry, "explicit-gpu-tool", _Preprocessing)
+    _PREPROCESSED.clear()
+    install_fake_gpus(monkeypatch, gpus, nvidia_smi=False)
+    with pytest.raises(error, match=match):
+        clean_registry.get("explicit-gpu-tool").function(_Input(value=1), _Preprocessing(device=device))
+    assert (seen, _PREPROCESSED) == ([], []), "neither preprocess nor the tool ran"
+    assert "No GPU detected" not in cpu_notices.text, "an explicit gpu never falls back"
+
+
+@fake_gpus(0)
+def test_gpu_only_tool_refuses_the_cpu_fallback(clean_registry, cpu_notices):
+    seen = _register_device_probe(clean_registry, "gpu-only-fallback-tool", _Quiet, gpu_only=True)
+    with pytest.raises(ValueError, match="is gpu_only and needs a GPU, but none is visible"):
+        clean_registry.get("gpu-only-fallback-tool").function(_Input(value=1), _Quiet())
+    assert seen == []
+
+
+@fake_gpus(0, nvidia_smi=True)
+def test_cpu_fallback_probes_the_gpus_once_per_call(clean_registry, cpu_notices):
+    from proto_tools.utils.device import _GPU_DETECT_RETRIES
+
+    seen = _register_device_probe(clean_registry, "gpu-probe-once-tool", _Default)
+    with patch("proto_tools.utils.device.time.sleep") as sleep:
+        clean_registry.get("gpu-probe-once-tool").function(_Input(value=1), _Default())
+    assert seen == ["cpu"]
+    assert sleep.call_count == _GPU_DETECT_RETRIES, "one cold-start retry window per call"
+
+
+@fake_gpus(0)
+def test_refused_cpu_fallback_logs_nothing(clean_registry, cpu_notices, mock_backend):
+    seen = _register_device_probe(clean_registry, "refused-fallback-tool", _Config)
+    with pytest.raises(BackendUnavailableError):
+        clean_registry.get("refused-fallback-tool").function(_Input(value=1), _Config(backend="mockbe"))
+    assert "No GPU detected" not in cpu_notices.text, "a refused call does not announce a cpu run"
+    clean_registry.get("refused-fallback-tool").function(_Input(value=1), _Config())
+    assert seen == ["cpu"]
+    assert cpu_notices.text.count("No GPU detected. Attempting to run on CPU.") == 1
+
+
+class _AnsweredHere(GPUToolConfig):
+    """A GPU config whose remote calls are answered in this process."""
+
+    def local_execution_reason(self, device: str) -> str | None:
+        return "it calls an HTTP API."
+
+
+def test_remote_call_answered_here_gives_no_cpu_advice(clean_registry, cpu_notices):
+    seen = _register_device_probe(clean_registry, "answered-here-tool", _AnsweredHere)
+    clean_registry.get("answered-here-tool").function(_Input(value=1), _AnsweredHere(device="modal"))
+    assert seen == ["cpu"]
+    assert "runs on cpu as requested" not in cpu_notices.text

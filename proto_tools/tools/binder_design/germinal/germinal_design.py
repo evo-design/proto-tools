@@ -575,8 +575,8 @@ class GerminalConfig(GPUToolConfig):
 
     device: str = ConfigField(
         title="Device",
-        default="cuda",
-        description="Device for the Germinal subprocess. Requires 'cuda' (CPU unsupported).",
+        default="gpu",
+        description="Device for the Germinal subprocess. Requires a GPU (CPU unsupported).",
         include_in_key=False,
     )
     output_dir: str | None = ConfigField(

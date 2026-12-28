@@ -183,6 +183,10 @@ class CherimoyaGradientConfig(GPUToolConfig, GradientConfig):
         "log_target_counts": CherimoyaLogTargetCountsTerm,
     }
 
+    def cpu_warning(self) -> str | None:
+        """Cherimoya models are small enough to run on cpu."""
+        return None
+
     collection: CherimoyaCollectionKey = ConfigField(
         title="Collection",
         default="catv1",

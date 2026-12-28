@@ -684,25 +684,12 @@ def _setup_errors(device: Device) -> tuple[type[Exception], ...]:
     return (ModalDispatchError,)
 
 
-def _local_device(requested: str, caller_chose: bool) -> str:
-    """Return the torch device for a call answered in this process.
-
-    A device the caller put in the config wins. Otherwise the tool keeps its own default (``cuda``
-    for GPU tools) when this machine has a GPU, and runs on ``cpu`` when it has none, where a GPU
-    default could only fail.
-
-    Args:
-        requested (str): The caller's ``device``, or the tool's default when the caller set none.
-        caller_chose (bool): Whether the caller's config set ``device``.
-
-    Returns:
-        str: The device to run on.
-    """
-    if caller_chose:
-        return requested
-    from proto_tools.utils.device import number_of_visible_gpus
-
-    return requested if number_of_visible_gpus() > 0 else "cpu"
+def _with_local_device(cfg: Any, local_device: str, device_chosen: bool) -> Any:
+    """Return ``cfg`` on ``local_device``, still reading as the default when the caller set no device."""
+    local = cfg.model_copy(update={"device": local_device})
+    if not device_chosen:
+        local.model_fields_set.discard("device")
+    return local
 
 
 def _dispatch(
@@ -715,11 +702,13 @@ def _dispatch(
     client: Any | None = None,
     progress_partition: str | None = None,
     local_device: str = "cpu",
+    device_chosen: bool = True,
 ) -> tuple[Any, Device]:
     """Route one call to the backend ``device`` names, and report where it ran.
 
-    ``local_device`` is the torch device for a call answered in this process (see
-    ``_local_device``); a ``device="local"`` call arrives with it already in ``cfg``.
+    ``local_device`` is the device for a call answered in this process: the caller's, or the tool's
+    default, which the registry resolves. A ``device="local"`` call arrives with it already in ``cfg``.
+    ``device_chosen`` says whether the caller set it; a default keeps its cpu fallback when answered here.
 
     This process can always answer a call itself, and for some tools that is the only correct
     answer. Which tools that covers is a property of the
@@ -746,13 +735,13 @@ def _dispatch(
     # call would look for a deployment that such a tool has no reason to have.
     if (reason := cfg.local_execution_reason(device)) is not None:
         logger.info("Tool %s: %s Running in this process instead.", tool_key, reason)
-        cfg.device = local_device
+        cfg = _with_local_device(cfg, local_device, device_chosen)
         return spec.function(payload, cfg), "local"
     # Declared undeployable. Its inputs live on this machine, so running it here answers the
     # call instead of naming a deployment that will never exist.
     if spec.local_only is not None:
         logger.info("Tool %s: %s Running in this process instead.", tool_key, spec.local_only)
-        cfg.device = local_device
+        cfg = _with_local_device(cfg, local_device, device_chosen)
         return spec.function(payload, cfg), "local"
 
     from proto_tools.modal.client import dispatch_preprocessed_to_modal, dispatch_to_modal
@@ -831,9 +820,9 @@ def run_tool(
     try:
         payload = spec.input_model(**inputs)
         # The call's device is applied at construction, so validation sees the device it will run on.
-        requested = config.get("device", spec.config_model.model_fields["device"].default)
-        local_device = _local_device(requested, caller_chose="device" in config)
-        cfg = spec.config_model(**{**config, "device": device if is_remote(device) else local_device})
+        # A call answered here runs on the caller's device or the tool's default; the registry resolves "gpu"
+        local_device = config.get("device", spec.config_model.model_fields["device"].default)
+        cfg = spec.config_model(**({**config, "device": device} if is_remote(device) else config))
     except Exception as exc:
         return {
             "ok": False,
@@ -871,6 +860,7 @@ def run_tool(
             client=client,
             progress_partition=progress_partition,
             local_device=local_device,
+            device_chosen="device" in config,
         )
     except _setup_errors(device) as exc:
         return {"ok": False, **_unavailable(str(exc))}

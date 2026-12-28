@@ -13,6 +13,7 @@ from proto_tools.utils.standalone_helpers_source.standalone_helpers import (
     _parse_cuda_indices,
     get_subprocess_device_env,
 )
+from tests._gpu_mocks import fake_gpus
 
 # ── Consistency: standalone_helpers vs main codebase ──────────────────────────
 
@@ -27,6 +28,7 @@ def test_get_subprocess_device_env_matches_determine_visible_devices_cpu():
     )
 
 
+@fake_gpus(8)
 def test_get_subprocess_device_env_matches_determine_visible_devices_with_parent(monkeypatch):
     """Verify device mapping matches when parent has CUDA_VISIBLE_DEVICES set."""
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3,5,7")
@@ -53,6 +55,7 @@ def test_get_subprocess_device_env_matches_determine_visible_devices_with_parent
     assert get_subprocess_device_env("cuda:0")["CUDA_VISIBLE_DEVICES"] == determine_visible_devices("cuda:0")
 
 
+@fake_gpus(8)
 def test_get_subprocess_device_env_matches_multi_device(monkeypatch):
     """Verify multi-device handling matches between standalone and main."""
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1,5,7")
@@ -146,14 +149,12 @@ def test_get_subprocess_device_env_multi_device_non_contiguous_mapping(monkeypat
     assert env["CUDA_VISIBLE_DEVICES"] == "0,5"
 
 
-def test_get_subprocess_device_env_empty_parent(monkeypatch):
-    """Verify behavior when CUDA_VISIBLE_DEVICES is set but empty."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
-
-    # Empty CUDA_VISIBLE_DEVICES falls through to no-parent path in
-    # get_subprocess_device_env, which uses the device index directly.
-    env = get_subprocess_device_env("cuda:0")
-    assert env["CUDA_VISIBLE_DEVICES"] == "0"
+@pytest.mark.parametrize("parent", ["", "x,0", "1,1"])
+def test_get_subprocess_device_env_hidden_parent(monkeypatch, parent):
+    """A parent CUDA_VISIBLE_DEVICES that hides every GPU gives a subprocess none either."""
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", parent)
+    with pytest.raises(RuntimeError, match="out of range"):
+        get_subprocess_device_env("cuda:0")
 
 
 # ── JAX environment variables ─────────────────────────────────────────────────

@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
+from proto_tools.utils import system_info
 from proto_tools.utils.compute_deps import (
     _get_jax_spec,
     _get_torch_index,
@@ -14,6 +15,7 @@ from proto_tools.utils.compute_deps import (
     detect_compute_environment,
 )
 from proto_tools.utils.system_info import GPUDevice, GPUInfo, get_gpu_info
+from tests._gpu_mocks import install_fake_gpus
 
 # ── Compatibility matrix lookup ──────────────────────────────────────────────
 
@@ -193,3 +195,16 @@ def test_missing_cuda_version():
 
     assert env["DETECTED_CUDA_VERSION"] == "12"
     assert "cuda12" in env["RECOMMENDED_JAX_SPEC"]
+
+
+@pytest.mark.parametrize(("version_file", "torch_variant"), [("535.261.03\n", "cu126"), (None, "cu118")])
+def test_gpus_without_nvidia_smi_still_get_a_cuda_build(monkeypatch, tmp_path, version_file, torch_variant):
+    """GPUs the CUDA driver lists without nvidia-smi get a CUDA build, using the kernel module's driver version."""
+    install_fake_gpus(monkeypatch, 1, nvidia_smi=False)
+    path = tmp_path / "version"
+    if version_file is not None:
+        path.write_text(version_file)
+    monkeypatch.setattr(system_info, "_NVIDIA_DRIVER_VERSION_FILES", (path,))
+    env = detect_compute_environment()
+    assert env["DETECTED_COMPUTE_PLATFORM"] == "cuda"
+    assert env["RECOMMENDED_TORCH_INDEX"] == f"https://download.pytorch.org/whl/{torch_variant}"

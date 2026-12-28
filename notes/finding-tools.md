@@ -187,12 +187,12 @@ result = run_tool(Input(sequences=["MKTLIIA..."]), Config())
 
 Tool calls dispatch into isolated environments by default when a toolkit has a `standalone/` directory. For repeated or batched calls, use persistence or tool pools so models and environments stay warm. See `notes/tool-environments.md` for environment setup and device movement, and the guides for runtime examples.
 
-GPU tools default to `device="cuda"` when their config supports device selection. Before dispatch, inspect `ToolSpec.uses_gpu`, list CPU/GPU subsets through the registry, and check storage and access requirements.
+GPU tools default to `device="gpu"`. Before dispatch, inspect `ToolSpec.uses_gpu`, list CPU/GPU subsets through the registry, and check storage and access requirements.
 
 The CLI and the hosted MCP server use this device selection for calls answered in-process
 (`proto-tools run`, `device="local"`, or a tool that must run here). An explicit
-`device` in the config takes precedence. Otherwise the tool keeps its default
-(`cuda` for GPU tools) when a GPU is visible and uses `cpu` when none is. A tool that cannot run on CPU (such as `progen3-*`) then fails with an error saying it needs a GPU.
+`device` in the config takes precedence. Otherwise the tool keeps its default (`gpu` for GPU
+tools), which runs on `cpu` when no GPU is visible, as a direct call does (see `backends.md`).
 
 ## JSON and Wire Consumers
 

@@ -21,6 +21,7 @@ from proto_tools.tools.tool_registry import (
 )
 from proto_tools.utils import BaseConfig, ConfigField, GPUToolConfig, run_preprocess
 from proto_tools.utils.tool_io import BaseToolInput
+from tests._gpu_mocks import fake_gpus, install_fake_gpus
 from tests.tool_infra_tests.test_export_functionality import MockToolOutputBase
 
 
@@ -979,11 +980,9 @@ def test_timeout_error_not_retried(clean_registry, fast_retry):
     assert call_count == 1
 
 
-def test_gpu_acquisition_error_not_retried_under_default_mode(clean_registry, fast_retry, monkeypatch):
+@fake_gpus(1, exclusive=False)
+def test_gpu_acquisition_error_not_retried_under_default_mode(clean_registry, fast_retry):
     """The same error fails fast under Default compute mode, where it signals a real fault."""
-    import proto_tools.utils.device as device_module
-
-    monkeypatch.setattr(device_module, "is_exclusive_process_mode", lambda: False)
     call_count = 0
 
     def tool(inputs, config, instance=None):
@@ -996,11 +995,9 @@ def test_gpu_acquisition_error_not_retried_under_default_mode(clean_registry, fa
     assert call_count == 1
 
 
-def test_gpu_acquisition_error_exhausts_under_exclusive_process(clean_registry, fast_retry, monkeypatch):
+@fake_gpus(1, exclusive=True)
+def test_gpu_acquisition_error_exhausts_under_exclusive_process(clean_registry, fast_retry):
     """A persistent GPU-acquisition failure raises after exhausting the separate retry budget."""
-    import proto_tools.utils.device as device_module
-
-    monkeypatch.setattr(device_module, "is_exclusive_process_mode", lambda: True)
     call_count = 0
 
     def tool(inputs, config, instance=None):
@@ -1027,9 +1024,8 @@ def test_busy_or_missing_cuda_device_retried_only_under_exclusive_process(
 ):
     """A busy or missing CUDA device gets the 2/4/8 s Exclusive_Process retry, and fails fast under Default mode."""
     import proto_tools.tools.tool_registry as reg_module
-    import proto_tools.utils.device as device_module
 
-    monkeypatch.setattr(device_module, "is_exclusive_process_mode", lambda: exclusive)
+    install_fake_gpus(monkeypatch, 1, exclusive=exclusive)
     delays: list[float] = []
     monkeypatch.setattr(reg_module.time, "sleep", delays.append)
     call_count = 0
@@ -1045,13 +1041,11 @@ def test_busy_or_missing_cuda_device_retried_only_under_exclusive_process(
     assert call_count == 1 + len(delays)
 
 
-def test_gpu_acquisition_error_in_subprocess_stderr_retried(clean_registry, fast_retry, monkeypatch):
+@fake_gpus(1, exclusive=True)
+def test_gpu_acquisition_error_in_subprocess_stderr_retried(clean_registry, fast_retry):
     """One-shot CalledProcessError carries the cuInit text in stderr (not str(exc)); still retried."""
     import subprocess
 
-    import proto_tools.utils.device as device_module
-
-    monkeypatch.setattr(device_module, "is_exclusive_process_mode", lambda: True)
     call_count = 0
 
     def tool(inputs, config, instance=None):

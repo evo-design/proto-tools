@@ -186,16 +186,20 @@ def _resolve_device(config: BaseConfig | None, service_class: str) -> BaseConfig
     proto-tools' ``BaseConfig`` defaults to ``device="cpu"``, and ``"modal"``
     is not a device any container can bind. Either would run a GPU model on
     the CPU of a GPU container, so the caller's intent is translated here
-    rather than silently honoured.
+    rather than silently honoured. A ``gpu`` request becomes the container's
+    device too, so a cpu container never resolves it against no GPU.
     """
     from proto_tools.modal.tool_map import TOOL_MAP
-    from proto_tools.utils.device import is_remote_device
+    from proto_tools.utils.device import is_remote_device, parse_device_string
 
     if config is None:
         return None
     on_gpu = any(e.service == service_class and e.gpu for e in TOOL_MAP.values())
     physical = "cuda" if on_gpu else "cpu"
-    if is_remote_device(config.device) or config.device == "cpu":
+    spec = None if is_remote_device(config.device) else parse_device_string(config.device)
+    if spec is not None and spec.kind == "gpu" and on_gpu and spec.count > 1:
+        physical = f"cudax{spec.count}"
+    if spec is None or spec.kind in ("cpu", "gpu"):
         config = config.model_copy(update={"device": physical})
     return config
 

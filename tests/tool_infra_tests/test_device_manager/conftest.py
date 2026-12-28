@@ -3,57 +3,16 @@
 Shared fixtures for DeviceManager tests.
 """
 
-from unittest.mock import patch
-
 import pytest
 
 from proto_tools.utils.device_manager import DeviceManager
+from tests._gpu_mocks import install_fake_gpus
 
 
 @pytest.fixture
-def mock_2_gpus():
-    """Mock number_of_visible_gpus to return 2 for test duration.
-
-    Also mocks is_exclusive_process_mode to False so tests can exercise both
-    CPU and RESTART offload strategies independently (GPUs in Exclusive_Process
-    mode would silently override CPU → RESTART).
-    """
-    with (
-        patch(
-            "proto_tools.utils.device_manager.number_of_visible_gpus",
-            return_value=2,
-        ),
-        patch(
-            "proto_tools.utils.device_manager.is_exclusive_process_mode",
-            return_value=False,
-        ),
-    ):
-        yield
-
-
-@pytest.fixture
-def mock_0_gpus():
-    """Mock a real CPU host: 0 visible GPUs and no nvidia-smi binary.
-
-    Mocking ``nvidia_smi_present`` → False keeps the cold-start detection retry
-    off, so "no GPUs" tests raise immediately (fast, host-independent).
-    """
-    with (
-        patch(
-            "proto_tools.utils.device_manager.number_of_visible_gpus",
-            return_value=0,
-        ) as mock,
-        patch(
-            "proto_tools.utils.device_manager.nvidia_smi_present",
-            return_value=False,
-        ),
-    ):
-        yield mock
-
-
-@pytest.fixture
-def device_manager(mock_2_gpus):
-    """Create a fresh DeviceManager instance for each test with 2 GPUs."""
+def device_manager(monkeypatch):
+    """Create a fresh DeviceManager on a fake 2-GPU machine, not in Exclusive_Process mode."""
+    install_fake_gpus(monkeypatch, 2)
     DeviceManager.reset_instance()
     dm = DeviceManager.get_instance()
     yield dm
@@ -61,8 +20,9 @@ def device_manager(mock_2_gpus):
 
 
 @pytest.fixture
-def no_gpus_manager(mock_0_gpus):
-    """Create DeviceManager with no GPUs available."""
+def no_gpus_manager(monkeypatch):
+    """Create a DeviceManager on a fake CPU host with no GPU and no nvidia-smi, so it skips the cold-start retry."""
+    install_fake_gpus(monkeypatch, 0)
     DeviceManager.reset_instance()
     dm = DeviceManager.get_instance()
     yield dm
@@ -70,24 +30,9 @@ def no_gpus_manager(mock_0_gpus):
 
 
 @pytest.fixture
-def mock_1_gpu():
-    """Mock number_of_visible_gpus to return 1 for test duration."""
-    with (
-        patch(
-            "proto_tools.utils.device_manager.number_of_visible_gpus",
-            return_value=1,
-        ),
-        patch(
-            "proto_tools.utils.device_manager.is_exclusive_process_mode",
-            return_value=False,
-        ),
-    ):
-        yield
-
-
-@pytest.fixture
-def device_manager_1gpu(mock_1_gpu):
-    """Create a fresh DeviceManager instance for each test with 1 GPU."""
+def device_manager_1gpu(monkeypatch):
+    """Create a fresh DeviceManager on a fake 1-GPU machine, not in Exclusive_Process mode."""
+    install_fake_gpus(monkeypatch, 1)
     DeviceManager.reset_instance()
     dm = DeviceManager.get_instance()
     yield dm
