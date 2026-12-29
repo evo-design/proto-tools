@@ -1882,9 +1882,13 @@ class ToolInstance:
     def _configure_micromamba_root(mamba_root: Path) -> None:
         """Write proto-tools' micromamba config into ``mamba_root/condarc``, preserving other keys.
 
-        Disables global env registration, and sets ``always_copy: true`` on macOS so hardlinked
-        binaries (such as ``uv``) are not resolved back to the package cache where relative shared
-        libraries are missing.
+        Sets ``always_copy: true`` on macOS so hardlinked binaries (such as ``uv``) are not resolved
+        back to the package cache where relative shared libraries are missing.
+
+        ``register_envs: false`` is written in hope rather than expectation: it is a conda setting
+        that micromamba does not implement, so it has no effect today and is kept only so it starts
+        working if micromamba ever adds it. What actually keeps proto-tools' envs out of the user's
+        ``conda env list`` is :meth:`_micromamba_create` deregistering each env after creating it.
         """
         condarc = mamba_root / "condarc"
         settings = {"register_envs": "false"}
@@ -1910,9 +1914,51 @@ class ToolInstance:
         return any(resolved == root or root in resolved.parents for root in managed_roots)
 
     @staticmethod
+    def _micromamba_create(mamba_bin: Path, prefix: Path, specs: list[str], mamba_env: dict[str, str]) -> None:
+        """Create a micromamba env at ``prefix``, then take it back out of conda's global registry.
+
+        micromamba registers every env it creates in ``~/.conda/environments.txt`` and offers no way
+        to opt out: ``register_envs`` is a conda setting it does not implement, and there is no flag
+        or variable for it. Deregistering has to happen after the create, so the user's
+        ``conda env list`` does not fill up with environments proto-tools manages on their behalf.
+
+        Raises:
+            subprocess.CalledProcessError: If micromamba cannot create the environment.
+        """
+        try:
+            subprocess.run(
+                [str(mamba_bin), "create", "-y", "-p", str(prefix), *specs, "-c", "conda-forge"],
+                check=True,
+                capture_output=True,
+                env=mamba_env,
+            )
+        finally:
+            # Also runs on failure: a partial create registers the prefix just the same.
+            ToolInstance._cleanup_registered_micromamba_envs()
+
+    @staticmethod
     def _cleanup_registered_micromamba_envs() -> None:
-        """Remove proto-tools managed envs from conda's global registry."""
-        registry = Path.home() / ".conda" / "environments.txt"
+        """Remove proto-tools managed envs from conda's global registry.
+
+        Best effort. This runs in a ``finally`` beside a build that may itself be failing, so it
+        reports a registry it cannot read or write and leaves the build's own error intact.
+        """
+        try:
+            ToolInstance._prune_registered_micromamba_envs()
+        except (OSError, RuntimeError, ValueError) as e:
+            logger.warning("Could not tidy the conda environment registry: %s", e)
+
+    @staticmethod
+    def _prune_registered_micromamba_envs() -> None:
+        """Rewrite conda's global registry without the envs proto-tools manages.
+
+        Raises:
+            OSError: If the registry cannot be read or rewritten.
+            RuntimeError: If the tool envs root is too deep for conda to relocate binaries.
+            ValueError: If the configured tool envs root is not an absolute path.
+        """
+        # Follow a symlinked registry so the rewrite replaces its target, not the link
+        registry = (Path.home() / ".conda" / "environments.txt").resolve(strict=False)
         if not registry.exists():
             return
 
@@ -2195,22 +2241,8 @@ class ToolInstance:
             gcc_pin = f"gcc>={MIN_FOUNDATION_GCC}"
             gxx_pin = f"gxx>={MIN_FOUNDATION_GCC}"
             try:
-                subprocess.run(
-                    [
-                        str(mamba_bin),
-                        "create",
-                        "-y",
-                        "-p",
-                        str(foundation_path),
-                        *FOUNDATION_TOOLS.values(),
-                        gcc_pin,
-                        gxx_pin,
-                        "-c",
-                        "conda-forge",
-                    ],
-                    check=True,
-                    capture_output=True,
-                    env=mamba_env,
+                ToolInstance._micromamba_create(
+                    mamba_bin, foundation_path, [*FOUNDATION_TOOLS.values(), gcc_pin, gxx_pin], mamba_env
                 )
             except subprocess.CalledProcessError as e:
                 detail = ToolInstance._called_process_detail(e)
@@ -3555,22 +3587,11 @@ class ToolInstance:
         # packages (macOS always copies).
         mamba_env = {**os.environ, "MAMBA_ROOT_PREFIX": str(self._get_micromamba_root())}
         try:
-            subprocess.run(
-                [
-                    str(mamba_bin),
-                    "create",
-                    "-y",
-                    "-p",
-                    str(self.env_path),
-                    f"python={python_version}",
-                    "pip",
-                    f"uv={self._get_uv_version()}",
-                    "-c",
-                    "conda-forge",
-                ],
-                check=True,
-                capture_output=True,
-                env=mamba_env,
+            self._micromamba_create(
+                mamba_bin,
+                self.env_path,
+                [f"python={python_version}", "pip", f"uv={self._get_uv_version()}"],
+                mamba_env,
             )
         except subprocess.CalledProcessError as e:
             detail = self._called_process_detail(e)
@@ -3641,13 +3662,17 @@ class ToolInstance:
         if env_caps is not None:
             env["UV_CONSTRAINT"] = env["PIP_CONSTRAINT"] = str(env_caps)
 
-        returncode, combined_output = _run_setup_script(
-            self.setup_script,
-            cwd=self.setup_script.parent,
-            env=env,
-            log_path=self.env_path / "setup.log",
-            toolkit=self.qualified_name,
-        )
+        try:
+            returncode, combined_output = _run_setup_script(
+                self.setup_script,
+                cwd=self.setup_script.parent,
+                env=env,
+                log_path=self.env_path / "setup.log",
+                toolkit=self.qualified_name,
+            )
+        finally:
+            # setup.sh creates nested envs of its own with MAMBA_BIN, and those register too.
+            self._cleanup_registered_micromamba_envs()
 
         if returncode == 0:
             write_manifest(self.env_path, self.toolkit)

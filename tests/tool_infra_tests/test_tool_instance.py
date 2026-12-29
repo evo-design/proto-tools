@@ -2703,6 +2703,118 @@ def test_get_tool_envs_root_raises_when_proto_home_too_deep(monkeypatch):
         ToolInstance._get_tool_envs_root()
 
 
+# ── Conda registry hygiene (micromamba registers envs with no way to opt out) ──
+
+
+@pytest.fixture
+def conda_registry(monkeypatch, tmp_path):
+    """Point HOME at a scratch dir and return the conda registry path inside it."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    registry = tmp_path / "home" / ".conda" / "environments.txt"
+    registry.parent.mkdir(parents=True)
+    return registry
+
+
+def test_managed_envs_are_pruned_and_the_users_own_are_kept(conda_registry, monkeypatch, tmp_path):
+    """A user's conda env list must not fill up with envs proto-tools made, nor lose their own."""
+    monkeypatch.setenv("PROTO_HOME", str(tmp_path / "proto"))
+    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
+    mine = tmp_path / "miniforge" / "envs" / "research"
+    conda_registry.write_text(
+        "# a comment\n"
+        f"{mine}\n"
+        "\n"
+        f"{tmp_path / 'proto' / 'proto_tool_envs' / 'esm2_env'}\n"
+        f"{tmp_path / 'proto' / '.foundation_env'}\n"
+    )
+
+    ToolInstance._cleanup_registered_micromamba_envs()
+
+    assert conda_registry.read_text() == f"# a comment\n{mine}\n\n"
+
+
+def test_a_broken_registry_does_not_mask_the_build_failure(monkeypatch, tmp_path):
+    """The prune runs in a finally beside a failing build, so it must not replace that error."""
+    monkeypatch.setenv("PROTO_HOME", str(tmp_path / "proto"))
+    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
+
+    def exploding_registry(*args, **kwargs):
+        raise PermissionError(13, "Operation not permitted")
+
+    monkeypatch.setattr(ToolInstance, "_get_tool_envs_root", staticmethod(exploding_registry))
+
+    def fake_run(cmd, *args, **kwargs):
+        raise subprocess.CalledProcessError(1, cmd, b"", b"create failed")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(subprocess.CalledProcessError):
+        ToolInstance._micromamba_create(Path("/bin/true"), tmp_path / "env", ["python=3.12"], {})
+
+
+def test_a_symlinked_registry_stays_a_symlink(conda_registry, monkeypatch, tmp_path):
+    """Some setups point ~/.conda/environments.txt elsewhere; pruning must not replace the link."""
+    monkeypatch.setenv("PROTO_HOME", str(tmp_path / "proto"))
+    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
+    mine = tmp_path / "miniforge" / "envs" / "research"
+    target = tmp_path / "dotfiles" / "environments.txt"
+    target.parent.mkdir(parents=True)
+    target.write_text(f"{mine}\n{tmp_path / 'proto' / 'proto_tool_envs' / 'esm2_env'}\n")
+    conda_registry.symlink_to(target)
+
+    ToolInstance._cleanup_registered_micromamba_envs()
+
+    assert conda_registry.is_symlink(), "the prune replaced the symlink with a regular file"
+    assert target.read_text() == f"{mine}\n"
+
+
+def test_envs_the_setup_script_creates_are_deregistered_too(conda_registry, monkeypatch, tmp_path):
+    """setup.sh builds nested envs of its own with MAMBA_BIN, and micromamba registers those too."""
+    monkeypatch.setenv("PROTO_HOME", str(tmp_path / "proto"))
+    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
+    mine = tmp_path / "miniforge" / "envs" / "research"
+    conda_registry.write_text(f"{mine}\n")
+
+    instance = ToolInstance("mock_cpu_tool")
+    instance.env_path.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(ToolInstance, "_ensure_micromamba", lambda self: Path("/bin/true"))
+    monkeypatch.setattr(ToolInstance, "_micromamba_create", staticmethod(lambda *args, **kwargs: None))
+    monkeypatch.setattr(ToolInstance, "_ensure_foundation_env", lambda self: None)
+    nested = instance.env_path / "conda_deps"
+
+    def fake_setup(*args, **kwargs):
+        # What `"$MAMBA_BIN" create -p "$VENV_PATH/conda_deps"` leaves behind.
+        with conda_registry.open("a") as handle:
+            handle.write(f"{nested}\n")
+        return 0, ""
+
+    monkeypatch.setattr(tool_instance, "_run_setup_script", fake_setup)
+    instance._build_env()
+
+    assert conda_registry.read_text() == f"{mine}\n"
+
+
+def test_a_failed_create_is_still_deregistered(conda_registry, monkeypatch, tmp_path):
+    """A create that dies partway has already registered its prefix, so it needs pruning too."""
+    monkeypatch.setenv("PROTO_HOME", str(tmp_path / "proto"))
+    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
+    mine = tmp_path / "miniforge" / "envs" / "research"
+    conda_registry.write_text(f"{mine}\n")
+    prefix = tmp_path / "proto" / "proto_tool_envs" / "half_built_env"
+
+    def fake_run(cmd, *args, **kwargs):
+        # micromamba registers the prefix before it fails, exactly as a real partial create does.
+        with conda_registry.open("a") as handle:
+            handle.write(f"{prefix}\n")
+        raise subprocess.CalledProcessError(1, cmd, b"", b"create failed")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(subprocess.CalledProcessError):
+        ToolInstance._micromamba_create(Path("/bin/true"), prefix, ["python=3.12"], {})
+
+    assert conda_registry.read_text() == f"{mine}\n"
+
+
 # ── Standalone env override (PROTO_<TOOLKIT>_STANDALONE_DIR + eject-standalone) ──
 
 _OVERRIDE_TOOLKIT = "mock_cpu_tool"
