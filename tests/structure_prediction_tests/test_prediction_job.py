@@ -63,6 +63,20 @@ def test_metrics_derive_pde_aggregates():
     assert (metrics["iptm"], metrics["has_clash"]) == (0.8, False)
 
 
+def test_metrics_rescale_every_plddt_cf_af3_writes_on_0_to_100():
+    """``cf-af3`` writes ``mean_plddt`` and ``chain_plddt`` on AlphaFold 3's 0-100 scale.
+
+    Every toolkit here reports pLDDT on 0 to 1, so the helper divides once rather than leaving
+    each caller to remember. A caller that forgot produced a metric a hundred times its declared
+    maximum, which no type check catches because both scales are floats.
+    """
+    metrics = colabfold_metrics({"pae": [[1.0]]}, _SUMMARY)
+    assert metrics["plddt"] == pytest.approx(0.8)
+    assert metrics["chain_plddt"] == pytest.approx([0.85, 0.70])
+    # pTM and ipTM are already 0 to 1 upstream and must pass through untouched.
+    assert (metrics["chain_ptm"], metrics["chain_pair_iptm"]) == ([0.9, 0.7], [[0.9, 0.8], [0.8, 0.7]])
+
+
 def test_metrics_of_a_single_chain_without_pde():
     summary = {key: value for key, value in _SUMMARY.items() if key != "iptm"}
     metrics = colabfold_metrics({"pae": [[0.5]]}, summary)

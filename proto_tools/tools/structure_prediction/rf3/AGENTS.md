@@ -14,7 +14,7 @@ These apply to every RF3 tool in this toolkit (`rf3-prediction`).
 Known differences when running on the `colabfold` backend:
 
 - **Unsupported settings.** Non-empty `cyclic_chains` and `num_steps=1` are rejected.
-- **B-factor scale.** Writes pLDDT on a 0–100 scale (`reference` uses 0–1); `b_factor_type` records which scale is used, and `avg_plddt` / `chain_ptm` stay 0–1 on both.
+- **B-factor scale.** Writes pLDDT on a 0–100 scale (`reference` uses 0–1); `b_factor_type` records which scale is used, and `avg_plddt` / `chain_plddt` stay 0–1 on both.
 - **No `TaxID=` pairing.** Does not pair MSA rows by `TaxID=` header (our generated MSAs carry no `TaxID=`, so both backends treat them as unpaired).
 - **AlphaFold 3 clash test.** `has_clash` uses AlphaFold 3's per-chain clash check rather than RF3's inter-chain atom-pair count; `ranking_score` uses whichever the backend reports.
 - **Query row not pinned in MSA subsampling.** For pools deeper than 1,024 rows, the query row is sampled normally instead of being pinned in every pass.

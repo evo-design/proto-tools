@@ -186,7 +186,9 @@ _NON_METRIC_FIELDS = frozenset({"primary_metric", "metric_type"})
 
 # Canonical unit vocabulary. A metric that is a dimensionless [0, 1] score takes ``None``,
 # not a unit string: it is a score, not a quantity of anything.
-CANONICAL_UNITS = frozenset({"Å", "Å²", "REU", "REU/Å²", "kcal/mol", "nM", "%", "count", "residues", "bits"})
+CANONICAL_UNITS = frozenset(
+    {"Å", "Å²", "REU", "REU/Å²", "kcal/mol", "nM", "log10(μM)", "%", "count", "residues", "bits"}
+)
 
 
 def MetricField(  # Capitalized to mirror InputField and ConfigField

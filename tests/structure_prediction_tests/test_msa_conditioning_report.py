@@ -317,7 +317,7 @@ def test_chai1_writes_unpaired_only_rows_with_no_pairing_key(monkeypatch, caplog
         for seq in ("AAAAA", "GGGGG"):
             pqt = f"{input_data['msa_directory']}/{_hash_sequence(seq)}.aligned.pqt"
             pairing_keys[seq] = pd.read_parquet(pqt)["pairing_key"].tolist()
-        metrics = {"avg_plddt": 0.8, "ptm": 0.7, "iptm": 0.0, "avg_pae": 1.0, "pae": None, "confidence_score": 0.7}
+        metrics = {"avg_plddt": 0.8, "ptm": 0.7, "iptm": 0.0, "avg_pae": 1.0, "pae": None, "ranking_score": 0.7}
         return {"cif_output": synthetic_cif(["A", "B", "C"]), "metrics": metrics}
 
     monkeypatch.setattr("proto_tools.tools.structure_prediction.chai1.chai1.ToolInstance.dispatch", fake_dispatch)

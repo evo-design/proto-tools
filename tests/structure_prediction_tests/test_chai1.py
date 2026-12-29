@@ -86,7 +86,7 @@ def test_chai1_reports_recycle_msa_subsampling(monkeypatch):
                 "iptm": 0.0,
                 "avg_pae": 1.0,
                 "pae": None,
-                "confidence_score": 0.75,
+                "ranking_score": 0.75,
             },
         }
 

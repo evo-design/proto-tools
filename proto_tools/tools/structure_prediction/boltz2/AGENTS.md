@@ -25,7 +25,7 @@ Known differences when running on the `colabfold` backend:
 - **`use_msa` defaults to `True`.** A ColabFold search generates an MSA for each protein chain; set it `False` for single-sequence prediction, or attach precomputed MSAs to the input. Protein chains with no detectable homologs fall back to an empty MSA.
 - **Structures come from a diffusion process.** `diffusion_samples` (default `1`) independent samples are drawn per complex and the best is kept by `confidence_score`; `sampling_steps` (default `200`) sets the number of denoising steps and `step_scale` (default `1.5`) trades accuracy for sample diversity, where lower values are more diverse.
 - **`recycling_steps` (default `3`) trades accuracy for time.** More recycling iterations refine the prediction but increase runtime.
-- **Confidence is reported as a complex pLDDT, pTM, ipTM, and PAE.** `confidence_score`, the primary metric, is `iptm` for multi-chain complexes and `ptm` for a single chain; `complex_plddt` is on a 0 to 1 scale and PAE is in angstroms (0 to about 32). Set `include_pae_matrix` to attach the full per-token PAE matrix.
+- **Confidence is reported as a complex pLDDT, pTM, ipTM, and PAE.** `confidence_score`, the primary metric, is `iptm` for multi-chain complexes and `ptm` for a single chain; `avg_plddt` is on a 0 to 1 scale and PAE is in angstroms (0 to about 32). Set `include_pae_matrix` to attach the full per-token PAE matrix.
 - **Multi-modal inputs.** Protein, DNA, RNA, and ligand entities are supported; chain modifications are not.
 
 ### Boltz-2 Affinity (`boltz2-affinity`)

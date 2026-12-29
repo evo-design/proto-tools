@@ -133,7 +133,12 @@ def test_worker_passes_every_setting_and_mol1s_own_sampler(monkeypatch):
 def test_the_best_sample_is_kept_with_mol1s_metrics(sent):
     (structure,) = _run()
     metrics = structure.metrics
-    assert (metrics["ranking_score"], metrics["ptm"], metrics["iptm"], metrics["avg_plddt"]) == (0.9, 0.8, 0.6, 80.0)
+    assert (metrics["ranking_score"], metrics["ptm"], metrics["iptm"], metrics["avg_plddt"]) == (
+        0.9,
+        0.8,
+        0.6,
+        0.8,
+    )  # cf-af3 writes mean_plddt on 0-100
     assert metrics["gpde"] == pytest.approx(2.0)  # the PDE weighted by contact probability
     assert metrics["chain_plddt"] == [0.85, 0.7]  # Mol-1's 0 to 1 scale
     assert metrics["chain_pair_iptm"] == [[0.0, 0.6], [0.6, 0.0]]  # no chain with itself

@@ -230,7 +230,7 @@ class VinaDockingPoseMetrics(Metrics):
             "type": "float",
             "min": 0.0,
             "max": None,
-            "unit": "angstrom",
+            "unit": "Å",
             "better_values_are": "context-dependent",
         },
         "rmsd_upper_bound": {
@@ -238,7 +238,7 @@ class VinaDockingPoseMetrics(Metrics):
             "type": "float",
             "min": 0.0,
             "max": None,
-            "unit": "angstrom",
+            "unit": "Å",
             "better_values_are": "context-dependent",
         },
     }

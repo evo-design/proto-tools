@@ -6,7 +6,7 @@ Example:
     >>> from proto_tools.tools.structure_prediction.protenix import run_protenix, ProtenixConfig
     >>> config = ProtenixConfig()
     >>> result = run_protenix(ProtenixInput(complexes=["MVLSPADKTNVKAAW"]), config)
-    >>> print(f"Confidence: {result.structures[0].metrics['confidence_score']:.2f}")
+    >>> print(f"Ranking score: {result.structures[0].metrics['ranking_score']:.2f}")
 """
 
 import json
@@ -180,7 +180,7 @@ class ProtenixMetrics(Metrics):
     """Per-structure metrics emitted by Protenix prediction.
 
     Metrics documented in ``metric_spec``:
-        confidence_score (float): Protenix ranking score. Always present.
+        ranking_score (float): Protenix ranking score. Always present.
         ptm (float): Predicted TM-score (0-1). Always present.
         iptm (float): Interface predicted TM-score (0-1). Always present.
         avg_plddt (float): Average predicted LDDT score (0-1). Always present.
@@ -194,7 +194,7 @@ class ProtenixMetrics(Metrics):
     """
 
     metric_spec: ClassVar[dict[str, MetricSpec]] = {
-        "confidence_score": {
+        "ranking_score": {
             "availability": "always",
             "type": "float",
             "min": None,
@@ -205,12 +205,20 @@ class ProtenixMetrics(Metrics):
         "iptm": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "avg_plddt": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "gpde": {"availability": "always", "type": "float", "min": 0.0, "max": None, "better_values_are": "lower"},
-        "avg_pae": {"availability": "always", "type": "float", "min": 0.0, "max": None, "better_values_are": "lower"},
+        "avg_pae": {
+            "availability": "always",
+            "type": "float",
+            "min": 0.0,
+            "max": 32.0,
+            "unit": "Å",
+            "better_values_are": "lower",
+        },
         "pae": {
             "availability": "when include_pae_matrix=True",
             "type": "list[list[float]]",
             "min": 0.0,
-            "max": None,
+            "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
         "chain_ptm": {
@@ -242,7 +250,7 @@ class ProtenixMetrics(Metrics):
             "better_values_are": "lower",
         },
     }
-    primary_metric: str | None = "confidence_score"
+    primary_metric: str | None = "ranking_score"
 
 
 # Output:
@@ -515,8 +523,9 @@ def run_protenix(
             - ``structures``: List of ``Structure`` instances, one per input complex
             - Each structure includes coordinates and confidence metrics:
 
-                confidence_score: Ranking score used to select the best sample.
-                    Weighted combination of confidence metrics. Range: 0.0-1.0.
+                ranking_score: Ranking score used to select the best sample.
+                    Higher is better, and a clash penalty can drive it far
+                    below zero.
 
                 ptm: Predicted Template Modeling score measuring overall structural
                     accuracy. Range: 0.0-1.0.
@@ -551,7 +560,7 @@ def run_protenix(
         ...     verbose=True,
         ... )
         >>> result = run_protenix(inputs, config)
-        >>> print(f"Confidence: {result.structures[0].metrics['confidence_score']:.2f}")
+        >>> print(f"Ranking score: {result.structures[0].metrics['ranking_score']:.2f}")
     """
     if config.backend == COLABFOLD:
         seeds_by_complex = protenix_seeds(config, len(inputs.complexes))
@@ -617,7 +626,7 @@ def run_protenix(
             return float(raw[key]) * scale if key in raw else None
 
         metrics = ProtenixMetrics(
-            confidence_score=_maybe_float("ranking_score"),
+            ranking_score=_maybe_float("ranking_score"),
             ptm=_maybe_float("ptm"),
             iptm=_maybe_float("iptm"),
             avg_plddt=_maybe_float("plddt", scale=1 / 100.0),
@@ -826,19 +835,19 @@ def _run_on_colabfold(
     # The best sample by ranking score, as the reference keeps; cf-af3 scores Protenix-2 with the same formula.
     sample = max(result["samples"], key=lambda sample: sample["summary"]["ranking_score"])
     fold = colabfold_metrics(sample["confidences"], sample["summary"])
-    pair_iptm = np.asarray(fold["pair_chains_iptm"], dtype=np.float64)
+    pair_iptm = np.asarray(fold["chain_pair_iptm"], dtype=np.float64)
     np.fill_diagonal(pair_iptm, 0.0)
     metrics = ProtenixMetrics(
-        confidence_score=fold["ranking_score"],
+        ranking_score=fold["ranking_score"],
         ptm=fold["ptm"],
         iptm=fold["iptm"] or 0.0,  # Protenix reports 0 for a single chain
-        avg_plddt=fold["plddt"] / 100.0,
+        avg_plddt=fold["plddt"],
         gpde=fold["gpde"],
         avg_pae=fold["avg_pae"],
         pae=fold["pae"] if config.include_pae_matrix else None,
-        chain_ptm=fold["chains_ptm"],
-        # Protenix reports each chain's pLDDT on 0 to 1 and no chain's ipTM with itself; cf-af3 writes 0 to 100 and its pTM.
-        chain_plddt=[value / 100.0 for value in fold["chains_plddt"]],
+        chain_ptm=fold["chain_ptm"],
+        # Protenix reports no chain's ipTM with itself, where cf-af3 writes its pTM.
+        chain_plddt=fold["chain_plddt"],
         chain_pair_iptm=pair_iptm.tolist(),
         has_clash=fold["has_clash"],
     )

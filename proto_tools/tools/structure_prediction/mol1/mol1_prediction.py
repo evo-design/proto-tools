@@ -170,7 +170,7 @@ class Mol1Metrics(Metrics):
 
     Metrics documented in ``metric_spec``:
         ranking_score (float): Upstream sample ranking score, including clash penalties.
-        avg_plddt (float): Mean atom pLDDT on the 0-100 scale.
+        avg_plddt (float): Mean atom pLDDT on the 0-1 scale.
         ptm (float): Predicted TM-score on the 0-1 scale.
         iptm (float): Interface pTM on the 0-1 scale; zero for single chains.
         gpde (float): Global predicted distance error in angstroms.
@@ -189,13 +189,7 @@ class Mol1Metrics(Metrics):
             "max": None,
             "better_values_are": "higher",
         },
-        "avg_plddt": {
-            "availability": "always",
-            "type": "float",
-            "min": 0.0,
-            "max": 100.0,
-            "better_values_are": "higher",
-        },
+        "avg_plddt": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "ptm": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "iptm": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "gpde": {"availability": "always", "type": "float", "min": 0.0, "max": None, "better_values_are": "lower"},
@@ -218,14 +212,16 @@ class Mol1Metrics(Metrics):
             "availability": "when include_pae_matrix=True",
             "type": "list[list[float]]",
             "min": 0.0,
-            "max": None,
+            "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
         "avg_pae": {
             "availability": "when include_pae_matrix=True",
             "type": "float",
             "min": 0.0,
-            "max": None,
+            "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
     }
@@ -447,7 +443,7 @@ def _fold_on_colabfold(
     # The best sample by ranking score, as the reference keeps; cf-af3 scores Mol-1 with the same formula.
     sample = max(result["samples"], key=lambda sample: sample["summary"]["ranking_score"])
     fold = colabfold_metrics(sample["confidences"], sample["summary"])
-    pair_iptm = np.asarray(fold["pair_chains_iptm"], dtype=np.float64)
+    pair_iptm = np.asarray(fold["chain_pair_iptm"], dtype=np.float64)
     np.fill_diagonal(pair_iptm, 0.0)
     metrics: dict[str, Any] = {
         "ranking_score": fold["ranking_score"],
@@ -456,8 +452,8 @@ def _fold_on_colabfold(
         "iptm": fold["iptm"] or 0.0,
         "gpde": fold["gpde"],
         "has_clash": fold["has_clash"],
-        # Mol-1 reports each chain's pLDDT on 0 to 1 and no chain's ipTM with itself; cf-af3 writes 0 to 100 and its pTM.
-        "chain_plddt": [value / 100.0 for value in fold["chains_plddt"]],
+        # Mol-1 reports no chain's ipTM with itself, where cf-af3 writes its pTM.
+        "chain_plddt": fold["chain_plddt"],
         "chain_pair_iptm": pair_iptm.tolist(),
     }
     if config.include_pae_matrix:

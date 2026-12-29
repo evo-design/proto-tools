@@ -270,9 +270,9 @@ def colabfold_metrics(confidences: dict[str, Any], summary: dict[str, Any]) -> d
         summary (dict[str, Any]): Parsed ``<out>_summary_confidences.json``.
 
     Returns:
-        dict[str, Any]: ``ptm``, ``iptm`` (None for monomers), ``ranking_score``, ``plddt`` (0-100),
-            ``fraction_disordered``, ``has_clash``, ``chains_ptm``, ``chains_plddt``,
-            ``pair_chains_iptm``, ``pae`` (Angstroms), ``avg_pae``, plus ``gpde``, ``complex_pde``,
+        dict[str, Any]: ``ptm``, ``iptm`` (None for monomers), ``ranking_score``, ``plddt`` (0-1),
+            ``fraction_disordered``, ``has_clash``, ``chain_ptm``, ``chain_plddt`` (0-1),
+            ``chain_pair_iptm``, ``pae`` (Angstroms), ``avg_pae``, plus ``gpde``, ``complex_pde``,
             and ``complex_ipde`` when PDE is present.
     """
     pae = np.asarray(confidences["pae"], dtype=np.float64)
@@ -280,12 +280,13 @@ def colabfold_metrics(confidences: dict[str, Any], summary: dict[str, Any]) -> d
         "ptm": float(summary["ptm"]),
         "iptm": float(summary["iptm"]) if summary.get("iptm") is not None else None,
         "ranking_score": float(summary["ranking_score"]),
-        "plddt": float(summary["mean_plddt"]),
+        # cf-af3 writes mean_plddt and chain_plddt on AlphaFold 3's 0-100 scale; proto-tools reports 0-1.
+        "plddt": float(summary["mean_plddt"]) / 100.0,
         "fraction_disordered": float(summary["fraction_disordered"]),
         "has_clash": bool(summary["has_clash"]),
-        "chains_ptm": [float(value) for value in summary["chain_ptm"]],
-        "chains_plddt": [float(value) for value in summary["chain_plddt"]],
-        "pair_chains_iptm": [[float(value) for value in row] for row in summary["chain_pair_iptm"]],
+        "chain_ptm": [float(value) for value in summary["chain_ptm"]],
+        "chain_plddt": [float(value) / 100.0 for value in summary["chain_plddt"]],
+        "chain_pair_iptm": [[float(value) for value in row] for row in summary["chain_pair_iptm"]],
         "pae": confidences["pae"],
         "avg_pae": float(pae.mean()),
     }

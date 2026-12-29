@@ -175,7 +175,7 @@ def test_worker_passes_every_setting_and_boltz2s_own_sampler(monkeypatch, subsam
 def test_metrics_are_boltz2s(sent):
     metrics = _fold(Boltz2Config(backend="colabfold", use_msa=False)).metrics
     assert metrics["confidence_score"] == pytest.approx((4 * 0.8 + 0.6) / 5)
-    assert (metrics["complex_plddt"], metrics["iptm"], metrics["ptm"]) == (0.8, 0.6, 0.7)
+    assert (metrics["avg_plddt"], metrics["iptm"], metrics["ptm"]) == (0.8, 0.6, 0.7)
     assert metrics["complex_pde"] == pytest.approx(2.0)
     assert metrics["complex_ipde"] == pytest.approx(2.5, rel=1e-5)
     assert "pae" not in metrics
@@ -184,7 +184,7 @@ def test_metrics_are_boltz2s(sent):
 def test_the_best_sample_is_boltz2s_not_cf_af3s(sent):
     """The reference keeps the sample with the highest confidence score; cf-af3 ranks by AlphaFold 3's score."""
     metrics = _fold(Boltz2Config(backend="colabfold", use_msa=False, diffusion_samples=2)).metrics
-    assert metrics["complex_plddt"] == pytest.approx(0.9)
+    assert metrics["avg_plddt"] == pytest.approx(0.9)
 
 
 def test_pae_matrix_on_request(sent):

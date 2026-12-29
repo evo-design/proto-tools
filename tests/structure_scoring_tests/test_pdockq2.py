@@ -112,7 +112,7 @@ def test_run_pdockq2_matches_hand_computation(tmp_path):
     assert out.success
     assert out.tool_id == "pdockq2"
     assert out.metrics.num_interface_contacts == 7
-    assert out.metrics.avg_interface_plddt == pytest.approx(70.0)
+    assert out.metrics.avg_interface_plddt == pytest.approx(0.70)
 
     pae_vals = np.array([3.0, 3.0, 15.0, 3.0, 3.0, 15.0, 15.0])
     expected_norm_pae = float(np.mean(1.0 / (1.0 + (pae_vals / 10.0) ** 2)))
@@ -120,8 +120,8 @@ def test_run_pdockq2_matches_hand_computation(tmp_path):
     assert out.metrics.pdockq2 == pytest.approx(_pmidockq_sigmoid(70.0 * expected_norm_pae))
 
     by_chain = {row.chain_id: row for row in out.metrics.interfaces}
-    assert by_chain["A"].if_plddt == pytest.approx(90.0)
-    assert by_chain["B"].if_plddt == pytest.approx(70.0)
+    assert by_chain["A"].if_plddt == pytest.approx(0.90)
+    assert by_chain["B"].if_plddt == pytest.approx(0.70)
     assert by_chain["A"].neighbor_chains == "B"
     assert by_chain["B"].neighbor_chains == "A"
     assert_metrics_in_spec(out)
@@ -139,7 +139,7 @@ def test_bundled_barnase_barstar_scores_as_published():
     assert out.success
     assert out.metrics.pdockq2 == pytest.approx(0.9404, abs=1e-3)
     assert out.metrics.num_interface_contacts == 100
-    assert out.metrics.avg_interface_plddt == pytest.approx(97.92, abs=0.01)
+    assert out.metrics.avg_interface_plddt == pytest.approx(0.9792, abs=1e-4)
 
     by_chain = {row.chain_id: row for row in out.metrics.interfaces}
     assert by_chain["A"].neighbor_chains == "B"
@@ -220,7 +220,7 @@ def test_interface_plddt_is_contact_pair_weighted(tmp_path):
 
     out = run_pdockq2(PDockQ2Input(structure=structure, binder_chain="A", target_chains=["B"]), PDockQ2Config())
     by_chain = {row.chain_id: row for row in out.metrics.interfaces}
-    assert by_chain["B"].if_plddt == pytest.approx(70.0)
+    assert by_chain["B"].if_plddt == pytest.approx(0.70)
 
 
 @pytest.mark.uses_env

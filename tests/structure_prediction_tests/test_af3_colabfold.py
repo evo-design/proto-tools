@@ -146,7 +146,7 @@ def test_worker_passes_every_setting_and_alphafold3s_own_sampler(monkeypatch):
 def test_the_best_sample_of_every_seed_is_kept_with_alphafold3s_metrics(sent):
     metrics = _fold(AlphaFold3Config(backend="colabfold", use_msa=False)).metrics
     assert (metrics["ranking_score"], metrics["ptm"], metrics["iptm"]) == (0.9, 0.8, 0.6)
-    assert metrics["avg_plddt"] == pytest.approx(70.0)  # the mean over atoms, on AlphaFold 3's 0 to 100 scale
+    assert metrics["avg_plddt"] == pytest.approx(0.7)  # the mean over atoms, rescaled off AlphaFold 3's 0-100
     assert metrics["avg_pae"] == pytest.approx(2.5)
     assert metrics["chain_pair_iptm"] == _SUMMARY["chain_pair_iptm"]
     assert "pae" not in metrics

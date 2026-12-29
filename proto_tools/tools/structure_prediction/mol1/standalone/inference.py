@@ -35,7 +35,8 @@ def _extract_structure_and_scores(output_dir: str, include_pae_matrix: bool = Fa
     # Copy the upstream confidence values through unchanged
     metrics = {
         "ranking_score": float(summary["ranking_score"]),
-        "avg_plddt": float(summary["plddt"]),
+        # Upstream writes mean pLDDT on 0-100; proto-tools reports 0-1.
+        "avg_plddt": float(summary["plddt"]) / 100.0,
         "ptm": float(summary["ptm"]),
         "iptm": float(summary["iptm"]),
         "gpde": float(summary["gpde"]),

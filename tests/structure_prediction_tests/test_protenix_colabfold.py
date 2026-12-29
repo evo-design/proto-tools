@@ -150,7 +150,7 @@ def test_worker_passes_every_setting_and_protenixs_own_sampler(monkeypatch):
 
 def test_metrics_are_protenixs_from_the_best_sample(sent):
     metrics = _run(include_pae_matrix=True).metrics
-    assert (metrics["confidence_score"], metrics["ptm"]) == (0.9, 0.8)
+    assert (metrics["ranking_score"], metrics["ptm"]) == (0.9, 0.8)
     assert metrics["avg_plddt"] == 0.8
     assert metrics["chain_plddt"] == [0.85, 0.7]
     assert metrics["chain_pair_iptm"] == [[0.0, 0.6], [0.6, 0.0]]

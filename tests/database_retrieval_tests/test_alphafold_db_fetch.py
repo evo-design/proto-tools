@@ -363,14 +363,14 @@ def test_alphafold_db_fetch_full_p04637_record(caplog):
     assert first_atom[17:20].strip() == "MET"  # TP53 starts with methionine
 
     # pLDDT array must align 1:1 with the sequence and live on structure.metrics
-    plddt_per_residue = output.structure.metrics["plddt_per_residue"]
-    assert len(plddt_per_residue) == output.sequence_length
-    assert all(0 <= v <= 100 for v in plddt_per_residue)
+    per_residue_plddt = output.structure.metrics["per_residue_plddt"]
+    assert len(per_residue_plddt) == output.sequence_length
+    assert all(0 <= v <= 1 for v in per_residue_plddt)
     # Mean of the array equals the reported global mean (within float tolerance)
-    derived_mean = sum(plddt_per_residue) / len(plddt_per_residue)
-    assert derived_mean == pytest.approx(output.structure.metrics["avg_plddt"], abs=0.5)
-    # avg_plddt on the Structure mirrors the top-level mean_plddt metadata
-    assert output.structure.metrics["avg_plddt"] == pytest.approx(output.mean_plddt, abs=1e-6)
+    derived_mean = sum(per_residue_plddt) / len(per_residue_plddt)
+    assert derived_mean == pytest.approx(output.structure.metrics["avg_plddt"], abs=0.005)
+    # avg_plddt reports AFDB's mean_plddt metadata on proto-tools' 0-1 scale
+    assert output.structure.metrics["avg_plddt"] == pytest.approx(output.mean_plddt / 100.0, abs=1e-6)
 
     # PAE and MSA are opt-in
     assert "pae" not in output.structure.metrics
@@ -395,6 +395,8 @@ def test_alphafold_db_fetch_full_p04637_record(caplog):
     assert derived is not None
     assert len(derived) == output.sequence_length
     assert all(0.0 <= v <= 1.0 for v in derived)
+    # The B-factor column and the metric now agree, both on 0-1.
+    assert derived == pytest.approx(per_residue_plddt, abs=0.005)
 
 
 @pytest.mark.network
@@ -488,8 +490,8 @@ def test_workflow_uniprot_then_afdb_yields_consistent_template():
     # 4. KRAS Switch I + Switch II loops are well-defined; nucleotide-binding pocket
     #    residues should be high-confidence. Confirm pLDDT is informative (not flat).
     assert afdb.structure is not None
-    plddt = afdb.structure.metrics["plddt_per_residue"]
-    assert max(plddt) - min(plddt) > 30, "pLDDT array is suspiciously flat for KRAS"
+    plddt = afdb.structure.metrics["per_residue_plddt"]
+    assert max(plddt) - min(plddt) > 0.30, "pLDDT array is suspiciously flat for KRAS"
 
 
 @pytest.mark.network

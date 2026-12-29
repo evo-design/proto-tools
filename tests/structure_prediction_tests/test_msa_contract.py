@@ -152,7 +152,7 @@ _STUBS: dict[str, _Stub] = {
     "chai1-prediction": _Stub(
         _cif_reply(
             "cif_output",
-            {"avg_plddt": 0.8, "ptm": 0.7, "iptm": 0.0, "avg_pae": 1.0, "pae": None, "confidence_score": 0.7},
+            {"avg_plddt": 0.8, "ptm": 0.7, "iptm": 0.0, "avg_pae": 1.0, "pae": None, "ranking_score": 0.7},
         )
     ),
     "esmfold-prediction": _Stub(_esmfold_reply),
@@ -163,19 +163,19 @@ _STUBS: dict[str, _Stub] = {
     "mol1-prediction": _Stub(
         _cif_reply(
             "structure_cif_output",
-            {"avg_plddt": 91.2, "ptm": 0.85, "iptm": 0.0, "gpde": 1.2, "ranking_score": 0.17, "has_clash": False},
+            {"avg_plddt": 0.912, "ptm": 0.85, "iptm": 0.0, "gpde": 1.2, "ranking_score": 0.17, "has_clash": False},
         )
     ),
     "opendde-prediction": _Stub(
         _cif_reply(
             "structure_cif_output",
-            {"avg_plddt": 91.2, "ptm": 0.85, "iptm": 0.0, "gpde": 1.2, "ranking_score": 0.77, "has_clash": False},
+            {"avg_plddt": 0.912, "ptm": 0.85, "iptm": 0.0, "gpde": 1.2, "ranking_score": 0.77, "has_clash": False},
         )
     ),
     "opendde-v2-prediction": _Stub(
         _cif_reply(
             "structure_cif_output",
-            {"avg_plddt": 91.2, "ptm": 0.85, "iptm": 0.0, "gpde": 1.2, "ranking_score": 0.77, "has_clash": False},
+            {"avg_plddt": 0.912, "ptm": 0.85, "iptm": 0.0, "gpde": 1.2, "ranking_score": 0.77, "has_clash": False},
         )
     ),
     "protenix-prediction": _Stub(

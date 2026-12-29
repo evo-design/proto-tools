@@ -237,7 +237,7 @@ def run_opendde_v2_prediction(inputs: OpenDDEV2Input, config: OpenDDEV2Config, i
     Example:
         >>> inputs = OpenDDEV2Input(complexes=[["MVLSPADKTNVKAAW", "GSSGSSGSS"]])
         >>> result = run_opendde_v2_prediction(inputs, OpenDDEV2Config())
-        >>> print(f"pLDDT: {result.structures[0].metrics['avg_plddt']:.1f}")
+        >>> print(f"pLDDT: {result.structures[0].metrics['avg_plddt']:.3f}")
     """
     base_seed = config.seed if config.seed is not None else config.get_random_int()
     # Advance the seed per complex so duplicate inputs get distinct seeds.

@@ -37,7 +37,7 @@ _STANDALONE_DIR = (
 _CRO_SEQUENCE = "MQTQNNSREKQAAALERLFLSCFLKDPVPKPLQEGTCDDVLCRELLNESETHLVQSIFRKESKVPGA"
 # A short, foldable peptide for GPU smoke tests.
 _TINY_PEPTIDE = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ"
-_METRICS = {"avg_plddt": 91.2, "ptm": 0.85, "iptm": 0.4, "gpde": 1.2, "ranking_score": 0.77, "has_clash": False}
+_METRICS = {"avg_plddt": 0.912, "ptm": 0.85, "iptm": 0.4, "gpde": 1.2, "ranking_score": 0.77, "has_clash": False}
 _PAE = [[0.0, 1.5], [1.5, 0.0]]
 
 
@@ -240,7 +240,8 @@ def _write_prediction_sample(root, seed, rank, score, chain_id, pae=None):
     directory = root / "job" / f"seed_{seed}" / "predictions"
     directory.mkdir(parents=True, exist_ok=True)
     summary = {key: value for key, value in _METRICS.items() if key != "avg_plddt"}
-    summary.update(plddt=_METRICS["avg_plddt"], ranking_score=score)
+    # Upstream writes mean pLDDT on 0-100; the worker divides, so _METRICS already holds 0-1.
+    summary.update(plddt=_METRICS["avg_plddt"] * 100.0, ranking_score=score)
     (directory / f"job_summary_confidence_sample_{rank}.json").write_text(json.dumps(summary))
     cif = synthetic_cif([chain_id])
     (directory / f"job_sample_{rank}.cif").write_text(cif)
@@ -262,7 +263,7 @@ def test_opendde_v2_extracts_the_best_ranked_sample(standalone_module, tmp_path,
     assert output["structure_cif_output"] == winner_cif
     metrics = output["metrics"]
     assert metrics["ranking_score"] == pytest.approx(0.8)
-    assert metrics["avg_plddt"] == pytest.approx(91.2)
+    assert metrics["avg_plddt"] == pytest.approx(0.912)
     if include_pae_matrix:
         assert metrics["pae"] == _PAE
         assert metrics["avg_pae"] == pytest.approx(0.75)
@@ -393,7 +394,7 @@ def test_opendde_v2_folds_a_heterodimer(model_checkpoint):
     assert "pae" not in structure.metrics
     per_residue = structure.per_residue_plddt
     assert per_residue is not None
-    assert sum(per_residue) / len(per_residue) == pytest.approx(structure.metrics["avg_plddt"] / 100.0, abs=0.05)
+    assert sum(per_residue) / len(per_residue) == pytest.approx(structure.metrics["avg_plddt"], abs=0.05)
     assert_metrics_in_spec(result)
 
 

@@ -78,7 +78,7 @@ class AlphaFold3Metrics(Metrics):
     """Per-structure metrics emitted by AlphaFold3 prediction.
 
     Metrics documented in ``metric_spec``:
-        avg_plddt (float): Average predicted LDDT score (0-100). Always present.
+        avg_plddt (float): Average predicted LDDT score (0-1). Always present.
         avg_pae (float): Average predicted aligned error. Always present.
         pae (list[list[float]]): Full per-residue PAE matrix in Å. Present when include_pae_matrix=True.
         ptm (float): Predicted TM-score (0-1). Depends on model output.
@@ -88,19 +88,21 @@ class AlphaFold3Metrics(Metrics):
     """
 
     metric_spec: ClassVar[dict[str, MetricSpec]] = {
-        "avg_plddt": {
+        "avg_plddt": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
+        "avg_pae": {
             "availability": "always",
             "type": "float",
             "min": 0.0,
-            "max": 100.0,
-            "better_values_are": "higher",
+            "max": 32.0,
+            "unit": "Å",
+            "better_values_are": "lower",
         },
-        "avg_pae": {"availability": "always", "type": "float", "min": 0.0, "max": None, "better_values_are": "lower"},
         "pae": {
             "availability": "when include_pae_matrix=True",
             "type": "list[list[float]]",
             "min": 0.0,
-            "max": None,
+            "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
         "ptm": {
@@ -417,11 +419,11 @@ def _run_on_colabfold(
     sample = max(result["samples"], key=lambda sample: sample["summary"]["ranking_score"])
     fold = colabfold_metrics(sample["confidences"], sample["summary"])
     metrics: dict[str, Any] = {
-        "avg_plddt": float(np.mean(sample["confidences"]["atom_plddts"])),
+        "avg_plddt": float(np.mean(sample["confidences"]["atom_plddts"])) / 100.0,
         "avg_pae": fold["avg_pae"],
         "ptm": fold["ptm"],
         "iptm": fold["iptm"],
-        "chain_pair_iptm": fold["pair_chains_iptm"],
+        "chain_pair_iptm": fold["chain_pair_iptm"],
         "ranking_score": fold["ranking_score"],
     }
     if config.include_pae_matrix:

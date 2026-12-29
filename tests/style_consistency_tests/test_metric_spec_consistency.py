@@ -52,38 +52,6 @@ def _discover_metrics_subclasses() -> list[type[Metrics]]:
 _METRIC_SUBCLASSES = _discover_metrics_subclasses()
 _IDS = [c.__qualname__ for c in _METRIC_SUBCLASSES]
 
-# Metric names whose spec still differs between the tools reporting them, and units still
-# spelled outside the canonical vocabulary. Both are shrinking ratchets of debt that predates
-# the requirement, not an allowance: adding a name or a unit here needs a reason, and the
-# staleness guards below fail once an entry is no longer earning its place.
-#
-# ``avg_plddt`` is the one that matters most. Half the tools reporting it bound it to 1.0 and
-# half to 100.0, so a consumer reading it across tools is comparing two scales under one name,
-# and nothing in a schema catches that because both are floats.
-_KNOWN_SPEC_CONFLICTS = frozenset(
-    {
-        "avg_pae",
-        "avg_plddt",
-        "confidence_score",
-        "interface_hbonds",
-        "interface_hydrophobicity",
-        "pae",
-        "sap_score",
-        "surface_hydrophobicity",
-    }
-)
-
-_KNOWN_NON_CANONICAL_UNITS = frozenset(
-    {
-        "angstrom",  # -> "Å"
-        "fraction",  # -> None; a 0-to-1 score is not a quantity of anything
-        "log10(IC50 μM)",  # a transformed quantity rather than a unit; needs its own decision
-        "percent",  # -> "%"
-        "REU/Å^2",  # -> "REU/Å²"
-        "Å^2",  # -> "Å²"
-    }
-)
-
 
 def _spec_signature(spec: dict[str, Any]) -> tuple[Any, ...]:
     """The parts of a spec that must agree when two tools report the same metric name.
@@ -245,7 +213,7 @@ def test_a_shared_metric_name_means_the_same_thing_in_every_tool() -> None:
     """
     offenders: list[str] = []
     for metric_name, variants in sorted(_specs_by_metric_name().items()):
-        if len(variants) == 1 or metric_name in _KNOWN_SPEC_CONFLICTS:
+        if len(variants) == 1:
             continue
         rendered = "; ".join(
             f"{dict(zip(('type', 'min', 'max', 'unit', 'better_values_are'), signature, strict=True))} "
@@ -265,33 +233,11 @@ def test_every_unit_is_in_the_canonical_vocabulary() -> None:
     offenders = sorted(
         f"{unit!r} in {', '.join(sorted(where)[:4])}{'...' if len(where) > 4 else ''}"
         for unit, where in _units_in_use().items()
-        if unit not in CANONICAL_UNITS and unit not in _KNOWN_NON_CANONICAL_UNITS
+        if unit not in CANONICAL_UNITS
     )
     assert not offenders, (
         "units outside CANONICAL_UNITS:\n  "
         + "\n  ".join(offenders)
         + f"\nCanonical units are {sorted(CANONICAL_UNITS)}; add the unit to that vocabulary only if it "
         "is genuinely a new quantity."
-    )
-
-
-def test_the_known_conflict_ratchets_hold_nothing_stale() -> None:
-    """Every ratchet entry still describes a real problem, so the lists shrink and never linger.
-
-    Without this, a name stays listed after it is fixed and the suite stops noticing when it
-    regresses, which is the failure mode a ratchet is supposed to prevent.
-    """
-    variants = _specs_by_metric_name()
-    resolved = sorted(name for name in _KNOWN_SPEC_CONFLICTS if len(variants.get(name, {})) <= 1)
-    assert not resolved, (
-        f"_KNOWN_SPEC_CONFLICTS lists {resolved}, which no longer conflict (or are no longer declared "
-        "anywhere); drop them so a regression fails this suite again"
-    )
-
-    units = _units_in_use()
-    unused = sorted(unit for unit in _KNOWN_NON_CANONICAL_UNITS if unit not in units)
-    assert not unused, f"_KNOWN_NON_CANONICAL_UNITS lists {unused}, which nothing uses any more; drop them"
-    now_canonical = sorted(unit for unit in _KNOWN_NON_CANONICAL_UNITS if unit in CANONICAL_UNITS)
-    assert not now_canonical, (
-        f"_KNOWN_NON_CANONICAL_UNITS lists {now_canonical}, which CANONICAL_UNITS now accepts; drop them"
     )

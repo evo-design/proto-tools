@@ -6,7 +6,7 @@ Example:
     >>> from proto_tools.tools.structure_prediction.opendde import run_opendde, OpenDDEConfig, OpenDDEInput
     >>> inputs = OpenDDEInput(complexes=[["MVLSPADKTNVKAAW", "GSSGSSGSS"]])
     >>> result = run_opendde(inputs, OpenDDEConfig())
-    >>> print(f"pLDDT: {result.structures[0].metrics['avg_plddt']:.1f}")
+    >>> print(f"pLDDT: {result.structures[0].metrics['avg_plddt']:.3f}")
 """
 
 import json
@@ -84,7 +84,7 @@ class OpenDDEMetrics(Metrics):
     """Per-structure metrics emitted by OpenDDE prediction.
 
     Metrics documented in ``metric_spec``:
-        avg_plddt (float): Mean predicted LDDT score (0-100). Always present.
+        avg_plddt (float): Mean predicted LDDT score (0-1). Always present.
         ptm (float): Predicted TM-score (0-1). Always present.
         iptm (float): Interface predicted TM-score (0-1); 0.0 for single-chain inputs.
         gpde (float): Global predicted distance error (lower is better). Always present.
@@ -95,13 +95,7 @@ class OpenDDEMetrics(Metrics):
     """
 
     metric_spec: ClassVar[dict[str, MetricSpec]] = {
-        "avg_plddt": {
-            "availability": "always",
-            "type": "float",
-            "min": 0.0,
-            "max": 100.0,
-            "better_values_are": "higher",
-        },
+        "avg_plddt": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "ptm": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "iptm": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "gpde": {"availability": "always", "type": "float", "min": 0.0, "max": None, "better_values_are": "lower"},
@@ -124,6 +118,7 @@ class OpenDDEMetrics(Metrics):
             "type": "float",
             "min": 0.0,
             "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
         "pae": {
@@ -131,6 +126,7 @@ class OpenDDEMetrics(Metrics):
             "type": "list[list[float]]",
             "min": 0.0,
             "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
     }
@@ -355,7 +351,7 @@ def run_opendde(inputs: OpenDDEInput, config: OpenDDEConfig, instance: Any = Non
         >>> inputs = OpenDDEInput(complexes=[["MVLSPADKTNVKAAW", "GSSGSSGSS"]])
         >>> config = OpenDDEConfig(num_steps=200, num_cycles=10, verbose=True)
         >>> result = run_opendde(inputs, config)
-        >>> print(f"pLDDT: {result.structures[0].metrics['avg_plddt']:.1f}")
+        >>> print(f"pLDDT: {result.structures[0].metrics['avg_plddt']:.3f}")
     """
     base_seed = config.seed if config.seed is not None else config.get_random_int()
     # Advance the seed per complex so duplicate inputs get distinct seeds.

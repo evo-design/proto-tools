@@ -163,7 +163,7 @@ def test_worker_passes_every_setting_and_openddes_own_sampler(monkeypatch, toolk
 def test_the_best_sample_is_kept_with_openddes_metrics(sent, toolkit):
     metrics = _fold(toolkit).metrics
     assert (metrics["ranking_score"], metrics["ptm"], metrics["iptm"]) == (0.9, 0.8, 0.6)
-    assert metrics["avg_plddt"] == 80.0
+    assert metrics["avg_plddt"] == 0.8  # cf-af3 writes mean_plddt on 0-100
     assert metrics["gpde"] == pytest.approx(2.0)  # the PDE weighted by contact probability
     assert metrics["has_clash"] is False
     assert "pae" not in metrics and "avg_pae" not in metrics

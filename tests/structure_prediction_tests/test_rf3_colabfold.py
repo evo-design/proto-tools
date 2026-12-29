@@ -139,7 +139,7 @@ def test_the_best_sample_is_kept_by_rf3s_ranking_score_with_rf3s_metrics(sent):
     assert metrics["iptm"] == 0.6  # the sample cf-af3 ranks lower
     assert metrics["ranking_score"] == pytest.approx(0.8 * 0.6 + 0.2 * 0.5)  # no disorder term
     assert metrics["avg_plddt"] == 0.8
-    assert metrics["chain_ptm"] == [0.7, 0.85]  # each chain's pLDDT on 0 to 1, chains sorted
+    assert metrics["chain_plddt"] == [0.7, 0.85]  # each chain's pLDDT on 0 to 1, chains sorted
     assert metrics["avg_pae"] == pytest.approx(22 / 9, abs=1e-4)
     assert metrics["pde"] == pytest.approx(2.0)
     # Both directions between the chains: PAE 4, 6, 8, 2 and PDE 3, 5, 3, 5.

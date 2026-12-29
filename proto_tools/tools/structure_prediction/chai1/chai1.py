@@ -109,26 +109,36 @@ class Chai1Metrics(Metrics):
         iptm (float): Interface predicted TM-score (0-1). Always present.
         avg_pae (float): Average predicted aligned error. Always present.
         pae (list[list[float]]): Full per-token PAE matrix in Å. Present when include_pae_matrix=True.
-        confidence_score (float): Chai-1 confidence score. Always present.
+        ranking_score (float): AlphaFold 3 ranking score, ``0.2*ptm + 0.8*iptm``
+            less a clash penalty, so a clashing prediction scores well below
+            zero. Always present.
     """
 
     metric_spec: ClassVar[dict[str, MetricSpec]] = {
         "avg_plddt": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "ptm": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "iptm": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
-        "avg_pae": {"availability": "always", "type": "float", "min": 0.0, "max": None, "better_values_are": "lower"},
+        "avg_pae": {
+            "availability": "always",
+            "type": "float",
+            "min": 0.0,
+            "max": 32.0,
+            "unit": "Å",
+            "better_values_are": "lower",
+        },
         "pae": {
             "availability": "when include_pae_matrix=True",
             "type": "list[list[float]]",
             "min": 0.0,
-            "max": None,
+            "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
-        "confidence_score": {
+        "ranking_score": {
             "availability": "always",
             "type": "float",
-            "min": 0.0,
-            "max": 1.0,
+            "min": None,
+            "max": None,
             "better_values_are": "higher",
         },
     }
@@ -361,8 +371,9 @@ def run_chai1(inputs: Chai1Input, config: Chai1Config, instance: Any = None) -> 
                     predictions of chain-chain interactions. Only meaningful for multi-chain
                     complexes.
 
-                confidence_score: Overall confidence score combining
-                    multiple quality metrics. Higher values indicate more reliable predictions.
+                ranking_score: AlphaFold 3 ranking score used to pick the best
+                    sample. Higher is better, and a clash penalty can drive it
+                    far below zero.
 
     Raises:
         ValueError: If total tokens exceed 2,048, if entity types are invalid
@@ -712,7 +723,7 @@ def _colabfold_sample_metrics(sample: dict[str, Any], include_pae_matrix: bool) 
         "ptm": ptm,
         "iptm": iptm,
         "avg_pae": float(np.mean(pae)),
-        "confidence_score": 0.2 * ptm + 0.8 * iptm - 100.0 * clash,
+        "ranking_score": 0.2 * ptm + 0.8 * iptm - 100.0 * clash,
     }
     if include_pae_matrix:
         metrics["pae"] = pae
@@ -742,7 +753,7 @@ def _run_on_colabfold(config: Chai1Config, comp: Complex, complex_msas: Any, ins
     # The best sample by chai-lab's own score, as the reference keeps: cf-af3 ranks by AlphaFold 3's.
     sample, metrics = max(
         ((sample, _colabfold_sample_metrics(sample, config.include_pae_matrix)) for sample in result["samples"]),
-        key=lambda scored: scored[1]["confidence_score"],
+        key=lambda scored: scored[1]["ranking_score"],
     )
     structure = Structure(
         structure=sample["structure"],

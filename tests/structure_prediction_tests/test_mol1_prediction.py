@@ -23,7 +23,7 @@ _persistent_tool = make_persistent_fixture("mol1")
 
 _PEPTIDE = "NLYIQWLKDGGPSSGRPPPS"
 _METRICS = {
-    "avg_plddt": 91.2,
+    "avg_plddt": 0.912,
     "ptm": 0.85,
     "iptm": 0.0,
     "gpde": 1.2,
@@ -237,7 +237,8 @@ def _write_prediction_sample(root, seed, rank, score, chain_id, pae=None):
     directory = root / "job" / f"seed_{seed}" / "predictions"
     directory.mkdir(parents=True, exist_ok=True)
     summary = {key: value for key, value in _METRICS.items() if key != "avg_plddt"}
-    summary.update(plddt=_METRICS["avg_plddt"], ranking_score=score)
+    # Upstream writes mean pLDDT on 0-100; the worker divides, so _METRICS already holds 0-1.
+    summary.update(plddt=_METRICS["avg_plddt"] * 100.0, ranking_score=score)
     (directory / f"job_summary_confidence_sample_{rank}.json").write_text(json.dumps(summary))
     cif = synthetic_cif([chain_id])
     (directory / f"job_sample_{rank}.cif").write_text(cif)
@@ -247,7 +248,7 @@ def _write_prediction_sample(root, seed, rank, score, chain_id, pae=None):
 
 
 @pytest.mark.parametrize("include_pae", [False, True])
-def test_mol1_standalone_selects_best_sample_without_rescaling_confidence(standalone_module, tmp_path, include_pae):
+def test_mol1_standalone_selects_best_sample_and_rescales_mean_plddt(standalone_module, tmp_path, include_pae):
     """Selection spans seeds and reads PAE only from the winning sample when requested."""
     _write_prediction_sample(tmp_path, seed=101, rank=0, score=-99.0, chain_id="Loser")
     pae = [[0.0, 1.5], [1.5, 0.0]]
@@ -258,7 +259,7 @@ def test_mol1_standalone_selects_best_sample_without_rescaling_confidence(standa
     assert output["structure_cif_output"] == winner_cif
     metrics = output["metrics"]
     assert metrics["ranking_score"] == pytest.approx(0.8)
-    assert metrics["avg_plddt"] == pytest.approx(91.2)
+    assert metrics["avg_plddt"] == pytest.approx(0.912)
     assert metrics["chain_plddt"] == [0.912]
     assert metrics["iptm"] == 0.0
     assert metrics["chain_pair_iptm"] == [[0.0]]

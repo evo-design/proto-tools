@@ -148,7 +148,7 @@ def test_rf3_multi_chain_populates_chain_pair_matrices():
     )
     assert result.success
     m = result.structures[0].metrics
-    assert len(m.chain_ptm) == 2
+    assert len(m.chain_plddt) == 2
     assert m.iptm is not None
     assert len(m.chain_pair_pae) == 2 and len(m.chain_pair_pae[0]) == 2
     assert m.chain_pair_pae[0][0] == 0.0 and m.chain_pair_pae[1][1] == 0.0
@@ -176,7 +176,7 @@ def test_rf3_single_chain_metrics_and_seed_advances_per_complex():
     assert 0.0 <= m.ptm <= 1.0
     assert m.avg_pae >= 0.0
     assert m.pde >= 0.0
-    assert len(m.chain_ptm) == 1
+    assert len(m.chain_plddt) == 1
     # Single-chain inputs get empty chain-pair matrices (no pair to compute).
     assert m.chain_pair_pae == []
     assert m.chain_pair_pde == []

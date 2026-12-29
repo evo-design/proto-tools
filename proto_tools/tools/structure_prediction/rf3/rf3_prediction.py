@@ -88,8 +88,8 @@ class RF3Metrics(Metrics):
         ranking_score (float): RF3 composite ranking score
             (``0.8*iptm + 0.2*ptm - 100*has_clash``); used to select the best
             sample. Always present.
-        chain_ptm (list[float]): Per-chain mean pLDDT in ``[0, 1]`` (note: upstream
-            uses the ``chain_ptm`` key for pLDDT despite the name; see comment in
+        chain_plddt (list[float]): Per-chain mean pLDDT in ``[0, 1]`` (upstream
+            carries it under a ``chain_ptm`` key despite the name; see comment in
             ``standalone/inference.py``). Always present.
         chain_pair_pae (list[list[float]]): Symmetric n-by-n chain-pair PAE
             matrix in Å (diagonal 0.0). Always present.
@@ -142,7 +142,7 @@ class RF3Metrics(Metrics):
             "max": None,
             "better_values_are": "higher",
         },
-        "chain_ptm": {
+        "chain_plddt": {
             "availability": "always",
             "type": "list[float]",
             "min": 0.0,
@@ -467,7 +467,8 @@ def run_rf3_prediction_on_complex(
         "avg_pae": float(raw_metrics["avg_pae"]),
         "pde": float(raw_metrics["pde"]),
         "ranking_score": float(raw_metrics["ranking_score"]),
-        "chain_ptm": raw_metrics["chain_ptm"],
+        # The worker mirrors upstream's `chain_ptm` key, which carries pLDDT rather than pTM.
+        "chain_plddt": raw_metrics["chain_ptm"],
         "chain_pair_pae": raw_metrics["chain_pair_pae"],
         "chain_pair_pae_min": raw_metrics["chain_pair_pae_min"],
         "chain_pair_pde": raw_metrics["chain_pair_pde"],
@@ -538,25 +539,25 @@ def _colabfold_sample_metrics(sample: dict[str, Any]) -> dict[str, Any]:
     """Convert a ``cf-af3`` sample's confidence outputs into RF3's metric definitions.
 
     Recomputes RF3-specific aggregates from the PAE/PDE matrices: ranking score without a disorder
-    term (single-chain ipTM = 0), ``chain_ptm`` as per-chain pLDDT on 0-1, and chains sorted by ID.
+    term (single-chain ipTM = 0), ``chain_plddt`` as per-chain pLDDT on 0-1, and chains sorted by ID.
     """
     confidences, summary = sample["confidences"], sample["summary"]
     fold = colabfold_metrics(confidences, summary)
     pae = np.asarray(confidences["pae"], dtype=np.float64)
     pde = np.asarray(confidences["pde"], dtype=np.float64)
     chains = np.asarray(confidences["token_chain_ids"])
-    chain_plddt = dict(zip(summary["chain_ids"], fold["chains_plddt"], strict=True))
+    chain_plddt = dict(zip(summary["chain_ids"], fold["chain_plddt"], strict=True))
     order = sorted(chain_plddt)
     multichain = len(order) > 1 and fold["iptm"] is not None
     metrics: dict[str, Any] = {
-        "avg_plddt": round(fold["plddt"] / 100.0, 4),
+        "avg_plddt": round(fold["plddt"], 4),
         "ptm": fold["ptm"],
         "avg_pae": round(float(pae.mean()), 4),
         "pde": round(float(pde.mean()), 4),
         "ranking_score": round(
             0.8 * (fold["iptm"] if multichain else 0.0) + 0.2 * fold["ptm"] - 100 * fold["has_clash"], 4
         ),
-        "chain_ptm": [round(chain_plddt[chain] / 100.0, 2) for chain in order],
+        "chain_plddt": [round(chain_plddt[chain], 2) for chain in order],
         "chain_pair_pae": _chain_pair_error(pae, chains, order, np.mean),
         "chain_pair_pae_min": _chain_pair_error(pae, chains, order, np.min),
         "chain_pair_pde": _chain_pair_error(pde, chains, order, np.mean),

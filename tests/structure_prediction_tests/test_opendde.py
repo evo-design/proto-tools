@@ -418,7 +418,7 @@ def test_opendde_run_builds_structure_with_metrics(monkeypatch):
     """run_opendde threads config through dispatch and assembles OpenDDEMetrics (monomer iptm=0.0)."""
     captured: dict = {}
     metrics = {
-        "avg_plddt": 91.2,
+        "avg_plddt": 0.912,
         "ptm": 0.85,
         "iptm": 0.0,
         "gpde": 1.2,
@@ -451,7 +451,7 @@ def test_opendde_run_builds_structure_with_metrics(monkeypatch):
     assert is_valid_structure(structure.structure_cif)
 
     m = structure.metrics
-    assert m["avg_plddt"] == pytest.approx(91.2)
+    assert m["avg_plddt"] == pytest.approx(0.912)
     assert m["ptm"] == pytest.approx(0.85)
     assert m["gpde"] == pytest.approx(1.2)
     assert m["ranking_score"] == pytest.approx(0.77)
@@ -474,7 +474,7 @@ def test_opendde_iptm_surfaced_when_present(monkeypatch):
     """A non-None iptm from the worker is carried onto OpenDDEMetrics."""
     captured: dict = {}
     metrics = {
-        "avg_plddt": 80.0,
+        "avg_plddt": 0.8,
         "ptm": 0.7,
         "iptm": 0.62,
         "gpde": 2.0,
@@ -501,7 +501,7 @@ def test_opendde_iptm_surfaced_when_present(monkeypatch):
 def test_opendde_atom_confidence_opt_out(monkeypatch, include_pae_matrix, b_factor_type):
     """atom_confidence=False skips per-atom pLDDT (zero B-factors, UNKNOWN) unless the PAE matrix needs it."""
     captured: dict = {}
-    metrics = {"avg_plddt": 80.0, "ptm": 0.7, "iptm": 0.0, "gpde": 2.0, "ranking_score": 0.5, "has_clash": False}
+    metrics = {"avg_plddt": 0.8, "ptm": 0.7, "iptm": 0.0, "gpde": 2.0, "ranking_score": 0.5, "has_clash": False}
     if include_pae_matrix:
         metrics.update(avg_pae=0.75, pae=[[0.0, 1.5], [1.5, 0.0]])
     monkeypatch.setenv("PROTO_BACKEND", "reference")  # a Mac's default is colabfold
@@ -524,7 +524,7 @@ def test_opendde_pae_attached_when_requested(monkeypatch):
     captured: dict = {}
     pae = [[0.0, 1.5], [1.5, 0.0]]
     metrics = {
-        "avg_plddt": 90.0,
+        "avg_plddt": 0.9,
         "ptm": 0.8,
         "iptm": 0.0,
         "gpde": 1.0,
@@ -557,7 +557,7 @@ def test_opendde_pae_absent_by_default(monkeypatch):
     """Without include_pae_matrix the worker gets False and no pae/avg_pae is attached."""
     captured: dict = {}
     metrics = {
-        "avg_plddt": 90.0,
+        "avg_plddt": 0.9,
         "ptm": 0.8,
         "iptm": 0.0,
         "gpde": 1.0,
@@ -587,7 +587,7 @@ def test_opendde_supplied_msas_force_use_msa_true(monkeypatch, tmp_path):
     monkeypatch.setenv("PROTO_BACKEND", "reference")  # a Mac's default is colabfold
     captured: dict = {}
     metrics = {
-        "avg_plddt": 90.0,
+        "avg_plddt": 0.9,
         "ptm": 0.8,
         "iptm": 0.5,
         "gpde": 1.0,
@@ -619,7 +619,7 @@ def test_opendde_no_msa_single_sequence_sets_use_msa_false(monkeypatch):
     monkeypatch.setenv("PROTO_BACKEND", "reference")  # a Mac's default is colabfold
     captured: dict = {}
     metrics = {
-        "avg_plddt": 90.0,
+        "avg_plddt": 0.9,
         "ptm": 0.8,
         "iptm": 0.0,
         "gpde": 1.0,
@@ -649,7 +649,7 @@ def test_opendde_default_run_carries_per_residue_plddt():
     assert "pae" not in s.metrics
     per_residue = s.per_residue_plddt
     assert per_residue is not None
-    assert sum(per_residue) / len(per_residue) == pytest.approx(s.metrics["avg_plddt"] / 100.0, abs=0.05)
+    assert sum(per_residue) / len(per_residue) == pytest.approx(s.metrics["avg_plddt"], abs=0.05)
 
 
 @pytest.mark.uses_gpu
@@ -669,10 +669,10 @@ def test_opendde_pae_matrix_end_to_end():
     assert isinstance(pae, list) and len(pae) > 0
     assert all(len(row) == len(pae) for row in pae), "PAE matrix must be square (n_token x n_token)"
     assert 0.0 <= m["avg_pae"] <= 32.0
-    # B-factors carry the same pLDDT the summary reports (0-100 there, normalized here).
+    # B-factors carry the same 0-1 pLDDT as avg_plddt.
     per_residue = result.structures[0].per_residue_plddt
     assert per_residue is not None
-    assert sum(per_residue) / len(per_residue) == pytest.approx(m["avg_plddt"] / 100.0, abs=0.05)
+    assert sum(per_residue) / len(per_residue) == pytest.approx(m["avg_plddt"], abs=0.05)
     assert_metrics_in_spec(result)
 
 

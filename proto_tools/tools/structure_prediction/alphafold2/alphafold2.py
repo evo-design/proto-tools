@@ -117,12 +117,20 @@ class AlphaFold2Metrics(Metrics):
             "max": 1.0,
             "better_values_are": "higher",
         },
-        "avg_pae": {"availability": "always", "type": "float", "min": 0.0, "max": None, "better_values_are": "lower"},
+        "avg_pae": {
+            "availability": "always",
+            "type": "float",
+            "min": 0.0,
+            "max": 32.0,
+            "unit": "Å",
+            "better_values_are": "lower",
+        },
         "pae": {
             "availability": "when include_pae_matrix=True",
             "type": "list[list[float]]",
             "min": 0.0,
-            "max": None,
+            "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
     }

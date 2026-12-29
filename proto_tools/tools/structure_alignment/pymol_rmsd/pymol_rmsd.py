@@ -107,7 +107,7 @@ class PyMOLRMSDMetrics(Metrics):
             "type": "float",
             "min": 0.0,
             "max": None,
-            "unit": "angstrom",
+            "unit": "Å",
             "better_values_are": "lower",
         },
         "aligned_length": {
@@ -143,7 +143,7 @@ class PyMOLRMSDMetrics(Metrics):
             "type": "float",
             "min": 0.0,
             "max": None,
-            "unit": "angstrom",
+            "unit": "Å",
             "better_values_are": "lower",
         },
         "pre_refinement_aligned_atoms": {

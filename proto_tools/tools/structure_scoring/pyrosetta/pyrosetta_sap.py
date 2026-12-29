@@ -74,7 +74,7 @@ class PyRosettaSAPMetrics(Metrics):
         "sap_score": {
             "availability": "always",
             "type": "float",
-            "min": 0.0,
+            "min": None,
             "max": None,
             "better_values_are": "lower",
         },

@@ -16,7 +16,7 @@ Known differences when running on the `colabfold` backend:
 
 - **`model_name` defaults to `protenix-v2`.** This is the only model `colabfold` supports (`reference` defaults are rejected, while explicit caller values are never silently replaced).
 - **`protenix-v2` 2,560-token cap.** Complexes over 2,560 tokens are rejected before MSA search—universally via `invalid_input_reason` when `model_name="protenix-v2"` is explicit, or via `incompatible_input_reason` when `colabfold` selects it as the `PerBackend` default.
-- **AlphaFold 3 chain metrics.** `chain_ptm` and `chain_pair_iptm` follow AlphaFold 3's definitions (`ptm`, `iptm`, and `confidence_score` match Protenix).
+- **AlphaFold 3 chain metrics.** `chain_ptm` and `chain_pair_iptm` follow AlphaFold 3's definitions (`ptm`, `iptm`, and `ranking_score` match Protenix).
 - **Rounded confidences.** PAE, pTM, and ipTM are written to two decimal places (~0.005 metric agreement).
 - **Separate weight cache.** Stores its own weights and caches in `colabfold/` under the toolkit's weights directory (must be writable).
 
@@ -29,5 +29,5 @@ Known differences when running on the `colabfold` backend:
 - **`use_msa` defaults to `True`.** A ColabFold search generates an MSA for each protein chain. Set it `False` to fold single-sequence, or use an ESM/ISM mini variant to skip alignments entirely. Precomputed MSAs attached to the input are always used and override `use_msa=False`.
 - **Diffusion sampling is controlled by `seeds` and `num_diffusion_samples`.** Protenix draws `num_diffusion_samples` (default `5`) structures per seed and keeps the best by ranking score; the total number of candidates is `len(seeds)` times `num_diffusion_samples`. Unseeded, a fresh random seed is drawn per entry of `seeds` (the listed values are ignored). Setting `seed` runs that one seed, for reproducibility. Each complex in a call shifts its seeds, so duplicate inputs never share one.
 - **`num_pairformer_cycles` and `num_diffusion_steps` trade accuracy for time.** Defaults are checkpoint-aware: base and constraint variants use `10` cycles and `200` steps, while mini and tiny variants use `4` cycles and `5` steps, matching each checkpoint's native upstream schedule. Override either field to apply a custom schedule regardless of `model_name`.
-- **Confidence is reported as pLDDT, pTM, ipTM, gPDE, and PAE.** `confidence_score`, the ranking score and primary metric, selects the best sample; `avg_plddt` is on a 0 to 1 scale and PAE and gPDE are in angstroms. `has_clash` flags steric clashes. Set `include_pae_matrix` to attach the full per-token PAE matrix.
+- **Confidence is reported as pLDDT, pTM, ipTM, gPDE, and PAE.** `ranking_score`, the primary metric, selects the best sample; `avg_plddt` is on a 0 to 1 scale and PAE and gPDE are in angstroms. `has_clash` flags steric clashes. Set `include_pae_matrix` to attach the full per-token PAE matrix.
 - **Modified residues are supported.** Protein PTMs and DNA/RNA modifications are passed through as CCD codes, as in AlphaFold3.

@@ -84,13 +84,13 @@ class Boltz2Metrics(Metrics):
         confidence_score (float): Overall confidence score. Always present.
         ptm (float): Predicted TM-score. Always present.
         iptm (float): Interface predicted TM-score. Always present.
-        chains_ptm (list[float]): Per-chain pTM scores. Always present.
-        pair_chains_iptm (list[list[float]]): Pairwise chain ipTM scores. Always present.
+        chain_ptm (list[float]): Per-chain pTM scores. Always present.
+        chain_pair_iptm (list[list[float]]): Pairwise chain ipTM scores. Always present.
         avg_pae (float): Mean of the per-token PAE matrix in Å. Always present.
         pae (list[list[float]]): Full per-token PAE matrix in Å. Present when include_pae_matrix=True.
         ligand_iptm (float): Ligand interface pTM. Depends on complex composition.
         protein_iptm (float): Protein interface pTM. Depends on complex composition.
-        complex_plddt (float): Complex predicted LDDT. Depends on complex composition.
+        avg_plddt (float): Mean per-residue pLDDT over the complex. Depends on complex composition.
         complex_iplddt (float): Complex interface predicted LDDT. Depends on complex composition.
         complex_pde (float): Complex predicted distance error. Depends on complex composition.
         complex_ipde (float): Complex interface PDE. Depends on complex composition.
@@ -106,26 +106,34 @@ class Boltz2Metrics(Metrics):
         },
         "ptm": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "iptm": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
-        "chains_ptm": {
+        "chain_ptm": {
             "availability": "always",
             "type": "list[float]",
             "min": 0.0,
             "max": 1.0,
             "better_values_are": "higher",
         },
-        "pair_chains_iptm": {
+        "chain_pair_iptm": {
             "availability": "always",
             "type": "list[list[float]]",
             "min": 0.0,
             "max": 1.0,
             "better_values_are": "higher",
         },
-        "avg_pae": {"availability": "always", "type": "float", "min": 0.0, "max": 32.0, "better_values_are": "lower"},
+        "avg_pae": {
+            "availability": "always",
+            "type": "float",
+            "min": 0.0,
+            "max": 32.0,
+            "unit": "Å",
+            "better_values_are": "lower",
+        },
         "pae": {
             "availability": "when include_pae_matrix=True",
             "type": "list[list[float]]",
             "min": 0.0,
             "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
         "ligand_iptm": {
@@ -142,7 +150,7 @@ class Boltz2Metrics(Metrics):
             "max": 1.0,
             "better_values_are": "higher",
         },
-        "complex_plddt": {
+        "avg_plddt": {
             "availability": "depends on complex composition",
             "type": "float",
             "min": 0.0,
@@ -398,7 +406,7 @@ def run_boltz2(inputs: Boltz2Input, config: Boltz2Config, instance: Any = None) 
                         present for multi-protein complexes. Range: 0.0-1.0. Higher values
                         indicate more confident protein-protein interactions.
 
-                    complex_plddt: Average per-residue confidence (pLDDT)
+                    avg_plddt: Average per-residue confidence (pLDDT)
                         across all residues in the complex. Range: 0-1. Interpretation:
 
                         - ``> 0.9``: Very high confidence
@@ -417,11 +425,11 @@ def run_boltz2(inputs: Boltz2Input, config: Boltz2Config, instance: Any = None) 
                     complex_ipde: PDE for interface residue pairs only, in
                         Angstroms. Lower values indicate more confident interface geometry.
 
-                    chains_ptm: Individual PTM scores for each chain.
+                    chain_ptm: Individual PTM scores for each chain.
                         Useful for identifying which chains are predicted with high vs. low
                         confidence.
 
-                    pair_chains_iptm: Pairwise ipTM scores between
+                    chain_pair_iptm: Pairwise ipTM scores between
                         all chain pairs. Shape: ``(num_chains, num_chains)``. Symmetric matrix
                         with diagonal values representing self-interactions.
 
@@ -541,14 +549,18 @@ def run_boltz2_on_complex(
         "confidence_score": float(formatted_metrics["confidence_score"]),
         "ptm": float(formatted_metrics["ptm"]),
         "iptm": float(formatted_metrics["iptm"]),
-        "chains_ptm": formatted_metrics["chains_ptm"],
-        "pair_chains_iptm": formatted_metrics["pair_chains_iptm"],
+        # Boltz-2's confidence JSON pluralizes these; the rest of the repo follows AlphaFold 3's spelling.
+        "chain_ptm": formatted_metrics["chains_ptm"],
+        "chain_pair_iptm": formatted_metrics["pair_chains_iptm"],
         "avg_pae": float(formatted_metrics["avg_pae"]),
         "pae": formatted_metrics["pae"],
     }
-    for metric in ("ligand_iptm", "protein_iptm", "complex_plddt", "complex_iplddt", "complex_pde", "complex_ipde"):
+    for metric in ("ligand_iptm", "protein_iptm", "complex_iplddt", "complex_pde", "complex_ipde"):
         if metric in formatted_metrics:
             metrics_dict[metric] = float(formatted_metrics[metric])
+    # Boltz-2 calls the complex-wide mean pLDDT `complex_plddt`; every other tool here calls it `avg_plddt`.
+    if "complex_plddt" in formatted_metrics:
+        metrics_dict["avg_plddt"] = float(formatted_metrics["complex_plddt"])
 
     structure = Structure(
         structure=cif_output,
@@ -607,18 +619,18 @@ def _colabfold_msas(rows: list[Boltz2ChainRows], max_msa_seqs: int) -> dict[int,
 def _colabfold_sample_metrics(sample: dict[str, Any], include_pae_matrix: bool) -> dict[str, Any]:
     """Return Boltz-2's metrics for one ``cf-af3`` sample."""
     fold = colabfold_metrics(sample["confidences"], sample["summary"])
-    plddt = fold["plddt"] / 100
-    multichain = len(fold["chains_ptm"]) > 1
+    plddt = fold["plddt"]
+    multichain = len(fold["chain_ptm"]) > 1
     iptm = fold["iptm"] if fold["iptm"] is not None else 0.0
     metrics: dict[str, Any] = {
         # Boltz-2's own: four parts complex pLDDT to one part ipTM, or pTM for a single chain.
         "confidence_score": (4 * plddt + (iptm if multichain else fold["ptm"])) / 5,
         "ptm": fold["ptm"],
         "iptm": iptm,
-        "chains_ptm": fold["chains_ptm"],
-        "pair_chains_iptm": fold["pair_chains_iptm"],
+        "chain_ptm": fold["chain_ptm"],
+        "chain_pair_iptm": fold["chain_pair_iptm"],
         "avg_pae": fold["avg_pae"],
-        "complex_plddt": plddt,
+        "avg_plddt": plddt,
     }
     if include_pae_matrix:
         metrics["pae"] = fold["pae"]

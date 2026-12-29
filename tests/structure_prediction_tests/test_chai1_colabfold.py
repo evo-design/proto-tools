@@ -201,7 +201,7 @@ def test_the_best_sample_is_kept_by_chai_labs_score(monkeypatch):
     assert result.success, result.errors
     metrics = result.structures[0].metrics
     assert (metrics["ptm"], metrics["iptm"]) == (0.6, 0.7)  # the clashing sample scores 0.9 - 100
-    assert metrics["confidence_score"] == pytest.approx(0.2 * 0.6 + 0.8 * 0.7)
+    assert metrics["ranking_score"] == pytest.approx(0.2 * 0.6 + 0.8 * 0.7)
     assert (metrics["avg_plddt"], metrics["avg_pae"]) == (pytest.approx(0.7), 1.0)
 
 

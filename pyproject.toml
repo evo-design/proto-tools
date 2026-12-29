@@ -170,6 +170,7 @@ exclude_lines = [
 python_version = "3.12"
 plugins = ["pydantic.mypy"]
 strict = true
+incremental = false  # A cache primed before an edit reports errors a clean run does not, and CI never has one.
 warn_unreachable = true
 enable_error_code = ["redundant-expr", "truthy-bool", "ignore-without-code", "deprecated"]
 explicit_package_bases = true

@@ -263,7 +263,7 @@ _SHARED_METRIC_SPEC: dict[str, MetricSpec] = {
         "type": "float",
         "min": 0.0,
         "max": 100.0,
-        "unit": "percent",
+        "unit": "%",
         "better_values_are": "context-dependent",
     },
     "binding_propensity": {
@@ -281,7 +281,7 @@ _SHARED_METRIC_SPEC: dict[str, MetricSpec] = {
         "type": "float",
         "min": 0.0,
         "max": 100.0,
-        "unit": "percent",
+        "unit": "%",
         "better_values_are": "context-dependent",
     },
     "best_affinity_nm": {
@@ -299,7 +299,7 @@ _SHARED_METRIC_SPEC: dict[str, MetricSpec] = {
         "type": "float",
         "min": 0.0,
         "max": 100.0,
-        "unit": "percent",
+        "unit": "%",
         "better_values_are": "context-dependent",
     },
     "best_rank_neo": {
@@ -308,7 +308,7 @@ _SHARED_METRIC_SPEC: dict[str, MetricSpec] = {
         "type": "float",
         "min": 0.0,
         "max": 100.0,
-        "unit": "percent",
+        "unit": "%",
         "better_values_are": "context-dependent",
     },
 }

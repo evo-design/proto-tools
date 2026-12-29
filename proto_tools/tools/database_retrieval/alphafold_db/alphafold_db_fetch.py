@@ -114,34 +114,29 @@ class AlphaFoldDBMetrics(Metrics):
     predicted structures.
 
     Metrics documented in ``metric_spec``:
-        avg_plddt (float): Mean per-residue pLDDT score (0-100). Always present
-            (sourced from AlphaFold DB's ``globalMetricValue`` field).
-        plddt_per_residue (list[float]): Per-residue pLDDT scores (0-100), one
+        avg_plddt (float): Mean per-residue pLDDT score (0-1). Always present
+            (AlphaFold DB's ``globalMetricValue`` field, rescaled from 0-100).
+        per_residue_plddt (list[float]): Per-residue pLDDT scores (0-1), one
             entry per residue in the structure. Always present.
         pae (list[list[float]]): NxN predicted aligned error matrix in
             angstroms. Present when ``include_pae=True``.
     """
 
     metric_spec: ClassVar[dict[str, MetricSpec]] = {
-        "avg_plddt": {
-            "availability": "always",
-            "type": "float",
-            "min": 0.0,
-            "max": 100.0,
-            "better_values_are": "higher",
-        },
-        "plddt_per_residue": {
+        "avg_plddt": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
+        "per_residue_plddt": {
             "availability": "always",
             "type": "list[float]",
             "min": 0.0,
-            "max": 100.0,
+            "max": 1.0,
             "better_values_are": "higher",
         },
         "pae": {
             "availability": "when include_pae=True",
             "type": "list[list[float]]",
             "min": 0.0,
-            "max": None,
+            "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
     }
@@ -173,10 +168,10 @@ class AlphaFoldDBFetchOutput(BaseToolOutput):
         model_created_date (str | None): ISO 8601 timestamp when this prediction was
             generated.
         mean_plddt (float | None): Mean per-residue pLDDT for the prediction
-            (AlphaFold DB's globalMetricValue field). Always populated from the
-            metadata response, regardless of ``include_structure``; when
-            ``include_structure=True`` it is also mirrored at
-            ``structure.metrics["avg_plddt"]``.
+            (AlphaFold DB's globalMetricValue field, kept on its native 0-100
+            scale). Always populated from the metadata response, regardless of
+            ``include_structure``; when ``include_structure=True`` the same value
+            appears on 0-1 at ``structure.metrics["avg_plddt"]``.
         pdb_url (str): URL to the PDB structure file on AlphaFold DB.
         cif_url (str): URL to the mmCIF structure file on AlphaFold DB.
         bcif_url (str | None): URL to the BinaryCIF structure file; ``None``
@@ -194,7 +189,7 @@ class AlphaFoldDBFetchOutput(BaseToolOutput):
         structure (Structure | None): Parsed AlphaFold structure (PDB or mmCIF
             body in ``structure_format``, ``b_factor_type=BFactorType.PLDDT``)
             with an :class:`AlphaFoldDBMetrics` ``metrics`` container carrying
-            ``avg_plddt``, ``plddt_per_residue``, and (when ``include_pae=True``)
+            ``avg_plddt``, ``per_residue_plddt``, and (when ``include_pae=True``)
             ``pae``. None when ``include_structure=False``.
         msa_a3m (str | None): A3M-format MSA contents used as input to the
             AlphaFold prediction. None when ``include_msa`` is False or when the
@@ -416,14 +411,16 @@ def run_alphafold_db_fetch(
         if config.include_structure:
             structure_url = entry["pdbUrl"] if config.structure_format == "pdb" else entry["cifUrl"]
             structure_text = _fetch_text(structure_url, session)
-            plddt_per_residue = _fetch_plddt(entry["plddtDocUrl"], session)
+            per_residue_plddt = _fetch_plddt(entry["plddtDocUrl"], session)
+            global_metric = entry.get("globalMetricValue")
             pae: list[list[float]] | None = None
             if config.include_pae:
                 pae = _fetch_pae(entry["paeDocUrl"], session)
 
             metrics = AlphaFoldDBMetrics(
-                avg_plddt=entry.get("globalMetricValue"),
-                plddt_per_residue=plddt_per_residue,
+                # AlphaFold DB publishes pLDDT on 0-100; proto-tools reports 0-1.
+                avg_plddt=None if global_metric is None else global_metric / 100.0,
+                per_residue_plddt=[value / 100.0 for value in per_residue_plddt],
                 pae=pae,
             )
             structure = Structure(

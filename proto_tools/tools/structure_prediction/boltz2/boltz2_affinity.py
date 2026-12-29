@@ -125,11 +125,12 @@ class Boltz2AffinityMetrics(Metrics):
 
     metric_spec: ClassVar[dict[str, MetricSpec]] = {
         "affinity_pred_value": {
+            "description": "Predicted binding affinity of the ensemble, as log10 of IC50 in micromolar.",
             "availability": "always",
             "type": "float",
             "min": None,
             "max": None,
-            "unit": "log10(IC50 μM)",
+            "unit": "log10(μM)",
             "better_values_are": "lower",
         },
         "affinity_probability_binary": {
@@ -140,11 +141,12 @@ class Boltz2AffinityMetrics(Metrics):
             "better_values_are": "higher",
         },
         "affinity_pred_value1": {
+            "description": "Predicted binding affinity from the first ensemble model, as log10 of IC50 in micromolar.",
             "availability": "when ensemble emits per-model values",
             "type": "float",
             "min": None,
             "max": None,
-            "unit": "log10(IC50 μM)",
+            "unit": "log10(μM)",
             "better_values_are": "lower",
         },
         "affinity_probability_binary1": {
@@ -155,11 +157,12 @@ class Boltz2AffinityMetrics(Metrics):
             "better_values_are": "higher",
         },
         "affinity_pred_value2": {
+            "description": "Predicted binding affinity from the second ensemble model, as log10 of IC50 in micromolar.",
             "availability": "when ensemble emits per-model values",
             "type": "float",
             "min": None,
             "max": None,
-            "unit": "log10(IC50 μM)",
+            "unit": "log10(μM)",
             "better_values_are": "lower",
         },
         "affinity_probability_binary2": {

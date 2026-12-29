@@ -95,7 +95,8 @@ def _extract_structure_and_scores(
         full_metrics = json.load(f)
 
     alphafold3_scores: dict[str, Any] = {}
-    alphafold3_scores["avg_plddt"] = float(np.mean(full_metrics["atom_plddts"]))
+    # AlphaFold 3 writes atom pLDDT on 0-100; proto-tools reports 0-1.
+    alphafold3_scores["avg_plddt"] = float(np.mean(full_metrics["atom_plddts"])) / 100.0
     alphafold3_scores["avg_pae"] = float(np.mean(np.array(full_metrics["pae"])))
     if include_pae_matrix:
         alphafold3_scores["pae"] = full_metrics["pae"]
