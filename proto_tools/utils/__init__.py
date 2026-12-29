@@ -13,6 +13,13 @@ from proto_tools.utils.base_config import (
     refuse_invalid_inputs,
     run_preprocess,
 )
+from proto_tools.utils.canonical_metrics import (
+    confidence_metric,
+    count_metric,
+    distance_metric,
+    energy_metric,
+    percentage_metric,
+)
 from proto_tools.utils.chemistry import validate_smiles
 from proto_tools.utils.deadlines import (
     DeadlineExceededError,
@@ -135,7 +142,14 @@ from proto_tools.utils.system_info import (
 )
 from proto_tools.utils.tool_cache import ToolCache, clear_cache, clear_tool_cache, get_cache_info, has_cached_entries
 from proto_tools.utils.tool_instance import ToolInstance
-from proto_tools.utils.tool_io import BaseToolInput, BaseToolOutput, InputField, ToolExecutionError
+from proto_tools.utils.tool_io import (
+    CANONICAL_UNITS,
+    BaseToolInput,
+    BaseToolOutput,
+    InputField,
+    MetricField,
+    ToolExecutionError,
+)
 from proto_tools.utils.tool_pool import ToolPool
 
 __all__ = [
@@ -234,6 +248,14 @@ __all__ = [
     "BaseToolOutput",
     "InputField",
     "ToolExecutionError",
+    # Metrics
+    "MetricField",
+    "CANONICAL_UNITS",
+    "confidence_metric",
+    "count_metric",
+    "distance_metric",
+    "energy_metric",
+    "percentage_metric",
     "Outage",
     "OutageError",
     # Caching

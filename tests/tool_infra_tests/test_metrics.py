@@ -12,10 +12,17 @@ from typing import ClassVar
 
 import pytest
 
+from proto_tools.utils.canonical_metrics import (
+    confidence_metric,
+    count_metric,
+    distance_metric,
+    energy_metric,
+    percentage_metric,
+)
 from proto_tools.utils.standalone_helpers_source.standalone_helpers.scoring import (
     log_likelihood_metrics,
 )
-from proto_tools.utils.tool_io import Metrics, MetricSpec
+from proto_tools.utils.tool_io import CANONICAL_UNITS, MetricField, Metrics, MetricSpec
 
 
 class _SampleMetrics(Metrics):
@@ -315,3 +322,125 @@ def test_metric_type_tag_is_not_exposed_as_a_metric():
     m = _SampleMetrics(perplexity=3.0, custom=1.0)
     assert "metric_type" not in m
     assert "metric_type" not in list(m.keys())
+
+
+# ── MetricField: typed metrics that still behave as container entries ─────────
+
+
+class _TaggedMetrics(Metrics):
+    """Subclass declaring its metrics as typed fields rather than spec entries."""
+
+    avg_plddt: float | None = MetricField(
+        better_values_are="higher", min_value=0.0, max_value=1.0, description="Mean pLDDT."
+    )
+    iptm: float | None = MetricField(
+        better_values_are="higher",
+        min_value=0.0,
+        max_value=1.0,
+        availability="multi-chain input only",
+        description="Interface pTM.",
+    )
+    logits: list[list[float]] | None = None  # raw model output, deliberately not a metric
+
+
+def test_a_metric_field_is_walked_by_the_container_but_a_plain_field_is_not():
+    """The tag, not the fact of being declared, is what makes a field a metric."""
+    metrics = _TaggedMetrics(avg_plddt=0.91, logits=[[0.1, 0.2]])
+
+    assert list(metrics.items()) == [("avg_plddt", 0.91)]
+    assert "avg_plddt" in metrics
+    assert "logits" not in metrics
+    assert metrics.logits == [[0.1, 0.2]], "a payload field still reads as an attribute"
+
+
+def test_an_unpopulated_metric_field_is_absent_rather_than_none():
+    """A monomer has no ipTM, which is not the same as reporting a null one."""
+    metrics = _TaggedMetrics(avg_plddt=0.8)
+
+    assert "iptm" not in metrics
+    assert metrics.iptm is None, "the attribute still answers, so callers need no hasattr dance"
+    assert "iptm" not in metrics.model_dump(), "a dump that carried null ipTM would disagree with items()"
+    with pytest.raises(KeyError):
+        _ = metrics["iptm"]
+
+
+def test_the_spec_is_derived_from_the_field_including_its_type():
+    """Declaring the field is the whole declaration; the spec is not retyped beside it."""
+    spec = _TaggedMetrics.metric_spec["avg_plddt"]
+
+    assert spec["type"] == "float", "derived from the annotation rather than written out again"
+    assert (spec["min"], spec["max"]) == (0.0, 1.0)
+    assert spec["unit"] is None
+    assert spec["better_values_are"] == "higher"
+    assert _TaggedMetrics.metric_spec["iptm"]["availability"] == "multi-chain input only"
+
+
+def test_setting_a_metric_field_by_key_reaches_the_field_not_an_extra():
+    """Otherwise the same name would exist twice, as a field and as a shadowing extra."""
+    metrics = _TaggedMetrics(avg_plddt=0.5)
+    metrics["iptm"] = 0.77
+
+    assert metrics.iptm == 0.77
+    assert (metrics.__pydantic_extra__ or {}) == {}
+    assert dict(metrics.items()) == {"avg_plddt": 0.5, "iptm": 0.77}
+
+
+def test_metric_fields_keep_declaration_order_through_subclassing():
+    """Order is what docs and items() report, so a parent's metrics come before a child's."""
+
+    class _Child(_TaggedMetrics):
+        ptm: float | None = MetricField(better_values_are="higher", min_value=0.0, max_value=1.0)
+
+    assert _Child._metric_field_names == ("avg_plddt", "iptm", "ptm")
+    child = _Child(ptm=0.4, iptm=0.3, avg_plddt=0.2)
+    assert list(child.items()) == [("avg_plddt", 0.2), ("iptm", 0.3), ("ptm", 0.4)]
+
+
+def test_declaring_a_metric_twice_raises_rather_than_picking_a_winner():
+    """A MetricField and a hand-written spec entry for one name would drift apart silently."""
+    with pytest.raises(TypeError, match="both as a MetricField and in metric_spec"):
+
+        class _Contradictory(Metrics):
+            metric_spec: ClassVar[dict[str, MetricSpec]] = {
+                "score": {
+                    "description": "Score.",
+                    "availability": "always",
+                    "type": "float",
+                    "min": 0.0,
+                    "max": 1.0,
+                    "unit": None,
+                    "better_values_are": "higher",
+                }
+            }
+            score: float | None = MetricField(better_values_are="higher")
+
+
+def test_a_tagged_metric_survives_a_round_trip_as_its_own_type():
+    """The dump carries no class identity beyond the tag, so the field must come back a field."""
+    original = _TaggedMetrics(avg_plddt=0.91, iptm=0.42)
+
+    restored = Metrics.model_validate(original.model_dump())
+
+    assert type(restored) is _TaggedMetrics
+    assert restored.avg_plddt == 0.91
+    assert dict(restored.items()) == {"avg_plddt": 0.91, "iptm": 0.42}
+    assert (restored.__pydantic_extra__ or {}) == {}, "restored as declared fields, not as extras"
+
+
+def test_the_canonical_factories_agree_with_the_vocabulary():
+    """The factories exist to stop a shared metric being declared two ways, so pin their shapes."""
+
+    class _Canonical(Metrics):
+        plddt: float | None = confidence_metric("Mean pLDDT.")
+        pae: float | None = distance_metric("Mean predicted aligned error.", max_value=32.0)
+        dg: float | None = energy_metric("Binding energy.")
+        helix_pct: float | None = percentage_metric("Helix content.")
+        hbonds: int | None = count_metric("Interface hydrogen bonds.", better_values_are="higher")
+
+    spec = _Canonical.metric_spec
+    assert (spec["plddt"]["min"], spec["plddt"]["max"], spec["plddt"]["unit"]) == (0.0, 1.0, None)
+    assert (spec["pae"]["max"], spec["pae"]["unit"], spec["pae"]["better_values_are"]) == (32.0, "Å", "lower")
+    assert (spec["dg"]["unit"], spec["dg"]["better_values_are"]) == ("REU", "lower")
+    assert (spec["helix_pct"]["max"], spec["helix_pct"]["unit"]) == (100.0, "%")
+    assert (spec["hbonds"]["type"], spec["hbonds"]["unit"], spec["hbonds"]["min"]) == ("int", "count", 0)
+    assert {spec[name]["unit"] for name in spec} - {None} <= CANONICAL_UNITS
