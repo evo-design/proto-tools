@@ -10,7 +10,6 @@ from proto_tools.entities.structures.structure import BFactorType, Structure
 from proto_tools.tools import IPSAEScoringConfig, IPSAEScoringInput, run_ipsae_scoring
 from proto_tools.tools.structure_scoring.ipsae.ipsae_scoring import example_input
 from tests.conftest import benchmark_twice
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 FIXTURE_DIR = Path(__file__).parent.parent.parent / "proto_tools" / "tools" / "structure_scoring" / "ipsae"
@@ -102,12 +101,6 @@ def test_run_ipsae_scoring_success(ipsae_result):
     assert len(m.chain_pair_results) > 0
     for pair in m.chain_pair_results:
         assert pair.pair_type in ("asym", "max")
-
-
-@pytest.mark.uses_env
-def test_metrics_satisfy_spec(ipsae_result):
-    """All emitted metrics must be within declared metric_spec bounds."""
-    assert_metrics_in_spec(ipsae_result)
 
 
 @pytest.mark.uses_env

@@ -673,7 +673,6 @@ def test_opendde_pae_matrix_end_to_end():
     per_residue = result.structures[0].per_residue_plddt
     assert per_residue is not None
     assert sum(per_residue) / len(per_residue) == pytest.approx(m["avg_plddt"], abs=0.05)
-    assert_metrics_in_spec(result)
 
 
 # ── Benchmark ────────────────────────────────────────────────────────────────
@@ -699,7 +698,6 @@ def test_opendde_benchmark(request):
     assert result.success, "OpenDDE benchmark run failed"
     assert len(result.structures) == 1
     assert is_valid_structure(result.structures[0].structure_cif)
-    assert_metrics_in_spec(result)
 
 
 @pytest.mark.uses_env

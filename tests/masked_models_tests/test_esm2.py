@@ -28,7 +28,6 @@ from proto_tools.tools.masked_models.esm2.esm2_gradient import ESM2GradientOutpu
 from proto_tools.utils import one_hot_protein_logits
 from proto_tools.utils.standalone_helpers_source.standalone_helpers.vocabulary import AMINO_ACIDS_LIST
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_protein_sequences
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _persistent_tool = make_persistent_fixture("esm2")
@@ -325,7 +324,6 @@ def test_esm2_score_single_sequence():
 
     result = run_esm2_score(inputs=inputs, config=config)
     validate_output(result)
-    assert_metrics_in_spec(result)
 
     assert len(result.scores) == 1
     assert result.scores[0].logits is not None
@@ -439,7 +437,6 @@ def test_esm2_score_benchmark(request):
     )
 
     result = benchmark_twice(request, "esm2", lambda: run_esm2_score(inputs=inputs, config=config))
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "esm2-score"
     assert len(result.scores) == 100
@@ -463,7 +460,6 @@ def test_esm2_score_tool():
 
     result = run_esm2_score(inputs=inputs, config=config)
     validate_output(result)
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "esm2-score"
     assert len(result.scores) == 2
@@ -506,7 +502,6 @@ def test_esm2_score_variable_length():
     config = ESM2ScoringConfig(model_checkpoint="esm2_t33_650M_UR50D", batch_size=2, verbose=False, return_logits=True)
 
     result = run_esm2_score(inputs=inputs, config=config)
-    assert_metrics_in_spec(result)
 
     assert len(result.scores) == 4
     for seq, score in zip(sequences, result.scores, strict=False):

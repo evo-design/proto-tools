@@ -16,7 +16,6 @@ from pydantic import ValidationError
 from proto_tools.entities.structures.structure import BFactorType, Structure
 from proto_tools.tools.structure_scoring.pdockq2 import PDockQ2Config, PDockQ2Input, run_pdockq2
 from proto_tools.tools.structure_scoring.pdockq2.pdockq2 import _pmidockq_sigmoid, example_input
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 FIXTURE_DIR = Path(__file__).parent.parent.parent / "proto_tools" / "tools" / "structure_scoring" / "pdockq2"
@@ -124,7 +123,6 @@ def test_run_pdockq2_matches_hand_computation(tmp_path):
     assert by_chain["B"].if_plddt == pytest.approx(0.70)
     assert by_chain["A"].neighbor_chains == "B"
     assert by_chain["B"].neighbor_chains == "A"
-    assert_metrics_in_spec(out)
 
 
 @pytest.mark.uses_env
@@ -144,7 +142,6 @@ def test_bundled_barnase_barstar_scores_as_published():
     by_chain = {row.chain_id: row for row in out.metrics.interfaces}
     assert by_chain["A"].neighbor_chains == "B"
     assert by_chain["B"].neighbor_chains == "A"
-    assert_metrics_in_spec(out)
 
 
 @pytest.mark.uses_env

@@ -21,7 +21,6 @@ from proto_tools.tools.causal_models.evo1 import (
 )
 from proto_tools.tools.causal_models.shared_data_models import CausalModelScoringMetrics
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_dna_sequences
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _persistent_tool = make_persistent_fixture("evo1")
@@ -171,7 +170,6 @@ def test_evo1_sample_tool():
 
     result = run_evo1_sample(inputs=inputs, config=config)
     validate_output(result)
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "evo1-sample"
     assert result.metadata["model_name"] == "evo-1-8k-base"
@@ -236,7 +234,6 @@ def test_evo1_score_tool():
 
     result = run_evo1_score(inputs=inputs, config=config)
     validate_output(result)
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "evo1-score"
     assert len(result.scores) == 2
@@ -270,7 +267,6 @@ def test_evo1_score_batched():
 
     result = run_evo1_score(inputs=inputs, config=config)
     validate_output(result)
-    assert_metrics_in_spec(result)
 
     assert len(result.scores) == 6
 
@@ -332,7 +328,6 @@ def test_evo1_score_benchmark(request):
     )
 
     result = benchmark_twice(request, "evo1", lambda: run_evo1_score(inputs=inputs, config=config))
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "evo1-score"
     assert len(result.scores) == 30

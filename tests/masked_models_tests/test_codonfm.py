@@ -39,7 +39,6 @@ from proto_tools.tools.masked_models.codonfm.shared_data_models import CODONFM_M
 from proto_tools.tools.mutagenesis.codons import CODON_TO_AA
 from proto_tools.transforms.masking import RandomMaskingStrategy
 from tests.conftest import benchmark_twice, make_persistent_fixture
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _persistent_tool = make_persistent_fixture("codonfm")
@@ -495,7 +494,6 @@ def test_codonfm_fitness_real_gpu() -> None:
     assert result.tool_id == "codonfm-fitness"
     assert len(result.results) == 2
     assert all(math.isfinite(r.fitness) for r in result.results)
-    assert_metrics_in_spec(result)
 
 
 @pytest.mark.uses_gpu

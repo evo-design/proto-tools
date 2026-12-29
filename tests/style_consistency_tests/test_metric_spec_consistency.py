@@ -5,8 +5,8 @@ Static consistency checks for ``Metrics`` subclasses across the repo.
 Validates that every ``metric_spec`` declaration is well-formed — every entry
 has a recognized ``type``, ``min``/``max`` are numeric or ``None``,
 ``availability`` is a non-empty string, etc. This is a structural check on
-spec declarations themselves; value-vs-spec validation on actual tool outputs
-lives in each tool's e2e test via ``assert_metrics_in_spec``.
+spec declarations themselves; value-vs-spec validation on real tool runs
+is automatic (``tests/_metric_ranges.py``).
 
 Runs under ``--cpu-only`` in CI — no tool execution, no env builds.
 """

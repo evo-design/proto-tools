@@ -27,7 +27,6 @@ from proto_tools.utils import ToolInstance
 from tests._structure_fixtures import synthetic_cif
 from tests.conftest import benchmark_twice, make_persistent_fixture
 from tests.structure_prediction_tests._fasta_helpers import load_benchmark_complex
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 
 _persistent_tool = make_persistent_fixture("protenix")
 
@@ -467,7 +466,6 @@ def test_protenix_pae_surface():
     # 2-decimal upstream rounding loosens the consistency tolerance vs Boltz2.
     expected = sum(sum(row) for row in pae) / (n * n)
     assert on_m["avg_pae"] == pytest.approx(expected, abs=1e-2)
-    assert_metrics_in_spec(on)
 
 
 # ── Benchmark ─────────────────────────────────────────────────────────────────
@@ -500,7 +498,6 @@ def test_protenix_benchmark(request):
     assert result.success, "Protenix benchmark run failed"
     assert len(result.structures) == 1
     assert is_valid_structure(result.structures[0].structure_cif)
-    assert_metrics_in_spec(result)
 
 
 @pytest.mark.uses_env

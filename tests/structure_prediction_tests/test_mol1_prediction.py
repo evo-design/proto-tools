@@ -402,7 +402,6 @@ def test_mol1_prediction_default_sampling():
     assert len(result.structures) == 1
     assert is_valid_structure(result.structures[0].structure_cif)
     assert "".join(aa for aa, _ in result.structures[0].get_residue_position_map()["A"]) == _PEPTIDE
-    assert_metrics_in_spec(result)
 
 
 @pytest.mark.uses_gpu
@@ -432,7 +431,6 @@ def test_mol1_prediction_nondefault_sampling_with_pae(tmp_path):
     assert len(pae) == len(_PEPTIDE)
     assert all(len(row) == len(_PEPTIDE) for row in pae)
     assert metrics["avg_pae"] == pytest.approx(sum(map(sum, pae)) / len(_PEPTIDE) ** 2)
-    assert_metrics_in_spec(result)
     for file_format in ("pdb", "cif"):
         result.export(file_format, export_path=tmp_path, file_format=file_format)
         exported = Structure.from_file(tmp_path / file_format / f"structure_0.{file_format}")
@@ -453,4 +451,3 @@ def test_mol1_prediction_benchmark(request):
     assert result.success
     assert len(result.structures) == 1
     assert is_valid_structure(result.structures[0].structure_cif)
-    assert_metrics_in_spec(result)

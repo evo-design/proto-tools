@@ -16,7 +16,6 @@ from proto_tools.backends import backend_names, platform_key, standalone_dir_nam
 from proto_tools.tools.tool_registry import ToolRegistry, ToolSpec
 from proto_tools.utils.platforms import read_platforms, toolkit_platforms_dir
 from proto_tools.utils.tool_instance import ToolInstance
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.pytest_helpers import (
     SKIP_CI_TOOLKITS,
     build_inputs_and_config,
@@ -133,4 +132,3 @@ def test_tool_env_report(spec: ToolSpec, backend: str, tmp_path):
     result = spec.function(inputs, config)
     assert result.success, f"Tool {spec.key} failed on backend {backend!r}: {result.errors}"
     assert result.backend == backend, f"Tool {spec.key} ran on backend {result.backend!r}, not {backend!r}"
-    assert_metrics_in_spec(result)

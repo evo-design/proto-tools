@@ -29,7 +29,6 @@ from proto_tools.tools.masked_models.ablang import (
 from proto_tools.utils.sequence import PROTEIN_AMINO_ACIDS, one_hot_protein_logits
 from tests._gpu_mocks import fake_gpus
 from tests.conftest import benchmark_twice, make_persistent_fixture
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _VALID_AAS = set(PROTEIN_AMINO_ACIDS)
@@ -1088,7 +1087,6 @@ def test_ablang_score_benchmark(request: pytest.FixtureRequest) -> None:
     config = AbLangScoringConfig(batch_size=32)
 
     result = benchmark_twice(request, "ablang", lambda: run_ablang_score(inputs=inputs, config=config))
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "ablang-score"
     assert len(result.scores) == 100

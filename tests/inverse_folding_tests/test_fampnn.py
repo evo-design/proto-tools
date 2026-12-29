@@ -30,7 +30,6 @@ from proto_tools.tools.inverse_folding.fampnn.fampnn_sample import (
     FAMPNNDesignMetrics,
 )
 from tests.conftest import benchmark_twice, make_persistent_fixture
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 TEST_PDB_FILE = Path(__file__).parent.parent / "dummy_data" / "test_structure_similarity.pdb"
@@ -166,7 +165,6 @@ def test_fampnn_sample_simple(pdb_structure):
         assert isinstance(d.metrics["avg_psce"], float)
         assert isinstance(d.metrics.psce, list)
         assert all(isinstance(v, float) for v in d.metrics.psce)
-    assert_metrics_in_spec(output)
 
 
 @pytest.mark.uses_gpu

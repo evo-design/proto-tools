@@ -31,7 +31,6 @@ from proto_tools.tools.inverse_folding.caliby.caliby_sample import (
     PACKER_CHECKPOINTS,
 )
 from tests.conftest import benchmark_twice, make_persistent_fixture
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 TEST_PDB_FILE = Path(__file__).parent.parent / "dummy_data" / "test_structure_similarity.pdb"
@@ -543,7 +542,6 @@ def test_caliby_sample_simple(pdb_structure):
         assert isinstance(design.metrics["sequence_recovery"], float)
         assert math.isfinite(design.metrics["potts_energy"])
         assert 0.0 <= design.metrics["sequence_recovery"] <= 1.0
-    assert_metrics_in_spec(output)
 
 
 @pytest.mark.uses_gpu
@@ -590,7 +588,6 @@ def test_caliby_sample_ensemble_conditioned(pdb_structure):
         assert len(design.chains[0].sequence) == native_length
         assert design.structure.structure_format == "cif"
         assert design.structure.get_chain_ids() == ["A"]
-    assert_metrics_in_spec(output)
 
 
 @pytest.mark.uses_gpu
@@ -688,7 +685,6 @@ def test_caliby_score_native_sequence(pdb_structure):
     assert math.isfinite(score["potts_energy"])
     assert score["avg_potts_energy"] == pytest.approx(score["potts_energy"] / len(score.sequence.replace(":", "")))
     assert score.local_conditional_energies is None
-    assert_metrics_in_spec(output)
 
 
 @pytest.mark.uses_gpu

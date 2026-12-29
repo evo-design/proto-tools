@@ -26,7 +26,6 @@ from proto_tools.tools.inverse_folding.ligandmpnn.ligandmpnn_sample import (
     example_input as ligandmpnn_example_input,
 )
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_protein_sequences
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 TEST_CIF_FILE = Path(__file__).parent.parent / "dummy_data" / "renin.cif"
@@ -61,7 +60,6 @@ def test_ligandmpnn_sample_simple(cif_structure: Structure):
         assert 0.0 <= recovery <= 1.0
         interface_recovery = design.metrics["ligand_interface_sequence_recovery"]
         assert 0.0 <= interface_recovery <= 1.0
-    assert_metrics_in_spec(output)
 
 
 @pytest.mark.uses_gpu
@@ -422,7 +420,6 @@ def test_ligandmpnn_score_benchmark(request: pytest.FixtureRequest) -> None:
     config = LigandMPNNScoringConfig(seed=42, return_logits=False)
 
     result = benchmark_twice(request, "ligandmpnn", lambda: run_ligandmpnn_score(inputs, config))
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "ligandmpnn-score"
     assert len(result.scores) == 50

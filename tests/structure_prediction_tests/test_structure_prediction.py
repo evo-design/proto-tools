@@ -69,7 +69,6 @@ from proto_tools.utils.tool_cache import (
     get_cache_info,
 )
 from tests.structure_prediction_tests._fasta_helpers import load_all_test_complexes
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -476,8 +475,6 @@ def test_folding(test_name, tool_key, use_msa, msa_search_mode):
         if not is_valid_structure(structure.structure_cif):
             pytest.fail(f"Predicted structure {i} is not valid: {structure.structure_cif}")
 
-    assert_metrics_in_spec(output)
-
     # Chain types come from the input complex, whatever the predictor's file says.
     for complex_, structure in zip(complexes, output.structures, strict=True):
         expected = {
@@ -566,7 +563,6 @@ def test_batched_vs_individual_inference_consistency():
     batched_output = run_esmfold(batched_input, batched_config)
 
     validate_output(batched_output)
-    assert_metrics_in_spec(batched_output)
 
     assert len(batched_output.structures) == len(_BATCHED_TEST_SEQUENCES)
 

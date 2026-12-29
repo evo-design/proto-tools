@@ -30,7 +30,6 @@ from proto_tools.tools.database_retrieval.alphafold_db.alphafold_db_fetch import
     _fetch_prediction,
 )
 from proto_tools.tools.tool_registry import _make_error_output
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 
 
 def _mock_session(payload, status_code=200):
@@ -335,9 +334,6 @@ def test_alphafold_db_fetch_full_p04637_record(caplog):
     # PAE is opt-in
     assert "pae" not in output.structure.metrics
 
-    # Spec contract: every always-available metric is present, typed, and in-range
-    assert_metrics_in_spec(output)
-
     # Multi-record warning must name the canonical record so callers know which one was selected
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert any("AF-P04637-F1" in w and "Other isoforms available" in w for w in warnings), (
@@ -374,9 +370,6 @@ def test_alphafold_db_fetch_with_pae_returns_square_matrix():
     assert all(len(row) == n for row in pae)
     # Diagonal entries are conventionally near-zero (a residue's error against itself)
     assert all(pae[i][i] < 5.0 for i in range(0, n, 50))
-
-    # With include_pae=True, pae is now also a spec-validated metric
-    assert_metrics_in_spec(output)
 
 
 @pytest.mark.network

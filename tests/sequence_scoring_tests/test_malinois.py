@@ -292,7 +292,6 @@ def test_malinois_real_gpu_scores_sequences() -> None:
         assert sequence_result.sequence_length == 200
         assert set(sequence_result.scores) == {"K562", "HepG2", "SKNSH"}
         assert all(math.isfinite(score) for score in sequence_result.scores.values())
-    assert_metrics_in_spec(result)
 
 
 @pytest.mark.uses_gpu
@@ -443,7 +442,6 @@ def test_malinois_score_benchmark(request: pytest.FixtureRequest) -> None:
 
     result = benchmark_twice(request, "malinois", lambda: run_malinois_score(inputs, config))
     validate_output(result)
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "malinois-score"
     assert len(result.results) == 25000

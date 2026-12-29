@@ -88,8 +88,8 @@ def _refusals(refusal: BackendUnavailableError) -> list[BackendUnavailableError]
     return list(refusal.errors.values()) if isinstance(refusal, NoCompatibleBackendError) else [refusal]
 
 
-def skips_unverified_platforms(item: pytest.Item) -> bool:
-    """Return whether ``item`` can build a tool env, and so skips where that env is not verified.
+def builds_env(item: pytest.Item) -> bool:
+    """Return whether ``item`` can build a tool env, and so run a real tool.
 
     A benchmark dispatched to Modal builds nothing here, so it is never refused for this platform.
     """
@@ -104,7 +104,7 @@ def _skip_refused(item: pytest.Item, exc: Exception) -> None:
     ``uses_env`` or ``uses_gpu`` test skips when every backend refused this machine's hardware, or,
     for a ``uses_gpu`` test without a kind, kinds not visible here (:func:`machine_refusal`).
     """
-    if isinstance(exc, UnverifiedPlatformWarning) and skips_unverified_platforms(item):
+    if isinstance(exc, UnverifiedPlatformWarning) and builds_env(item):
         pytest.skip(str(exc))
     uses_env = item.get_closest_marker("uses_env") is not None
     markers = list(item.iter_markers("uses_gpu"))

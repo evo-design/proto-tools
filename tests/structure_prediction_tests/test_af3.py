@@ -26,7 +26,6 @@ from proto_tools.tools.structure_prediction.shared_data_models import ComplexMSA
 from tests._structure_fixtures import synthetic_cif
 from tests.conftest import benchmark_twice, make_persistent_fixture
 from tests.structure_prediction_tests._fasta_helpers import load_benchmark_complex
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 
 _persistent_tool = make_persistent_fixture("alphafold3")
 
@@ -406,7 +405,6 @@ def test_alphafold3_benchmark(request):
     assert result.success, "AlphaFold3 benchmark run failed"
     assert len(result.structures) == 1
     assert is_valid_structure(result.structures[0].structure_cif)
-    assert_metrics_in_spec(result)
 
 
 @pytest.mark.uses_env

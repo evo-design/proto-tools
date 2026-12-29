@@ -19,7 +19,6 @@ from proto_tools.tools.masked_models.esm3 import (
 )
 from proto_tools.utils.standalone_helpers_source.standalone_helpers.vocabulary import AMINO_ACIDS_LIST
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_protein_sequences
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _GFP = "MSKGEELFTGVVPILVELDGDVNGHKFSVSGEGEGDATYGKLTLKFICTTGKLPVPWPTLVTTFSYGVQCFSRYPDHMKQHDFFKSAMPEGYVQERTIFFKDDGNYKTRAEVKFEGDTLVNRIELKGIDFKEDGNILGHKLEYNYNSHNVYIMADKQKNGIKVNFKIRHNIEDGSVQLADHYQQNTPIGDGPVLLPDNHYLSTQSALSKDPNEKRDHMVLLEFVTAAGITHGMDELYK"
@@ -136,7 +135,6 @@ def test_esm3_score_benchmark(request):
     config = ESM3ScoringConfig(batch_size=32, verbose=False, return_logits=True)
 
     result = benchmark_twice(request, "esm3", lambda: run_esm3_score(inputs=inputs, config=config))
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "esm3-score"
     assert len(result.scores) == 100
@@ -155,7 +153,6 @@ def test_esm3_score_tool():
 
     result = run_esm3_score(inputs=inputs, config=config)
     validate_output(result)
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "esm3-score"
     assert len(result.scores) == 2
@@ -198,7 +195,6 @@ def test_esm3_score_variable_length():
     config = ESM3ScoringConfig(batch_size=2, verbose=False, return_logits=True)
 
     result = run_esm3_score(inputs=inputs, config=config)
-    assert_metrics_in_spec(result)
 
     assert len(result.scores) == 4
     for seq, score in zip(sequences, result.scores, strict=False):

@@ -395,7 +395,6 @@ def test_opendde_v2_folds_a_heterodimer(model_checkpoint):
     per_residue = structure.per_residue_plddt
     assert per_residue is not None
     assert sum(per_residue) / len(per_residue) == pytest.approx(structure.metrics["avg_plddt"], abs=0.05)
-    assert_metrics_in_spec(result)
 
 
 @pytest.mark.uses_gpu
@@ -420,7 +419,6 @@ def test_opendde_v2_pae_matrix_end_to_end():
     assert isinstance(pae, list) and len(pae) == len(_TINY_PEPTIDE)
     assert all(len(row) == len(pae) for row in pae), "PAE matrix must be square (n_token x n_token)"
     assert 0.0 <= structure.metrics["avg_pae"] <= 32.0
-    assert_metrics_in_spec(result)
 
 
 # ── Benchmark ────────────────────────────────────────────────────────────────
@@ -444,4 +442,3 @@ def test_opendde_v2_benchmark(request):
     assert result.success, "OpenDDE-v2 benchmark run failed"
     assert len(result.structures) == 1
     assert is_valid_structure(result.structures[0].structure_cif)
-    assert_metrics_in_spec(result)

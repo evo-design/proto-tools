@@ -30,7 +30,6 @@ from proto_tools.tools.structure_prediction.boltz2.helpers import build_chain_ms
 from tests._structure_fixtures import synthetic_cif
 from tests.conftest import benchmark_twice, make_persistent_fixture
 from tests.structure_prediction_tests._fasta_helpers import load_benchmark_complex
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 
 _persistent_tool = make_persistent_fixture("boltz2")
 
@@ -399,7 +398,6 @@ def test_boltz2_pae_surface():
     # avg_pae must equal the matrix mean when both come from the same call.
     expected = sum(sum(row) for row in pae) / (n * n)
     assert on_m["avg_pae"] == pytest.approx(expected, abs=1e-3)
-    assert_metrics_in_spec(on)
     # The B-factor column is labelled pLDDT, so it holds 0 to 100 values, not 0 to 1.
     structure = on.structures[0]
     b_factors = [atom.b_iso for model in structure.gemmi_struct for chain in model for res in chain for atom in res]
@@ -466,7 +464,6 @@ def test_boltz2_benchmark(request):
     assert result.success, "Boltz2 benchmark run failed"
     assert len(result.structures) == 1
     assert is_valid_structure(result.structures[0].structure_cif)
-    assert_metrics_in_spec(result)
 
 
 # ── Affinity: GPU smoke ──────────────────────────────────────────────────────
@@ -492,7 +489,6 @@ def test_boltz2_affinity_end_to_end():
     assert is_valid_structure(structure.structure_cif)
     assert isinstance(structure.metrics["affinity_pred_value"], float)
     assert 0.0 <= structure.metrics["affinity_probability_binary"] <= 1.0
-    assert_metrics_in_spec(result)
 
 
 # ── Affinity: Benchmark ──────────────────────────────────────────────────────
@@ -533,7 +529,6 @@ def test_boltz2_affinity_benchmark(request):
         assert is_valid_structure(structure.structure_cif)
         assert isinstance(structure.metrics["affinity_pred_value"], float)
         assert 0.0 <= structure.metrics["affinity_probability_binary"] <= 1.0
-    assert_metrics_in_spec(result)
 
 
 # ── Resident-checkpoint cache: reload_on_change invariant ───────────────────

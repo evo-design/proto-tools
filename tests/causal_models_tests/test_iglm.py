@@ -26,7 +26,6 @@ from proto_tools.tools import (
 )
 from proto_tools.utils import PROTEIN_AMINO_ACIDS
 from tests.conftest import benchmark_twice, make_persistent_fixture
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _persistent_tool = make_persistent_fixture("iglm")
@@ -483,7 +482,6 @@ def test_iglm_infill_designs_feed_straight_into_scoring():
         IgLMScoringConfig(verbose=False),
     )
     validate_output(scored)
-    assert_metrics_in_spec(scored)
 
     assert len(scored.scores) == len(bundle.sequences)
     for score in scored.scores:
@@ -501,7 +499,6 @@ def test_iglm_score_prefers_a_real_heavy_chain_over_a_scrambled_one():
         IgLMScoringConfig(verbose=False),
     )
     validate_output(result)
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "iglm-score"
     assert len(result.scores) == 2
@@ -530,8 +527,6 @@ def test_iglm_score_span_conditional_differs_from_whole_sequence():
     )
 
     assert whole.success and span.success
-    assert_metrics_in_spec(whole)
-    assert_metrics_in_spec(span)
 
     assert span.scores[0]["avg_log_likelihood"] != whole.scores[0]["avg_log_likelihood"]
     assert span.scores[0]["log_likelihood"] > whole.scores[0]["log_likelihood"], (
@@ -634,7 +629,6 @@ def test_iglm_score_benchmark(request: pytest.FixtureRequest) -> None:
     config = IgLMScoringConfig(batch_size=32, return_logits=False, verbose=False)
 
     result = benchmark_twice(request, "iglm", lambda: run_iglm_score(inputs=inputs, config=config))
-    assert_metrics_in_spec(result)
 
     assert result.success
     assert result.tool_id == "iglm-score"

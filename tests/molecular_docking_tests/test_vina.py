@@ -28,7 +28,6 @@ from proto_tools.tools.molecular_docking.vina import (
 from proto_tools.tools.molecular_docking.vina.standalone import run as standalone
 from proto_tools.utils import ToolInstance
 from tests.conftest import benchmark_twice
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _TOOLKIT_DIR = Path(__file__).resolve().parents[2] / "proto_tools" / "tools" / "molecular_docking" / "vina"
@@ -661,7 +660,6 @@ def test_vina_redocks_imatinib_through_tool_instance() -> None:
     )
 
     validate_output(output)
-    assert_metrics_in_spec(output)
     assert output.tool_id == "vina-docking"
     assert output.seed == 7
     assert output.search_box == _CANONICAL_BOX
@@ -707,7 +705,6 @@ def test_vina_supports_vinardo_with_a_reference_derived_box() -> None:
     )
 
     validate_output(output)
-    assert_metrics_in_spec(output)
     assert output.scoring_function == "vinardo"
     assert output.search_box == inputs.search_box.resolve()
     assert output.seed == 19
@@ -733,7 +730,6 @@ def test_vina_docking_benchmark(request: pytest.FixtureRequest) -> None:
     output = benchmark_twice(request, "vina", lambda: run_vina_docking(inputs, config))
 
     validate_output(output)
-    assert_metrics_in_spec(output)
     assert output.tool_id == "vina-docking"
     assert output.seed == 7
     assert 1 <= len(output.results[0].poses) <= 3

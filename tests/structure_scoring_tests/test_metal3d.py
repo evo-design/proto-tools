@@ -13,7 +13,6 @@ from proto_tools import (
     run_metal3d_prediction,
 )
 from tests.conftest import benchmark_twice, make_persistent_fixture
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 EXAMPLE_PDB = Path(__file__).parent.parent / "dummy_data" / "pdl1.pdb"
@@ -70,7 +69,6 @@ def test_metal3d_prediction(checkpoint: str) -> None:
 
     output = run_metal3d_prediction(inputs, config)
     validate_output(output)
-    assert_metrics_in_spec(output)
 
     assert output.success
     assert output.tool_id == "metal3d-prediction"
@@ -97,7 +95,6 @@ def test_metal3d_prediction_whole_protein() -> None:
 
     output = run_metal3d_prediction(inputs, config)
     validate_output(output)
-    assert_metrics_in_spec(output)
 
     assert output.success
     result = output.results[0]

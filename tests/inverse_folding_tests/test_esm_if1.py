@@ -24,7 +24,6 @@ from proto_tools.tools.inverse_folding.shared_data_models import (
     InverseFoldingStructureInput,
 )
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_protein_sequences
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 TEST_PDB_FILE = Path(__file__).parent.parent / "dummy_data" / "renin_af3.pdb"
@@ -144,7 +143,6 @@ def test_esm_if1_score_fields(pdb_structure: Structure):
     assert output.success
 
     validate_output(output)
-    assert_metrics_in_spec(output)
     assert output.tool_id == "esm-if1-score"
     assert len(output.scores) == 1
     assert isinstance(output.scores[0], InverseFoldingScoringMetrics)
@@ -370,7 +368,6 @@ def test_esm_if1_score_benchmark(request: pytest.FixtureRequest, pdb_structure: 
     config = ESMIF1ScoringConfig()
 
     result = benchmark_twice(request, "esm_if1", lambda: run_esm_if1_score(inputs, config))
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "esm-if1-score"
     assert len(result.scores) == 50

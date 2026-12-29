@@ -12,7 +12,6 @@ from standalone_helpers.mixed_sequence import tokenize_mixed_sequence
 from proto_tools.tools.masked_models.mixed_data_models import MIXED_VOCAB, one_hot_mixed_logits
 from proto_tools.utils import run_in_env
 from tests.conftest import benchmark_twice
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 # Long-form markers, since upstream_reference passes this string verbatim to the upstream tokenizer.
@@ -36,7 +35,6 @@ def call_model(toolkit, operation, checkpoint, inputs, **settings):
     assert result.success
     key = "embedding" if operation == "embeddings" else operation
     assert result.tool_id == f"{toolkit}-{key}"
-    assert_metrics_in_spec(result)
     return result
 
 

@@ -25,7 +25,6 @@ from tests.structure_prediction_tests._colabfold_helpers import (
     load_colabfold_worker,
     parity_scenarios,
 )
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 
 _A, _B = "GWSTELEKHREELKEFLKK", "MKTAYIAKQRQ"
 
@@ -170,7 +169,6 @@ def test_real_fold_on_colabfold():
     result = run_rf3_prediction(RF3Input(complexes=[Complex(chains=chains)]), config)
     (structure,) = result.structures
     assert is_valid_structure(structure.structure)
-    assert_metrics_in_spec(result)
     # The B-factor column is labelled pLDDT, so it holds 0 to 100 values, not RF3's 0 to 1.
     b_factors = [atom.b_iso for model in structure.gemmi_struct for chain in model for res in chain for atom in res]
     assert min(b_factors) >= 0.0 and 1.0 < max(b_factors) <= 100.0

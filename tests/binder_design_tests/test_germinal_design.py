@@ -20,7 +20,6 @@ from proto_tools.tools.binder_design import (
 from proto_tools.tools.binder_design.germinal.germinal_design import _UPSTREAM_METRIC_NAMES
 from proto_tools.tools.tool_registry import ToolRegistry
 from tests.conftest import make_persistent_fixture
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _persistent_tool = make_persistent_fixture("germinal")
@@ -353,7 +352,6 @@ def test_germinal_design_e2e_vhh_pd_l1(tmp_path):
         _assert_design_invariants(d)
         # VHH-specific: no light chain
         assert d.sequence_light is None
-    assert_metrics_in_spec(result)
 
     # Export round-trip on real outputs (only meaningful if any designs returned)
     if result.designs:
@@ -408,4 +406,3 @@ def test_germinal_design_e2e_scfv_pd_l1():
         # we get the full chain in sequence_heavy with sequence_light=None — both shapes pass.
         total_len = len(d.sequence_heavy) + len(d.sequence_light or "")
         assert total_len > 150, f"scFv design {d.design_id} too short: {total_len} residues"
-    assert_metrics_in_spec(result)

@@ -1136,12 +1136,14 @@ def pytest_configure(config):
     if hasattr(config.option, "randomly_reorganize"):
         config.option.randomly_reorganize = bool(config.getoption("--random-order"))
 
-    from tests import _gpu_refusals, _selection, _warm_workers
+    from tests import _gpu_refusals, _metric_ranges, _selection, _warm_workers
 
     if not config.pluginmanager.has_plugin(_warm_workers.PLUGIN_NAME):
         config.pluginmanager.register(_warm_workers.WarmWorkersPlugin(config), _warm_workers.PLUGIN_NAME)
     if not config.pluginmanager.has_plugin(_gpu_refusals.PLUGIN_NAME):
         config.pluginmanager.register(_gpu_refusals, _gpu_refusals.PLUGIN_NAME)
+    if not config.pluginmanager.has_plugin(_metric_ranges.PLUGIN_NAME):
+        config.pluginmanager.register(_metric_ranges, _metric_ranges.PLUGIN_NAME)
     if not config.pluginmanager.has_plugin("pytester"):
         config.pluginmanager.import_plugin("pytester")
     config.addinivalue_line(
@@ -2112,9 +2114,9 @@ def _default_raise_mode(monkeypatch):
 def _strict_platforms_only_for_env_tests(request, monkeypatch):
     """Keep ``PROTO_STRICT_PLATFORMS`` for ``uses_env`` tests and benchmarks, since the others never build an env."""
     from proto_tools.utils.platforms import STRICT_PLATFORMS_ENV_VAR
-    from tests._gpu_refusals import skips_unverified_platforms
+    from tests._gpu_refusals import builds_env
 
-    if not skips_unverified_platforms(request.node):
+    if not builds_env(request.node):
         monkeypatch.delenv(STRICT_PLATFORMS_ENV_VAR, raising=False)
 
 

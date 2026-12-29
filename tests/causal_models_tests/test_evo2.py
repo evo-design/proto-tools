@@ -16,7 +16,6 @@ from proto_tools.tools.causal_models.evo2 import (
 )
 from proto_tools.utils.standalone_helpers_source.standalone_helpers.vocabulary import DNA_NUCLEOTIDES
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_dna_sequences
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _persistent_tool = make_persistent_fixture("evo2")
@@ -146,7 +145,6 @@ def test_evo2_score_batched_tool():
 
     result = run_evo2_score(inputs=inputs, config=config)
     validate_output(result)
-    assert_metrics_in_spec(result)
 
     assert len(result.scores) == 6
 
@@ -198,7 +196,6 @@ def test_evo2_score_tool():
 
     result = run_evo2_score(inputs=inputs, config=config)
     validate_output(result)
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "evo2-score", "Tool ID should be correct"
     assert len(result.scores) == 2, "Should score 2 sequences"
@@ -237,7 +234,6 @@ def test_evo2_20b_score_smoke():
         config=Evo2ScoringConfig(model_checkpoint="evo2_20b", verbose=False, return_logits=True),
     )
     validate_output(result)
-    assert_metrics_in_spec(result)
 
     assert len(result.scores) == 2
     for seq, score in zip(sequences, result.scores, strict=True):
@@ -260,7 +256,6 @@ def test_evo2_score_single_sequence():
 
     result = run_evo2_score(inputs=inputs, config=config)
     validate_output(result)
-    assert_metrics_in_spec(result)
 
     assert len(result.scores) == 1
 
@@ -306,7 +301,6 @@ def test_evo2_score_benchmark(request):
     )
 
     result = benchmark_twice(request, "evo2", lambda: run_evo2_score(inputs=inputs, config=config))
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "evo2-score"
     assert len(result.scores) == 24
