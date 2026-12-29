@@ -43,7 +43,7 @@ def test_a_missing_asset_fails_the_smoke_test(fake_service) -> None:
     when that staging broke. Reporting a skip would let exactly that regression deploy green.
     """
     fake_service(_MISSING_ASSET_RESULT)
-    passed, detail = smoke.run_tool("SpliceAIService", "spliceai-score", "score")
+    passed, detail = smoke.run_tool("SpliceAIService", "spliceai-score", "score", "reference")
     assert passed is False
     assert "MissingAssetError" in detail
 
@@ -51,6 +51,6 @@ def test_a_missing_asset_fails_the_smoke_test(fake_service) -> None:
 def test_a_working_tool_still_passes(fake_service) -> None:
     """The failure path must not swallow an ordinary success."""
     fake_service({"success": True, "scores": []})
-    passed, detail = smoke.run_tool("SpliceAIService", "spliceai-score", "score")
+    passed, detail = smoke.run_tool("SpliceAIService", "spliceai-score", "score", "reference")
     assert passed is True
     assert detail.endswith("s")

@@ -98,11 +98,15 @@ def test_the_requested_backend_is_canonical(value: str | None, expected: str | N
     assert b.requested_backend(_config(value)) == expected
 
 
+def test_a_remote_run_can_name_a_backend() -> None:
+    """``--backend`` reaches a deployment: a remote call resolves it and the container honours it."""
+    assert b.requested_backend(_config(MOCK_METAL, use_modal=True)) == MOCK_METAL
+
+
 @pytest.mark.parametrize(
     ("select", "match"),
     [
         (lambda: b.requested_backend(_config("mock_metla")), "Unknown backend 'mock_metla'"),
-        (lambda: b.requested_backend(_config(MOCK_METAL, use_modal=True)), "remote calls ignore PROTO_BACKEND"),
         (lambda: b.requested_tools(_config(tool=["mock-mps-tool-rnu"])), "--tool: Unknown tool 'mock-mps-tool-rnu'"),
         (lambda: b.requested_toolkits(_config(toolkit=["mock_mps_tol"])), "--toolkit: no toolkit named 'mock_mps_tol'"),
         (lambda: b.pins_of(_item(pins=("mock_metla",))), "pins_backend: Unknown backend 'mock_metla'"),

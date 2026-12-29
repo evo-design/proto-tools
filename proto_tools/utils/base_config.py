@@ -864,8 +864,9 @@ class BaseConfig(BaseModel):
     def resolve_execution(self, device: str, *, cpu_fallback: bool, inputs: BaseToolInput | None = None) -> Execution:
         """Resolve the backend and concrete device for a call with this config.
 
-        Remote devices immediately return ``(self.backend or 'reference', device)``. Locally, an
-        explicit ``backend`` is the sole candidate; otherwise ``PROTO_BACKEND`` is tried first if
+        Remote devices immediately return the explicit ``backend``, else ``PROTO_BACKEND`` when the
+        tool implements it, else ``reference``; the remote host resolves the device itself. Locally,
+        an explicit ``backend`` is the sole candidate; otherwise ``PROTO_BACKEND`` is tried first if
         implemented (falling back unless ``PROTO_BACKEND_STRICT=1``), followed by platform-preferred
         backends and ``reference`` (verified environments first). Each candidate must pass settings,
         device placement, hardware, and input checks.
@@ -888,7 +889,7 @@ class BaseConfig(BaseModel):
                 serve the call, or :class:`NoCompatibleBackendError` if all candidates refuse.
         """
         if is_remote_device(device):
-            return Execution(self.backend or REFERENCE, device)
+            return Execution(self.backend or self._env_backend() or REFERENCE, device)
         seen: dict[str, list[GPUDevice]] = {}
 
         def visible(kind: str) -> list[GPUDevice]:

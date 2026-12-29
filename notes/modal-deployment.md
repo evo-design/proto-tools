@@ -469,6 +469,28 @@ occasional calls.
 Container `timeout` in Modal is **per execution attempt**, so `modal.Retries(max_retries=3)`
 multiplies the worst-case wall clock by four. Startup shares that budget.
 
+## Backends
+
+A deployment serves every backend its tools declare and its hardware can run, not just
+`reference`. `container_backends(service, toolkit)` answers which those are: the toolkit's
+declared backends, filtered to the container's physical device, so a CUDA service never offers an
+`mps`-only backend and a CPU service never offers a CUDA-only one.
+
+Two things follow in each service, and a test in `tests/modal_tests/test_service_backends.py`
+holds them together:
+
+- `_warmup()` runs its example once per backend. The warmup is what builds a tool environment into
+  the image layer, so a backend that is never warmed has no environment in the image and a call
+  naming it would try to build one inside the request.
+- `@modal.enter` calls `persist_backends(service, toolkit)`, which holds one worker open per
+  backend. A call finds its worker by `(toolkit, backend)`, so the service passes no `instance=`
+  and each call reaches the worker its config names.
+
+A caller names a backend the ordinary way, by setting `config.backend` or `PROTO_BACKEND`;
+`resolve_execution` passes it through for a remote device and the container resolves the device
+itself. Each backend adds a warmup to the build, which is the cost of the environment being there
+when a call arrives rather than being built in front of a user.
+
 ## Testing
 
 `tests/modal_tests/` runs entirely offline. Fakes stand in for the Modal SDK, which means

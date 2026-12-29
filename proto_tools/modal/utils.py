@@ -1,5 +1,6 @@
 """Shared utilities for Modal deployment services."""
 
+import contextlib
 import copy
 import logging
 import os
@@ -99,6 +100,54 @@ def ensure_gpu_ready(toolkit: str, *, timeout_s: float = _GPU_READY_TIMEOUT_S) -
         f"{toolkit}: no GPUs visible after waiting {timeout_s:.0f}s at startup "
         f"(CUDA_VISIBLE_DEVICES={cvd}); container has no usable GPU"
     )
+
+
+def container_backends(service_class_name: str, toolkit: str) -> list[str]:
+    """Return the backends of ``toolkit`` the container behind a service can run, ``reference`` first.
+
+    A backend is included only when it runs on the hardware the service is deployed with, so a CPU
+    service never offers a CUDA-only backend and no service offers an ``mps``-only one.
+
+    Args:
+        service_class_name (str): Service class name, as the deployment manifest names it.
+        toolkit (str): Worker-group folder name, as ``ToolInstance`` takes it.
+
+    Returns:
+        list[str]: Backend names this container can serve.
+    """
+    from proto_tools.modal.manifest import physical_device_for_service
+    from proto_tools.utils.tool_instance import ToolInstance
+
+    return ToolInstance.runnable_backends(toolkit, physical_device_for_service(service_class_name))
+
+
+def persist_backends(service_class_name: str, toolkit: str) -> contextlib.ExitStack:
+    """Keep one warm worker per backend of ``toolkit`` this container can run.
+
+    A service holds a worker open for the container's life so the model stays loaded between
+    calls. A tool with more than one backend needs one worker per backend, because a call finds
+    its worker by ``(toolkit, backend)``: a container holding only the reference worker either
+    refuses a call on another backend or builds that backend's environment inside the request.
+
+    The returned stack is already entered. Close it in ``@modal.exit`` to shut the workers down.
+
+    Args:
+        service_class_name (str): Service class name, as the deployment manifest names it.
+        toolkit (str): Worker-group folder name, as ``ToolInstance`` takes it.
+
+    Returns:
+        contextlib.ExitStack: The open workers, to close on container shutdown.
+    """
+    from proto_tools.utils.tool_instance import ToolInstance
+
+    stack = contextlib.ExitStack()
+    try:
+        for backend in container_backends(service_class_name, toolkit):
+            stack.enter_context(ToolInstance.persist_tool(toolkit, backend=backend))
+    except BaseException:
+        stack.close()
+        raise
+    return stack
 
 
 def env_for() -> dict[str, str]:

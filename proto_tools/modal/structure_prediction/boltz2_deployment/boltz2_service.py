@@ -18,8 +18,10 @@ from proto_tools.modal.manifest import SERVICE_MODAL_TIMEOUTS
 from proto_tools.modal.registry import register_tools
 from proto_tools.modal.utils import (
     RUNTIME_ENV,
+    container_backends,
     ensure_gpu_ready,
     env_for,
+    persist_backends,
     run_tool_call,
 )
 
@@ -31,6 +33,9 @@ def _warmup() -> None:
 
     Clear the Boltz2 weights directory on failure so a partial Hugging Face
     download on the volume does not cause subsequent builds to fail.
+
+    Warms every backend this container can run, so each backend's environment is baked
+    into the image instead of being built inside a request.
     """
     import shutil
 
@@ -41,7 +46,8 @@ def _warmup() -> None:
     )
 
     try:
-        run_boltz2(example_input(), Boltz2Config(use_msa=False, verbose=3))
+        for backend in container_backends("Boltz2Service", "boltz2"):
+            run_boltz2(example_input(), Boltz2Config(use_msa=False, verbose=3, backend=backend))
     except Exception:
         if _BOLTZ2_CACHE_DIR.exists():
             # Image build has no logging handlers; stdout is what reaches the build log.
@@ -88,17 +94,14 @@ class Boltz2Service:
 
     @modal.enter()
     def setup(self) -> None:
-        """Start a persistent worker so the model stays loaded across requests."""
+        """Start one persistent worker per backend, so the models stay loaded across requests."""
         ensure_gpu_ready("boltz2")
-        from proto_tools.utils.tool_instance import ToolInstance
-
-        self._persist_ctx = ToolInstance.persist_tool("boltz2")
-        self.instance = self._persist_ctx.__enter__()
+        self._persist_ctx = persist_backends("Boltz2Service", "boltz2")
 
     @modal.exit()
     def teardown(self) -> None:
-        """Close the persistent worker context manager on container shutdown."""
-        self._persist_ctx.__exit__(None, None, None)
+        """Shut the persistent workers down on container shutdown."""
+        self._persist_ctx.close()
 
     @modal.method()
     def predict(self, input_dict: dict[str, Any], config_dict: dict[str, Any]) -> dict[str, Any]:
@@ -117,14 +120,14 @@ class Boltz2Service:
         )
         from proto_tools.tools.structure_prediction.boltz2.boltz2 import run_boltz2
 
-        return run_tool_call(run_boltz2, Boltz2Input, Boltz2Config, input_dict, config_dict, instance=self.instance)
+        return run_tool_call(run_boltz2, Boltz2Input, Boltz2Config, input_dict, config_dict)
 
     @modal.method()
     def affinity(self, input_dict: dict[str, Any], config_dict: dict[str, Any]) -> dict[str, Any]:
         """Run Boltz2 binding-affinity prediction.
 
-        Shares the persistent ``boltz2`` worker started in ``setup`` — ``run_boltz2_affinity``
-        dispatches to the same toolkit.
+        Shares the persistent ``boltz2`` workers started in ``setup`` — ``run_boltz2_affinity``
+        dispatches to the same toolkit, on whichever backend the config names.
 
         Args:
             input_dict (dict[str, Any]): Mapping of input names to their serialized values.
@@ -145,5 +148,4 @@ class Boltz2Service:
             Boltz2AffinityConfig,
             input_dict,
             config_dict,
-            instance=self.instance,
         )

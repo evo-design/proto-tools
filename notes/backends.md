@@ -152,7 +152,9 @@ fell_back)`. The `@tool` wrapper runs it once per call before cache lookup and s
 an internal copy of the config, leaving the caller's config untouched. CPU-only tools always resolve
 for `cpu`.
 
-1. **Remote devices** (`"modal"`) use the explicit `backend`, or `reference` if unset.
+1. **Remote devices** (`"modal"`) use the explicit `backend`, else `PROTO_BACKEND` when the tool
+   implements it, else `reference`. The name travels with the config; the remote host holds a
+   worker per backend and resolves the device against its own hardware.
 2. **Candidate order:** an explicit `backend` is the sole candidate. Otherwise, if `PROTO_BACKEND`
    is set and implemented by the tool, it is tried first (falling back to automatic candidates on
    failure unless `PROTO_BACKEND_STRICT=1`). Automatic candidates are backends whose `preferred_on`
@@ -247,7 +249,7 @@ backend):
 
 | Error | When |
 |---|---|
-| `BackendUnavailableError` | Base class. Tool doesn't implement the backend, or a remote call requests a non-reference backend. |
+| `BackendUnavailableError` | Base class. Tool doesn't implement the backend. |
 | `IncompatibleConfigSettingError` | Unsupported config setting(s). `settings` holds the offending values (empty for imperative overrides). |
 | `IncompatibleInputError` | Inputs fail `incompatible_input_reason` on this backend/device. |
 | `IncompatibleDeviceError` | Backend doesn't support the requested device kind. Carries `device`. |
