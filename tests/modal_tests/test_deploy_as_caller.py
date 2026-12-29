@@ -90,6 +90,16 @@ def test_the_hosts_credentials_do_not_cross(hosted_environ):
     assert not leaked, f"reached a caller's deploy subprocess: {leaked}"
 
 
+def test_the_tool_envs_override_does_not_cross(hosted_environ, monkeypatch):
+    """A host path means nothing in a container, which routes PROTO_HOME onto its own volume."""
+    monkeypatch.setenv("PROTO_TOOL_ENVS", "/scratch/worker-1/proto_tool_envs")
+
+    env = deploy_environ(TOKENS)
+
+    assert env is not None
+    assert "PROTO_TOOL_ENVS" not in env
+
+
 @pytest.mark.parametrize("name", EXTENSIONS)
 def test_the_deployment_extensions_do_not_cross(hosted_environ, name):
     """A caller's deploy builds stock proto-tools: no plugins, no extra source, no added secrets."""

@@ -238,6 +238,8 @@ _BASE_PASSTHROUGH = {
     # Model weights management
     "PROTO_HOME",
     "PROTO_MODEL_CACHE",
+    # Tool envs root: a worker that resolves a ToolInstance must agree with its parent
+    "PROTO_TOOL_ENVS",
     # Accelerator kinds hidden from this process stay hidden in its workers
     "PROTO_HIDDEN_ACCELERATORS",
     # PyTorch on the Apple GPU: cpu fallback for missing ops, and the memory ceiling

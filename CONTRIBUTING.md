@@ -27,6 +27,8 @@ Task-specific guides live in [`.claude/skills/`](.claude/skills/). Claude Code s
 
 All persistent data (tool environments, model weights, micromamba) lives under `PROTO_HOME` (defaults to `~/.proto/`). See the [README](README.md) setup instructions.
 
+`PROTO_TOOL_ENVS` moves just the tool environments out from under `PROTO_HOME`. Workers normally share one tool envs root and should; give a worker its own only when it builds from a checkout whose toolkit setup files differ from the others'. See [notes/storage.md](notes/storage.md).
+
 ```bash
 # Add to ~/.bashrc
 export PROTO_HOME=/path/to/your/proto_home

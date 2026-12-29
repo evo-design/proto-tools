@@ -64,7 +64,7 @@ To choose another storage location, set this environment variable.
 export PROTO_HOME=/path/to/your/proto_home
 ```
 
-For shared filesystems, model weights can be reused to avoid downloading duplicate copies. The `PROTO_MODEL_CACHE` environment variable lets you point just the weights at that shared location (sharing tool environments is not recommended): `export PROTO_MODEL_CACHE=/path/to/shared/weights`. See [notes/storage.md](notes/storage.md) for all details and options.
+For shared filesystems, model weights can be reused to avoid downloading duplicate copies. The `PROTO_MODEL_CACHE` environment variable lets you point just the weights at that shared location (sharing tool environments is not recommended): `export PROTO_MODEL_CACHE=/path/to/shared/weights`. `PROTO_TOOL_ENVS` is the matching override for the tool environments themselves. See [notes/storage.md](notes/storage.md) for all details and options.
 
 ### Step 3: Gated model access (optional)
 

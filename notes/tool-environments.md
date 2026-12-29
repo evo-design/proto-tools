@@ -478,7 +478,7 @@ proto_tools/
                 └── inference.py     # ESM C-specific dispatch
 ```
 
-**How it resolves:** When a backend folder (`standalone/` or `standalone_<backend>/`) contains a `shared_env.txt` marker, `ToolInstance._resolve_env_def()` reads the marker, looks up `proto_tools/shared_envs/<name>/`, and uses that directory's `setup.sh` / `requirements.txt` / `python_version.txt` / `env_vars.txt` for env construction. The on-disk env path becomes `PROTO_HOME/proto_tool_envs/<name>_env/` so all tools opting into the same shared env collide on the same physical directory and skip redundant setup.
+**How it resolves:** When a backend folder (`standalone/` or `standalone_<backend>/`) contains a `shared_env.txt` marker, `ToolInstance._resolve_env_def()` reads the marker, looks up `proto_tools/shared_envs/<name>/`, and uses that directory's `setup.sh` / `requirements.txt` / `python_version.txt` / `env_vars.txt` for env construction. The on-disk env path becomes `<tool envs root>/<name>_env/` so all tools opting into the same shared env collide on the same physical directory and skip redundant setup.
 
 **`inference.py` always lives per-tool.** Only env-construction inputs are shared, and each tool ships its own dispatch logic.
 
@@ -490,7 +490,9 @@ proto_tools/
 
 **Concurrency:** Before checking or rebuilding an environment, `ToolInstance`
 takes a lock file beside it (`.<env dir name>.build.lock`), shared by every tool
-that uses the environment and every process using the same `PROTO_HOME`.
+that uses the environment and every process resolving the same tool envs root
+(`PROTO_HOME/proto_tool_envs/`, or `PROTO_TOOL_ENVS` where set). Processes with
+different envs roots share no environments and so take different locks.
 If another process holds the lock, the waiting process logs a message. After
 acquiring the lock, it checks the environment again and reuses the finished build.
 
@@ -503,7 +505,7 @@ acquiring the lock, it checks the environment again and reuses the finished buil
 
 **Out-of-tree toolkits:** a toolkit defined by a downstream package can also name a shared env in its package's `shared_envs/` directory (next to its `tools/`), built as `<name>__ext_<hash>_env`, or borrow a packaged toolkit's env with `toolkit:<name>` in `shared_env.txt`. Packaged toolkits share only through `shared_envs/`. See `external-toolkits.md`.
 
-**Migration note:** When a tool adopts a shared env (e.g. `esm3` migrated to `biohub_esm`), its on-disk env directory changes from `<toolkit>_env/` to `<shared_name>_env/`. The old directory is orphaned but harmless, and users can manually delete `PROTO_HOME/proto_tool_envs/<old_name>_env/` to reclaim disk.
+**Migration note:** When a tool adopts a shared env (e.g. `esm3` migrated to `biohub_esm`), its on-disk env directory changes from `<toolkit>_env/` to `<shared_name>_env/`. The old directory is orphaned but harmless, and users can manually delete `<tool envs root>/<old_name>_env/` to reclaim disk.
 
 ## Binary Installation
 

@@ -525,23 +525,46 @@ def _modal_auth_check() -> tuple[str, str | None]:
     return f"OK via {mechanism}", None
 
 
-def _proto_home_check() -> tuple[str, str | None]:
-    """Return the PROTO_HOME line, and the remedy when it cannot be written to.
+def _writable_check(path: Path, var: str) -> tuple[str, str | None]:
+    """Return the writability line for a storage root, and the remedy when it is read-only.
 
     A directory that does not exist yet is not a fault: it is created on first use. What
     matters is whether the nearest existing ancestor can be written to.
     """
-    from proto_tools.utils.proto_home import get_proto_home
-
-    home = get_proto_home()
-    existing = next((p for p in (home, *home.parents) if p.exists()), home)
+    existing = next((p for p in (path, *path.parents) if p.exists()), path)
     if not os.access(existing, os.W_OK):
         return (
-            f"{home}   writable: no ({existing} is read-only)",
-            f"Grant write access to {existing}, or point PROTO_HOME at a writable directory.",
+            f"{path}   writable: no ({existing} is read-only)",
+            f"Grant write access to {existing}, or point {var} at a writable directory.",
         )
-    suffix = "writable: yes" if existing == home else "writable: yes (created on first use)"
-    return f"{home}   {suffix}", None
+    suffix = "writable: yes" if existing == path else "writable: yes (created on first use)"
+    return f"{path}   {suffix}", None
+
+
+def _proto_home_check() -> tuple[str, str | None]:
+    """Return the PROTO_HOME line, and the remedy when it cannot be written to."""
+    from proto_tools.utils.proto_home import get_proto_home
+
+    return _writable_check(get_proto_home(), "PROTO_HOME")
+
+
+def _tool_envs_check() -> tuple[str, str | None]:
+    """Return the tool envs line when ``PROTO_TOOL_ENVS`` moves them, and nothing when it does not.
+
+    By default the envs sit inside ``PROTO_HOME``, which the line above already covers. An
+    override is a second directory that has to be writable, and without this the first env
+    build is the only thing that would find out.
+    """
+    from proto_tools.utils.proto_home import TOOL_ENVS_DIR_VAR, get_tool_envs_dir
+
+    configured = os.environ.get(TOOL_ENVS_DIR_VAR)
+    if not configured:
+        return "", None
+    try:
+        tool_envs = get_tool_envs_dir()
+    except ValueError as error:
+        return f"{configured}   unusable", str(error)
+    return _writable_check(tool_envs, TOOL_ENVS_DIR_VAR)
 
 
 def _temp_space_check() -> tuple[str, str | None]:
@@ -598,9 +621,12 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     for label, check in (
         ("modal auth", _modal_auth_check),
         ("PROTO_HOME", _proto_home_check),
+        ("tool envs", _tool_envs_check),
         ("temp space", _temp_space_check),
     ):
-        lines[label], remedy = check()
+        line, remedy = check()
+        if line:
+            lines[label] = line
         if remedy:
             remedies.append(f"{label}: {remedy}")
 
@@ -614,7 +640,16 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         print(_dump_json({"checks": lines, "remedies": remedies}))
         return 1 if remedies else 0
 
-    order = ["modal auth", "workspace", "environment", "apps deployed", "PROTO_HOME", "temp space", "GPUs"]
+    order = [
+        "modal auth",
+        "workspace",
+        "environment",
+        "apps deployed",
+        "PROTO_HOME",
+        "tool envs",
+        "temp space",
+        "GPUs",
+    ]
     for label in order:
         if label in lines:
             print(f"{label:<16}: {lines[label]}")

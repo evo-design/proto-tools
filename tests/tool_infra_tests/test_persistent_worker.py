@@ -937,6 +937,16 @@ def test_missing_whitelist_vars_not_added(monkeypatch):
     assert "HTTPS_PROXY" not in env
 
 
+def test_tool_envs_override_reaches_the_worker(monkeypatch, tmp_path: Path):
+    """A worker resolving a ToolInstance must land on its parent's envs root, not PROTO_HOME's."""
+    monkeypatch.setenv("PROTO_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PROTO_TOOL_ENVS", str(tmp_path / "worker-1"))
+
+    env = _build_subprocess_env(device="cpu")
+
+    assert env["PROTO_TOOL_ENVS"] == str(tmp_path / "worker-1")
+
+
 @pytest.mark.parametrize("user_uv_cache", [None, "/custom/uv"])
 def test_uv_cache_under_proto_home_and_no_pip_cache(monkeypatch, tmp_path: Path, user_uv_cache: str | None):
     """The uv cache sits under PROTO_HOME unless the user set UV_CACHE_DIR; pip, which copies, keeps no cache."""

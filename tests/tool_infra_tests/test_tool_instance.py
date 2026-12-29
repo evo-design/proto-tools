@@ -2691,15 +2691,49 @@ def test_active_foundation_bin_matches_foundation_env_decision(
 
 
 def test_get_tool_envs_root_under_proto_home(monkeypatch, tmp_path):
-    """Tool envs stay strictly coupled to PROTO_HOME."""
+    """Tool envs stay strictly coupled to PROTO_HOME when PROTO_TOOL_ENVS does not move them."""
+    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
     monkeypatch.setenv("PROTO_HOME", str(tmp_path))
     assert ToolInstance._get_tool_envs_root() == tmp_path / "proto_tool_envs"
 
 
 def test_get_tool_envs_root_raises_when_proto_home_too_deep(monkeypatch):
     """A PROTO_HOME too long for conda binary relocation fails fast (no silent corruption)."""
+    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
     monkeypatch.setenv("PROTO_HOME", "/" + "d" * 250 + "/.proto")
     with pytest.raises(RuntimeError, match="Set PROTO_HOME to a shorter path"):
+        ToolInstance._get_tool_envs_root()
+
+
+def test_tool_envs_override_splits_envs_and_locks_while_caches_stay_shared(monkeypatch, tmp_path):
+    """Why PROTO_TOOL_ENVS exists: two workers on one PROTO_HOME stop building over each other."""
+    monkeypatch.setenv("PROTO_HOME", str(tmp_path / "home"))
+    locks = {}
+    for worker in ("worker-1", "worker-2"):
+        monkeypatch.setenv("PROTO_TOOL_ENVS", str(tmp_path / worker))
+        instance = ToolInstance("mock_cpu_tool")
+        assert instance.env_path.parent == tmp_path / worker
+        with instance._env_build_process_lock():
+            locks[worker] = sorted(instance.env_path.parent.glob(".*.build.lock"))
+        # The caches each worker would otherwise duplicate stay in the one shared place.
+        assert ToolInstance._get_micromamba_root() == tmp_path / "home" / ".micromamba"
+
+    assert locks["worker-1"] and locks["worker-2"], locks
+    assert locks["worker-1"] != locks["worker-2"], "both workers took the same build lock"
+
+
+def test_tool_envs_override_rejects_a_relative_path(monkeypatch):
+    """A worker's cwd differs from its parent's, so a relative root would name two directories."""
+    monkeypatch.setenv("PROTO_TOOL_ENVS", "relative/envs")
+    with pytest.raises(ValueError, match="PROTO_TOOL_ENVS must be an absolute path"):
+        ToolInstance._get_tool_envs_root()
+
+
+def test_tool_envs_override_too_deep_blames_itself_not_proto_home(monkeypatch, tmp_path):
+    """The remedy has to name the variable actually in force, or it sends the user to the wrong one."""
+    monkeypatch.setenv("PROTO_HOME", str(tmp_path))
+    monkeypatch.setenv("PROTO_TOOL_ENVS", "/" + "d" * 250 + "/envs")
+    with pytest.raises(RuntimeError, match="Set PROTO_TOOL_ENVS to a shorter path"):
         ToolInstance._get_tool_envs_root()
 
 

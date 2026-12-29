@@ -1010,10 +1010,12 @@ class ToolInstance:
         self.env_name = env_name
         self.env_path = env_root / f"{env_name}_env"
         if len(str(self.env_path)) > MAX_ENV_PREFIX_LEN:
+            from proto_tools.utils.proto_home import tool_envs_dir_var
+
             raise RuntimeError(
                 f"Tool environment path is too long for conda's binary-relocation limit: "
                 f"{self.env_path} exceeds {MAX_ENV_PREFIX_LEN} chars and would corrupt env "
-                f"binaries. Set PROTO_HOME to a shorter path."
+                f"binaries. Set {tool_envs_dir_var()} to a shorter path."
             )
         self.setup_script = env_def_dir / "setup.sh"
         self.script_path = self._find_script(toolkit, self.backend)
@@ -1207,7 +1209,7 @@ class ToolInstance:
 
     @contextmanager
     def _env_build_process_lock(self) -> Generator[None, None, None]:
-        """Hold the lock that serializes building this env across processes sharing ``PROTO_HOME``.
+        """Hold the lock that serializes building this env across processes sharing its envs root.
 
         The lock file sits beside the env rather than inside it, because a rebuild deletes the env
         directory. Logs when another process holds the lock, so a long wait does not look like a hang.
@@ -1850,20 +1852,20 @@ class ToolInstance:
     # ------------------------------------------------------------------
     @staticmethod
     def _get_tool_envs_root() -> Path:
-        """Return ``PROTO_HOME/proto_tool_envs/``.
+        """Return the tool envs root, ``PROTO_HOME/proto_tool_envs/`` unless ``PROTO_TOOL_ENVS`` moves it.
 
-        Always uses ``PROTO_HOME`` regardless of install mode; raises if too deep
-        for conda's 255-byte binary-relocation limit (set a shorter ``PROTO_HOME``).
-        See :func:`~.proto_home.get_proto_home`.
+        Independent of install mode; raises if too deep for conda's 255-byte
+        binary-relocation limit. See :func:`~.proto_home.get_tool_envs_dir`.
         """
-        from proto_tools.utils.proto_home import get_proto_home
+        from proto_tools.utils.proto_home import get_tool_envs_dir, tool_envs_dir_var
 
-        root = get_proto_home() / "proto_tool_envs"
+        root = get_tool_envs_dir()
         if len(str(root)) > MAX_TOOL_ENVS_ROOT_LEN:
+            var = tool_envs_dir_var()
             raise RuntimeError(
-                f"PROTO_HOME is too deep for conda's binary-relocation limit: {root} "
+                f"{var} is too deep for conda's binary-relocation limit: {root} "
                 f"exceeds {MAX_TOOL_ENVS_ROOT_LEN} chars and would corrupt env binaries. "
-                f"Set PROTO_HOME to a shorter path."
+                f"Set {var} to a shorter path."
             )
         return root
 
