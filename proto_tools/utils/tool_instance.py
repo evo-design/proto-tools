@@ -1905,22 +1905,20 @@ class ToolInstance:
             logger.warning("Could not configure micromamba root at %s: %s", mamba_root, e)
 
     @staticmethod
-    def _is_managed_env_registration(path: Path, managed_roots: tuple[Path, ...]) -> bool:
-        """Return whether ``path`` is under a proto-tools managed env root."""
+    def _registration_matches(path: Path, prefixes: frozenset[Path]) -> bool:
+        """Return whether ``path`` is one of ``prefixes`` or sits inside one of them."""
         try:
             resolved = path.expanduser().resolve(strict=False)
         except OSError:
             return False
-        return any(resolved == root or root in resolved.parents for root in managed_roots)
+        return any(resolved == prefix or prefix in resolved.parents for prefix in prefixes)
 
     @staticmethod
     def _micromamba_create(mamba_bin: Path, prefix: Path, specs: list[str], mamba_env: dict[str, str]) -> None:
         """Create a micromamba env at ``prefix``, then take it back out of conda's global registry.
 
-        micromamba registers every env it creates in ``~/.conda/environments.txt`` and offers no way
-        to opt out: ``register_envs`` is a conda setting it does not implement, and there is no flag
-        or variable for it. Deregistering has to happen after the create, so the user's
-        ``conda env list`` does not fill up with environments proto-tools manages on their behalf.
+        See :meth:`_deregister_micromamba_envs` for why the registration cannot be prevented and has
+        to be undone after the fact.
 
         Raises:
             subprocess.CalledProcessError: If micromamba cannot create the environment.
@@ -1934,56 +1932,56 @@ class ToolInstance:
             )
         finally:
             # Also runs on failure: a partial create registers the prefix just the same.
-            ToolInstance._cleanup_registered_micromamba_envs()
+            ToolInstance._deregister_micromamba_envs(prefix)
 
     @staticmethod
-    def _cleanup_registered_micromamba_envs() -> None:
-        """Remove proto-tools managed envs from conda's global registry.
+    def _deregister_micromamba_envs(*prefixes: Path) -> None:
+        """Take ``prefixes``, and any env nested inside them, back out of conda's global registry.
 
-        Best effort. This runs in a ``finally`` beside a build that may itself be failing, so it
-        reports a registry it cannot read or write and leaves the build's own error intact.
+        micromamba registers every env it creates in ``~/.conda/environments.txt`` and offers no way
+        to opt out: ``register_envs`` is a conda setting it does not implement, and there is no flag
+        or variable for it. So each env is removed again once it has been created, which keeps the
+        user's ``conda env list`` clear of environments proto-tools manages on their behalf.
+
+        Only what this build just created is removed. Registrations it did not write are left alone,
+        proto-tools' own from earlier builds included, so nothing a user or another process owns is
+        ever at stake.
+
+        Best effort. This runs in a ``finally`` beside a build that may itself be failing, so a
+        registry it cannot read or write is reported and the build's own error is left intact.
         """
         try:
-            ToolInstance._prune_registered_micromamba_envs()
-        except (OSError, RuntimeError, ValueError) as e:
+            ToolInstance._drop_registry_entries(frozenset(prefixes))
+        except OSError as e:
             logger.warning("Could not tidy the conda environment registry: %s", e)
 
     @staticmethod
-    def _prune_registered_micromamba_envs() -> None:
-        """Rewrite conda's global registry without the envs proto-tools manages.
+    def _drop_registry_entries(prefixes: frozenset[Path]) -> None:
+        """Rewrite conda's global registry without the entries at or inside ``prefixes``.
 
         Raises:
             OSError: If the registry cannot be read or rewritten.
-            RuntimeError: If the tool envs root is too deep for conda to relocate binaries.
-            ValueError: If the configured tool envs root is not an absolute path.
         """
         # Follow a symlinked registry so the rewrite replaces its target, not the link
         registry = (Path.home() / ".conda" / "environments.txt").resolve(strict=False)
         if not registry.exists():
             return
 
-        # Registrations under these roots are envs proto-tools manages
-        managed_roots = (
-            ToolInstance._get_tool_envs_root().resolve(strict=False),
-            ToolInstance._get_foundation_env_path().resolve(strict=False),
-        )
         # Read the registry, keeping line endings so kept lines are written back unchanged
-        try:
-            lines = registry.read_text().splitlines(keepends=True)
-        except OSError as e:
-            logger.warning("Could not read conda environment registry at %s: %s", registry, e)
-            return
+        lines = registry.read_text().splitlines(keepends=True)
 
-        # Drop managed env registrations; keep comments, blank lines and every other env
+        # Drop this build's own registrations; keep comments, blank lines and every other env
         kept = []
         removed = 0
         for line in lines:
             stripped = line.strip()
-            if stripped and not stripped.startswith("#"):
-                env_path = Path(stripped)
-                if ToolInstance._is_managed_env_registration(env_path, managed_roots):
-                    removed += 1
-                    continue
+            if (
+                stripped
+                and not stripped.startswith("#")
+                and ToolInstance._registration_matches(Path(stripped), prefixes)
+            ):
+                removed += 1
+                continue
             kept.append(line)
 
         # Leave the file untouched when nothing was removed
@@ -1996,11 +1994,11 @@ class ToolInstance:
             tmp_registry.write_text("".join(kept))
             tmp_registry.replace(registry)
             logger.info("Removed %d proto-tools env registrations from %s", removed, registry)
-        except OSError as e:
-            logger.warning("Could not update conda environment registry at %s: %s", registry, e)
+        except OSError:
             # Remove the temp file if the write or rename failed
             with suppress(OSError):
                 tmp_registry.unlink()
+            raise
 
     @staticmethod
     @contextmanager
@@ -2052,7 +2050,6 @@ class ToolInstance:
         # Require execute permissions, not just file existence; replace broken binaries below.
         if os.access(mamba_bin, os.X_OK):
             ToolInstance._configure_micromamba_root(mamba_root)
-            ToolInstance._cleanup_registered_micromamba_envs()
             return mamba_bin
 
         # File lock prevents concurrent downloads from parallel processes
@@ -2063,7 +2060,6 @@ class ToolInstance:
         with lock:
             # Re-check after acquiring lock - another process may have installed it
             ToolInstance._configure_micromamba_root(mamba_root)
-            ToolInstance._cleanup_registered_micromamba_envs()
             if os.access(mamba_bin, os.X_OK):
                 return mamba_bin
 
@@ -3672,7 +3668,7 @@ class ToolInstance:
             )
         finally:
             # setup.sh creates nested envs of its own with MAMBA_BIN, and those register too.
-            self._cleanup_registered_micromamba_envs()
+            self._deregister_micromamba_envs(self.env_path)
 
         if returncode == 0:
             write_manifest(self.env_path, self.toolkit)

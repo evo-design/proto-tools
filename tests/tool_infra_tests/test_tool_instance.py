@@ -2716,33 +2716,36 @@ def conda_registry(monkeypatch, tmp_path):
     return registry
 
 
-def test_managed_envs_are_pruned_and_the_users_own_are_kept(conda_registry, monkeypatch, tmp_path):
-    """A user's conda env list must not fill up with envs proto-tools made, nor lose their own."""
-    monkeypatch.setenv("PROTO_HOME", str(tmp_path / "proto"))
-    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
+def test_only_the_env_just_built_is_deregistered(conda_registry, tmp_path):
+    """Nothing this build did not create is at stake, so every other registration survives."""
+    built = tmp_path / "proto" / "proto_tool_envs" / "esm2_env"
     mine = tmp_path / "miniforge" / "envs" / "research"
+    another_agent = tmp_path / "other_home" / "proto_tool_envs" / "esm2_env"
+    an_earlier_build = tmp_path / "proto" / "proto_tool_envs" / "mafft_env"
     conda_registry.write_text(
-        "# a comment\n"
-        f"{mine}\n"
-        "\n"
-        f"{tmp_path / 'proto' / 'proto_tool_envs' / 'esm2_env'}\n"
-        f"{tmp_path / 'proto' / '.foundation_env'}\n"
+        f"# a comment\n{mine}\n\n{built}\n{built / 'cuda_env'}\n{another_agent}\n{an_earlier_build}\n"
     )
 
-    ToolInstance._cleanup_registered_micromamba_envs()
+    ToolInstance._deregister_micromamba_envs(built)
 
-    assert conda_registry.read_text() == f"# a comment\n{mine}\n\n"
+    kept = f"# a comment\n{mine}\n\n{another_agent}\n{an_earlier_build}\n"
+    assert conda_registry.read_text() == kept
 
 
 def test_a_broken_registry_does_not_mask_the_build_failure(monkeypatch, tmp_path):
     """The prune runs in a finally beside a failing build, so it must not replace that error."""
-    monkeypatch.setenv("PROTO_HOME", str(tmp_path / "proto"))
-    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    registry = tmp_path / "home" / ".conda" / "environments.txt"
+    registry.parent.mkdir(parents=True)
+    registry.write_text(f"{tmp_path / 'env'}\n")
+    real_read_text = Path.read_text
 
-    def exploding_registry(*args, **kwargs):
-        raise PermissionError(13, "Operation not permitted")
+    def unreadable_registry(self, *args, **kwargs):
+        if self == registry:
+            raise PermissionError(13, "Operation not permitted")
+        return real_read_text(self, *args, **kwargs)
 
-    monkeypatch.setattr(ToolInstance, "_get_tool_envs_root", staticmethod(exploding_registry))
+    monkeypatch.setattr(Path, "read_text", unreadable_registry)
 
     def fake_run(cmd, *args, **kwargs):
         raise subprocess.CalledProcessError(1, cmd, b"", b"create failed")
@@ -2750,6 +2753,25 @@ def test_a_broken_registry_does_not_mask_the_build_failure(monkeypatch, tmp_path
     monkeypatch.setattr(subprocess, "run", fake_run)
     with pytest.raises(subprocess.CalledProcessError):
         ToolInstance._micromamba_create(Path("/bin/true"), tmp_path / "env", ["python=3.12"], {})
+
+
+def test_a_build_elsewhere_leaves_the_real_registry_alone(conda_registry, monkeypatch, tmp_path):
+    """A test that redirects only env_path must not reach the registrations under the real root."""
+    theirs = tmp_path / "their_home" / "proto_tool_envs" / "ccd_lookup_env"
+    conda_registry.write_text(f"{theirs}\n")
+
+    monkeypatch.setenv("PROTO_HOME", str(tmp_path / "their_home"))
+    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
+    instance = ToolInstance("mock_cpu_tool")
+    instance.env_path = tmp_path / "scratch" / "fake_env"
+    instance.env_path.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(ToolInstance, "_ensure_micromamba", lambda self: Path("/bin/true"))
+    monkeypatch.setattr(ToolInstance, "_micromamba_create", staticmethod(lambda *args, **kwargs: None))
+    monkeypatch.setattr(ToolInstance, "_ensure_foundation_env", lambda self: None)
+    monkeypatch.setattr(tool_instance, "_run_setup_script", lambda *args, **kwargs: (0, ""))
+    instance._build_env()
+
+    assert conda_registry.read_text() == f"{theirs}\n"
 
 
 def test_a_symlinked_registry_stays_a_symlink(conda_registry, monkeypatch, tmp_path):
@@ -2762,9 +2784,9 @@ def test_a_symlinked_registry_stays_a_symlink(conda_registry, monkeypatch, tmp_p
     target.write_text(f"{mine}\n{tmp_path / 'proto' / 'proto_tool_envs' / 'esm2_env'}\n")
     conda_registry.symlink_to(target)
 
-    ToolInstance._cleanup_registered_micromamba_envs()
+    ToolInstance._deregister_micromamba_envs(tmp_path / "proto" / "proto_tool_envs" / "esm2_env")
 
-    assert conda_registry.is_symlink(), "the prune replaced the symlink with a regular file"
+    assert conda_registry.is_symlink(), "the rewrite replaced the symlink with a regular file"
     assert target.read_text() == f"{mine}\n"
 
 
@@ -2795,9 +2817,7 @@ def test_envs_the_setup_script_creates_are_deregistered_too(conda_registry, monk
 
 
 def test_a_failed_create_is_still_deregistered(conda_registry, monkeypatch, tmp_path):
-    """A create that dies partway has already registered its prefix, so it needs pruning too."""
-    monkeypatch.setenv("PROTO_HOME", str(tmp_path / "proto"))
-    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
+    """A create that dies partway has already registered its prefix, so it needs removing too."""
     mine = tmp_path / "miniforge" / "envs" / "research"
     conda_registry.write_text(f"{mine}\n")
     prefix = tmp_path / "proto" / "proto_tool_envs" / "half_built_env"
