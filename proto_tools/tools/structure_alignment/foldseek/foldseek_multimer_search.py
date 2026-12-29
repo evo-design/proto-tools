@@ -66,8 +66,8 @@ class FoldseekMultimerHitMetrics(FoldseekHitMetrics):
     and repeat on every row sharing a target.
 
     Metrics documented in ``metric_spec``:
-        alignment_tm_score (float): Chain-pair TM-score normalized by alignment
-            length. Range 0-1.
+        alignment_tm_score (float): Chain-pair TM-score normalized by the number of
+            aligned residue pairs. Range 0-1.
         query_tm_score (float): Chain-pair TM-score normalized by query chain
             length. Range 0-1.
         target_tm_score (float): Chain-pair TM-score normalized by target chain

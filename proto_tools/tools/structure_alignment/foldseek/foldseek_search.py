@@ -85,9 +85,10 @@ class FoldseekHitMetrics(Metrics):
     are present for local search only.
 
     Metrics documented in ``metric_spec``:
-        alignment_tm_score (float): TM-score normalized by alignment length.
-            Foldseek's default ``--tmscore-threshold-mode`` compares against this one.
-            Range 0-1.
+        alignment_tm_score (float): TM-score normalized by the number of aligned
+            residue pairs, renormalized from what Foldseek reports (see
+            :func:`_rescale_alignment_tm_score`). Foldseek's default
+            ``--tmscore-threshold-mode`` compares against this one. Range 0-1.
         query_tm_score (float): TM-score normalized by query length. Range 0-1.
         target_tm_score (float): TM-score normalized by target length. Range 0-1.
     """
@@ -115,6 +116,29 @@ class FoldseekHitMetrics(Metrics):
             "better_values_are": "higher",
         },
     }
+
+
+# TODO(steineggerlab/foldseek#640): drop once binary_config.py pins a release carrying the fix.
+def _rescale_alignment_tm_score(value: float, row: list[str]) -> float:
+    """Return ``value`` normalized by the aligned pair count rather than one less than it.
+
+    Foldseek normalizes ``alntmscore`` by ``min(qend - qstart, tend - tstart)``, a difference of
+    inclusive endpoints and so one short of the pairs it summed over. Every value is therefore
+    scaled by ``D / (D - 1)``, and a perfect self-match reports ``L / (L - 1)`` rather than 1.0
+    (steineggerlab/foldseek#416). ``qtmscore`` and ``ttmscore`` pass true lengths and are correct.
+
+    Foldseek prints the score to four significant digits, so renormalizing a rounded value can
+    leave a perfect match a fraction above 1.0; the result is capped, since no TM-score exceeds 1.
+
+    Args:
+        value (float): ``alntmscore`` as Foldseek reported it.
+        row (list[str]): The M8 row it came from, for the alignment's coordinates.
+
+    Returns:
+        float: The score renormalized, or ``value`` where the span is degenerate.
+    """
+    span = min(int(row[7]) - int(row[6]), int(row[9]) - int(row[8]))
+    return min(value * span / (span + 1), 1.0) if span > 0 else value
 
 
 class FoldseekHit(BaseModel):
@@ -209,6 +233,8 @@ class FoldseekHit(BaseModel):
             for i, name in enumerate(cls.metric_columns)
             if len(row) > _M8_STANDARD_COLUMNS + i
         }
+        if "alignment_tm_score" in values:
+            values["alignment_tm_score"] = _rescale_alignment_tm_score(values["alignment_tm_score"], row)
         metrics = cls.metrics_class.model_validate(values) if values else None
         return cls(
             database=database,
