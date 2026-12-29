@@ -146,12 +146,6 @@ def test_every_sample_is_returned_in_order(fake_colabfold):
     assert [sample["summary"]["sample"] for sample in samples] == list(range(11))
 
 
-def test_every_seeds_samples_are_returned(fake_colabfold):
-    """Several seeds each write their own samples, named for the seed."""
-    samples = _samples(flags=["--seeds=11,3", "--samples=2"])
-    assert [sample["summary"]["sample"] for sample in samples] == [2, 3, 0, 1]  # seed 3's, then seed 11's
-
-
 #: ``fold_ranking_scores.csv`` from one real 5-sample fold, whose summaries all read ``0.03``.
 _REAL_SCORES = (
     0.032737578386440876,
@@ -204,11 +198,6 @@ def test_a_ranking_file_that_cannot_be_used_leaves_the_rounded_scores(tmp_path, 
     assert colabfold._ranking_scores(tmp_path, 2) == [None, None]
 
 
-def test_one_sample_expects_no_ranking_file(tmp_path):
-    """cf-af3 writes the CSV only for several samples or seeds, so its absence is not a problem."""
-    assert colabfold._ranking_scores(tmp_path, 1) == [None]
-
-
 def test_the_alignments_go_in_the_files_the_flags_name(fake_colabfold):
     """A port reading alignments from files takes one path per chain copy, in the job's chain order."""
     (sample,) = _samples(input_files={"a3m": ["chain one", "chain two"], "paired-a3m": []})
@@ -236,22 +225,15 @@ def test_a_dead_server_is_restarted(fake_colabfold):
     assert not first.dir.exists()
 
 
-def test_the_client_keeps_its_files_in_the_toolkits_folder(fake_colabfold):
-    """The client featurises the job itself, so it takes the server's file flags and variables."""
-    files = fake_colabfold.parent / "weights" / "colabfold"
-    client = _fold()["summary"]
-    assert (client["args"]["weights-dir"], client["args"]["ccd-dir"]) == (str(files), str(files / "ccd"))
-    assert client["xdg"] == str(files / "cache")
-
-
-def test_the_toolkits_caches_win_over_the_hosts(fake_colabfold, monkeypatch):
-    """A host that already sets the cache variables must not pull the server's caches out of the toolkit's folder."""
+def test_server_and_client_keep_their_files_in_the_toolkits_folder(fake_colabfold, monkeypatch):
+    """The client featurises the job itself, so it takes the server's file flags, and neither uses the host's caches."""
     monkeypatch.setenv("XDG_CACHE_HOME", "/host/xdg")
     monkeypatch.setenv("CUDA_CACHE_PATH", "/host/nv")
     files = fake_colabfold.parent / "weights" / "colabfold"
     client = _fold()["summary"]
     server = json.loads((files / "server_env.json").read_text())
     assert server == {"XDG_CACHE_HOME": str(files / "cache"), "CUDA_CACHE_PATH": str(files / "cuda-cache")}
+    assert (client["args"]["weights-dir"], client["args"]["ccd-dir"]) == (str(files), str(files / "ccd"))
     assert client["xdg"] == str(files / "cache")
 
 

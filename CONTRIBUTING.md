@@ -138,11 +138,11 @@ that additionally un-skips the network tests. Compose it with `-m` to run only t
 - `@pytest.mark.uses_env`: builds or runs a tool env on CPU (runs by default; `--no-envs` skips it, along with every GPU test)
 - `@pytest.mark.network`: calls a live external service (skipped unless `--with-network`)
 - `@pytest.mark.slow`: long-running tests
-- `@pytest.mark.skip_ci`: skip in CI (e.g., tests that exceed CI runner memory limits)
+- `@pytest.mark.skip_ci`: skip in CI (e.g., tests that exceed CI runner memory limits, or that sleep out a real stall window)
 
 ### CI Integration Tests
 
-CI's unit jobs run with `--no-envs`, so tests that build a tool env, and tests that call live services, do not run on every push. To run them on a PR, add the `run-integration` label: the Integration Tests workflow runs `pytest --with-network --cpu-only`. Once the label is present, it re-runs automatically on each subsequent push. Remove the label to stop running them. It also runs daily.
+CI's unit jobs run with `--no-envs`, so tests that build a tool env, and tests that call live services, do not run on every push. To run them on a PR, add the `run-integration` label: the Integration Tests workflow runs `pytest --with-network --cpu-only`. Once the label is present, it re-runs automatically on each subsequent push. Remove the label to stop running them. The workflow can also be started by hand from the Actions tab. No tests run on a schedule.
 
 See [notes/testing.md](notes/testing.md) for full conventions including naming, assertions, and file structure.
 

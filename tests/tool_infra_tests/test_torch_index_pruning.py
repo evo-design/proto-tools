@@ -9,7 +9,7 @@ transitive CUDA wheel) has since been pruned therefore stops installing, with no
 repository having changed.
 
 That makes the failure time-triggered rather than change-triggered, so the resolve check is marked
-``network``: it runs in the daily scheduled job, not as a gate on unrelated pull requests.
+``network``: it runs in the Integration Tests workflow, not as a gate on unrelated pull requests.
 The parser-coverage check alongside it is offline and change-triggered, so it does gate PRs — a
 newly added tool must not silently drop out of the canary's coverage.
 """

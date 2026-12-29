@@ -149,12 +149,9 @@ def test_the_best_sample_is_kept_with_mol1s_metrics(sent):
     assert metrics["chain_plddt"] == [0.85, 0.7]  # Mol-1's 0 to 1 scale
     assert metrics["chain_pair_iptm"] == [[0.0, 0.6], [0.6, 0.0]]  # no chain with itself
     assert "pae" not in metrics
-
-
-def test_pae_matrix_on_request(sent):
-    (structure,) = _run(include_pae_matrix=True)
-    assert structure.metrics["pae"] == _CONFIDENCES["pae"]
-    assert structure.metrics["avg_pae"] == pytest.approx(2.5)
+    on_request = _run(include_pae_matrix=True)[0].metrics
+    assert on_request["pae"] == _CONFIDENCES["pae"]
+    assert on_request["avg_pae"] == pytest.approx(2.5)
 
 
 @pytest.mark.uses_gpu

@@ -320,6 +320,7 @@ def fast_download_polls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(download_progress, "_MIN_GROWTH_BYTES", 1)
 
 
+@pytest.mark.skip_ci  # sleeps out a real stall window; the clock, not the runner, sets its duration
 @pytest.mark.usefixtures("fast_download_polls")
 def test_send_does_not_charge_a_progressing_download(tmp_path: Path):
     """A request whose weights download keeps growing past ``timeout`` still returns."""
@@ -330,6 +331,7 @@ def test_send_does_not_charge_a_progressing_download(tmp_path: Path):
         worker.stop()
 
 
+@pytest.mark.skip_ci  # sleeps out a real stall window; the clock, not the runner, sets its duration
 @pytest.mark.usefixtures("fast_download_polls")
 def test_send_times_out_once_the_download_stalls(tmp_path: Path):
     """After the download stops growing the clock runs again, and the error reports the excluded time."""
@@ -1244,12 +1246,13 @@ def test_pinned_cpu_worker_sets_jax_platforms_cpu():
     assert env["JAX_PLATFORMS"] == "cpu"
 
 
-def test_pinned_cpu_worker_applies_every_kinds_hide_env(monkeypatch):
-    """A pinned cpu worker gets each probe's hide_env."""
+@pytest.mark.parametrize(("parent", "hidden"), [("", "mps"), ("cuda", "cuda,mps")])
+def test_pinned_cpu_worker_applies_every_kinds_hide_env(monkeypatch, parent, hidden):
+    """A pinned cpu worker gets each probe's hide_env, added to the kinds its parent already hides."""
     install_fake_gpus(monkeypatch, 1, mps=1)
-    monkeypatch.delenv("PROTO_HIDDEN_ACCELERATORS", raising=False)
+    monkeypatch.setenv("PROTO_HIDDEN_ACCELERATORS", parent)
     env = _build_subprocess_env(device="cpu", pin_visible_devices=True)
-    assert env["PROTO_HIDDEN_ACCELERATORS"] == "mps"
+    assert env["PROTO_HIDDEN_ACCELERATORS"] == hidden
     assert "CUDA_DEVICE_ORDER" not in env
 
 

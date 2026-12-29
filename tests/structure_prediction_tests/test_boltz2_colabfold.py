@@ -179,19 +179,14 @@ def test_metrics_are_boltz2s(sent):
     assert metrics["complex_pde"] == pytest.approx(2.0)
     assert metrics["complex_ipde"] == pytest.approx(2.5, rel=1e-5)
     assert "pae" not in metrics
+    on_request = _fold(Boltz2Config(backend="colabfold", use_msa=False, include_pae_matrix=True)).metrics
+    assert on_request["pae"] == _CONFIDENCES["pae"]
 
 
 def test_the_best_sample_is_boltz2s_not_cf_af3s(sent):
     """The reference keeps the sample with the highest confidence score; cf-af3 ranks by AlphaFold 3's score."""
     metrics = _fold(Boltz2Config(backend="colabfold", use_msa=False, diffusion_samples=2)).metrics
     assert metrics["avg_plddt"] == pytest.approx(0.9)
-
-
-def test_pae_matrix_on_request(sent):
-    assert (
-        _fold(Boltz2Config(backend="colabfold", use_msa=False, include_pae_matrix=True)).metrics["pae"]
-        == _CONFIDENCES["pae"]
-    )
 
 
 @pytest.mark.uses_gpu

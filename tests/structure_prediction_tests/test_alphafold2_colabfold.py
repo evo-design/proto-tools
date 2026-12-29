@@ -94,15 +94,24 @@ def test_one_a3m_path_per_chain_each_querying_its_own_sequence(sent):
     assert call["paired_a3m"] == []
 
 
-def test_a_chain_without_rows_takes_its_query_alone(sent):
-    """A bundle covering one chain still has to produce a file for the other, or the port refuses the fold."""
-    _fold(
-        AlphaFold2Config(backend="colabfold"),
-        ComplexMSAs(per_chain={0: MSA(aligned_sequences=[_A, *homolog_rows(_A, "C", 3)])}),
-    )
+@pytest.mark.parametrize(
+    ("use_msa", "msas", "rows"),
+    [
+        (
+            True,
+            ComplexMSAs(per_chain={0: MSA(aligned_sequences=[_A, *homolog_rows(_A, "C", 3)])}),
+            [[_A, *homolog_rows(_A, "C", 3)], [_B]],
+        ),
+        (False, None, [[_A], [_B]]),
+    ],
+    ids=["one-chain-covered", "single-sequence"],
+)
+def test_a_chain_without_rows_takes_its_query_alone(sent, use_msa, msas, rows):
+    """Every chain gets a file, even with no homologs, or the port refuses the fold."""
+    _fold(AlphaFold2Config(backend="colabfold", use_msa=use_msa), msas)
     (call,) = sent
-    assert len(call["a3m"]) == 2
-    assert _rows(call["a3m"][1]) == [_B]
+    assert [_rows(text) for text in call["a3m"]] == rows
+    assert call["paired_a3m"] == []
 
 
 def test_a_chain_the_paired_block_misses_still_sends_a_paired_query_row(sent):
@@ -156,14 +165,6 @@ def test_paired_rows_go_to_paired_a3m_beside_the_unpaired_depth(sent):
     assert len(call["paired_a3m"]) == len(call["a3m"]) == 2
     assert [_rows(text) for text in call["paired_a3m"]] == [paired_a, paired_b]
     assert _rows(call["a3m"][0]) == [_A, *deep_a[1:]]
-
-
-def test_a_single_sequence_fold_still_sends_a_query_file(sent):
-    """use_msa=False means no homologs, not no file: the count rule is on chains, not on alignments."""
-    _fold(AlphaFold2Config(backend="colabfold", use_msa=False), None)
-    (call,) = sent
-    assert [_rows(text) for text in call["a3m"]] == [[_A], [_B]]
-    assert call["paired_a3m"] == []
 
 
 # ── The flags the worker sends ──────────────────────────────────────────────
@@ -247,13 +248,8 @@ def test_metrics_are_alphafold2s(sent):
     assert (metrics["avg_plddt"], metrics["ptm"], metrics["iptm"]) == (0.8, 0.7, 0.6)
     assert metrics["avg_pae"] == pytest.approx(2.0)
     assert metrics.get("pae") is None
-
-
-def test_pae_matrix_on_request(sent):
-    assert (
-        _fold(AlphaFold2Config(backend="colabfold", use_msa=False, include_pae_matrix=True)).metrics["pae"]
-        == (_CONFIDENCES["pae"])
-    )
+    on_request = _fold(AlphaFold2Config(backend="colabfold", use_msa=False, include_pae_matrix=True)).metrics
+    assert on_request["pae"] == _CONFIDENCES["pae"]
 
 
 # ── A real fold ─────────────────────────────────────────────────────────────

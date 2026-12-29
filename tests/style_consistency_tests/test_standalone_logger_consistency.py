@@ -13,7 +13,7 @@ is mirrored to ``PROTO_ENV_LOG_DIR`` directly. ``binary_config.py`` files theref
 don't use the bridge at all (they fall back to stdlib ``logging`` if they need
 to log, and most don't log).
 
-This module enforces the convention with three parametrized rules applied to
+This module enforces the convention with three rules applied to
 every ``.py`` file in a toolkit's backend folders (``standalone/``, ``standalone_<backend>/``):
 
 1. **No standalone may call ``logging.getLogger(__name__)`` or
@@ -88,8 +88,6 @@ _VENDORED_EXEMPT: set[Path] = {
 
 _EXEMPT: set[Path] = _SETUP_TIME_EXEMPT | _VENDORED_EXEMPT
 
-_ID = lambda p: str(p.relative_to(_TOOLS_DIR))  # noqa: E731
-
 
 def _module_level_logger_assignment(tree: ast.Module) -> ast.Assign | None:
     """Return the module-level ``logger = ...(__name__)`` assignment, or None.
@@ -127,34 +125,33 @@ def _imports_get_logger_from_helpers(tree: ast.Module) -> bool:
     return False
 
 
-@pytest.mark.parametrize("script_path", _ALL_SCRIPTS, ids=[_ID(p) for p in _ALL_SCRIPTS])
-def test_standalone_declares_module_level_logger(script_path: Path) -> None:
+def test_standalone_declares_module_level_logger() -> None:
     """Every standalone must have a module-level ``logger = get_logger(__name__)``.
 
     Also requires that ``get_logger`` is imported from ``standalone_helpers``
     (or ``standalone_helpers.proto_logging``). Uniform logger declaration means
     new log calls don't require touching imports first.
     """
-    if script_path in _EXEMPT:
-        pytest.skip(f"exempt: {script_path.relative_to(_TOOLS_DIR)}")
-    src = script_path.read_text()
-    tree = ast.parse(src, filename=str(script_path))
-    assignment = _module_level_logger_assignment(tree)
-    assert assignment is not None, (
-        f"{script_path.relative_to(_TOOLS_DIR)}: missing module-level "
-        "``logger = get_logger(__name__)``; add it near the top of the file."
-    )
-    call = assignment.value
-    assert isinstance(call, ast.Call)
-    func = call.func
-    is_get_logger = isinstance(func, ast.Name) and func.id == "get_logger"
-    assert is_get_logger, (
-        f"{script_path.relative_to(_TOOLS_DIR)}: module-level logger must be initialized as "
-        "``logger = get_logger(__name__)``"
-    )
-    assert _imports_get_logger_from_helpers(tree), (
-        f"{script_path.relative_to(_TOOLS_DIR)}: missing ``from standalone_helpers import get_logger``"
-    )
+    violations = []
+    for path in _ALL_SCRIPTS:
+        if path in _EXEMPT:
+            continue
+        tree = ast.parse(path.read_text(), filename=str(path))
+        assignment = _module_level_logger_assignment(tree)
+        if assignment is None:
+            problem = "missing module-level ``logger = get_logger(__name__)``; add it near the top of the file"
+        elif not (
+            isinstance(assignment.value, ast.Call)
+            and isinstance(assignment.value.func, ast.Name)
+            and assignment.value.func.id == "get_logger"
+        ):
+            problem = "module-level logger must be initialized as ``logger = get_logger(__name__)``"
+        elif not _imports_get_logger_from_helpers(tree):
+            problem = "missing ``from standalone_helpers import get_logger``"
+        else:
+            continue
+        violations.append(f"{path.relative_to(_TOOLS_DIR)}: {problem}")
+    assert not violations, "standalone logger violations:\n  " + "\n  ".join(violations)
 
 
 # ── standalone_helpers submodules: same convention via relative import ─────

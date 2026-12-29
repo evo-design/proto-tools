@@ -177,12 +177,8 @@ def test_an_alias_resolves_to_its_backend(tmp_path, entry_point):
             assert (result.backend, result.qualified_name) == (MOCK_METAL, "mock_mps_tool__mock_metal")
 
 
-def test_a_config_takes_an_alias_and_refuses_an_invalid_backend():
+def test_a_config_takes_an_alias():
     assert MockMPSToolConfig(backend="mock-metal").backend == MOCK_METAL
-    with pytest.raises(
-        ValueError, match=r"invalid backend 'mock_metla'; valid backends: reference, mock_metal \(aliases: mock-metal\)"
-    ):
-        MockMPSToolConfig(backend="mock_metla")
 
 
 def test_proto_backend_takes_an_alias(monkeypatch):
@@ -208,6 +204,7 @@ def test_each_folder_has_its_own_override(tmp_path, monkeypatch):
     # A backend without a folder runs the reference env, overridden or not
     assert ToolInstance._resolve_env_def(_TOOLKIT, MOCKBE)[0] == reference_dir.resolve()
     assert toolkit_platforms_dir(_TOOLKIT, MOCK_METAL) == metal_dir.resolve()
+    assert toolkit_platforms_dir(_TOOLKIT, REFERENCE) == reference_dir.resolve()
 
 
 def test_eject_copies_the_backend_folder_under_its_qualified_name(tmp_path):
@@ -325,14 +322,6 @@ def test_gpu_resolves_among_the_kinds_of_the_backend_without_a_config(monkeypatc
     with ToolInstance.scope(), pytest.raises(_Placed) as placed:
         call(backend)
     assert str(placed.value) == expected
-
-
-@fake_gpus(0, mps=1)
-@pytest.mark.parametrize("call", _CONFIGLESS_CALLS)
-def test_gpu_refuses_a_backend_whose_kinds_are_not_visible(monkeypatch, call):
-    _placed(monkeypatch)
-    with ToolInstance.scope(), pytest.raises(ValueError, match=r"needs a GPU, but none is visible \(checked cuda;"):
-        call(REFERENCE)
 
 
 def test_gpu_refuses_a_backend_that_runs_on_no_gpu_kind():

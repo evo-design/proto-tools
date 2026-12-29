@@ -11,11 +11,7 @@ whole transfer so a slow but healthy download fails.
 import re
 from pathlib import Path
 
-import pytest
-
 _PACKAGE_DIR = Path(__file__).resolve().parent.parent.parent / "proto_tools"
-
-_SETUP_SCRIPTS = sorted(_PACKAGE_DIR.rglob("setup.sh"))
 
 _RAW_DOWNLOAD = re.compile(r"(?<![\w-])(curl|wget)\s")
 
@@ -25,15 +21,15 @@ def _code_lines(path: Path) -> list[tuple[int, str]]:
     return [(i, line) for i, line in enumerate(path.read_text().splitlines(), 1) if not line.lstrip().startswith("#")]
 
 
-@pytest.mark.parametrize("setup", _SETUP_SCRIPTS, ids=lambda p: p.relative_to(_PACKAGE_DIR).as_posix())
-def test_setup_downloads_through_the_helpers(setup: Path):
+def test_setup_downloads_through_the_helpers() -> None:
     """``setup.sh`` never runs ``curl``/``wget`` directly or caps a transfer with ``--max-time``."""
     offending = [
-        f"line {i}: {line.strip()}"
+        f"{setup.relative_to(_PACKAGE_DIR)}:{i}: {line.strip()}"
+        for setup in sorted(_PACKAGE_DIR.rglob("setup.sh"))
         for i, line in _code_lines(setup)
         if _RAW_DOWNLOAD.search(line) or "--max-time" in line
     ]
     assert not offending, (
-        f"{setup.relative_to(_PACKAGE_DIR)} downloads without the standalone_helpers.sh helpers "
-        f"(use proto_download / proto_download_verified / proto_download_archive):\n" + "\n".join(offending)
+        "These download without the standalone_helpers.sh helpers "
+        "(use proto_download / proto_download_verified / proto_download_archive):\n  " + "\n  ".join(offending)
     )

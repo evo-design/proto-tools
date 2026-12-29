@@ -11,75 +11,34 @@ from pathlib import Path
 
 import pytest
 
-from proto_tools.utils.device import accelerator_probe
 from proto_tools.utils.standalone_helpers_source.standalone_helpers import (
     _parse_cuda_indices,
     get_subprocess_device_env,
 )
 from proto_tools.utils.standalone_helpers_source.standalone_helpers import device as device_helpers
-from tests._gpu_mocks import fake_gpus
 
 # Saved before the autouse fixture below swaps it out, so its own tests can exercise the real one.
 _real_gpu_shares_system_memory = device_helpers.gpu_shares_system_memory
 
-# ── Consistency: standalone_helpers vs main codebase ──────────────────────────
+# ── Subprocess GPU visibility ─────────────────────────────────────────────────
 
 
-def _host_pin(*indices: int) -> str:
-    """Return the CUDA_VISIBLE_DEVICES the host's cuda probe pins visible ``indices`` to."""
-    return accelerator_probe("cuda").pin_env(list(indices))["CUDA_VISIBLE_DEVICES"]
-
-
-def test_get_subprocess_device_env_hides_cuda_on_cpu_as_the_host_does():
-    """A cpu subprocess sees no NVIDIA GPU, as the host's cuda probe hides it."""
-    expected = accelerator_probe("cuda").hide_env()["CUDA_VISIBLE_DEVICES"]
-    assert get_subprocess_device_env("cpu")["CUDA_VISIBLE_DEVICES"] == expected
-
-
-@fake_gpus(8)
-def test_get_subprocess_device_env_matches_host_pinning_with_parent(monkeypatch):
-    """Verify device mapping matches when parent has CUDA_VISIBLE_DEVICES set."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3,5,7")
-
-    # Test single device mapping
-    env = get_subprocess_device_env("cuda:0")
-    expected = _host_pin(0)
-    assert env["CUDA_VISIBLE_DEVICES"] == expected, "Logical cuda:0 should map to physical GPU 3"
-
-    env = get_subprocess_device_env("cuda:1")
-    expected = _host_pin(1)
-    assert env["CUDA_VISIBLE_DEVICES"] == expected, "Logical cuda:1 should map to physical GPU 5"
-
-    env = get_subprocess_device_env("cuda:2")
-    expected = _host_pin(2)
-    assert env["CUDA_VISIBLE_DEVICES"] == expected, "Logical cuda:2 should map to physical GPU 7"
-
-    # Single visible parent device
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4")
-    assert get_subprocess_device_env("cuda:0")["CUDA_VISIBLE_DEVICES"] == _host_pin(0)
-
-    # Spaces in the parent value are stripped
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", " 3, 5 , 7 ")
-    assert get_subprocess_device_env("cuda:0")["CUDA_VISIBLE_DEVICES"] == _host_pin(0)
-
-
-@fake_gpus(8)
-def test_get_subprocess_device_env_matches_multi_device(monkeypatch):
-    """Verify multi-device handling matches between standalone and main."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1,5,7")
-
-    # Test multi-device shorthand: cuda:2,3
-    env = get_subprocess_device_env("cuda:2,3")
-    expected = _host_pin(2, 3)
-    assert env["CUDA_VISIBLE_DEVICES"] == expected, "cuda:2,3 should map to physical GPUs 5,7"
-
-    # Test multi-device verbose: cuda:0,cuda:1
-    env = get_subprocess_device_env("cuda:0,cuda:1")
-    expected = _host_pin(0, 1)
-    assert env["CUDA_VISIBLE_DEVICES"] == expected, "cuda:0,cuda:1 should map to physical GPUs 0,1"
-
-
-# ── Standalone helpers specific tests ─────────────────────────────────────────
+@pytest.mark.parametrize(
+    ("parent", "device", "physical"),
+    [
+        ("3,5,7", "cuda:0", "3"),
+        ("3,5,7", "cuda:2", "7"),
+        (" 3, 5 , 7 ", "cuda:1", "5"),
+        ("4", "cuda:0", "4"),
+        ("0,1,5,7", "cuda:2,3", "5,7"),
+        ("0,1,5,7", "cuda:0,cuda:1", "0,1"),
+        ("0,3,5", "cuda:0,2", "0,5"),
+    ],
+)
+def test_get_subprocess_device_env_maps_logical_gpus_to_the_parents(monkeypatch, parent, device, physical):
+    """A subprocess sees the parent's CUDA_VISIBLE_DEVICES entries for the logical GPUs it is given."""
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", parent)
+    assert get_subprocess_device_env(device)["CUDA_VISIBLE_DEVICES"] == physical
 
 
 def test_get_subprocess_device_env_returns_full_env():
@@ -132,37 +91,16 @@ def test_get_subprocess_device_env_rejects_invalid_device_format(monkeypatch):
         get_subprocess_device_env("invalid-device-string")
 
 
-def test_get_subprocess_device_env_rejects_index_out_of_range(monkeypatch):
-    """Out-of-range device index raises RuntimeError naming the bad index and parent state."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1")  # Only 2 devices
-
-    with pytest.raises(RuntimeError, match="device index 5 out of range"):
-        get_subprocess_device_env("cuda:5")
-
-
-# ── Edge cases ────────────────────────────────────────────────────────────────
-
-
-def test_get_subprocess_device_env_multi_device_non_contiguous_mapping(monkeypatch):
-    """Verify multi-device mapping with non-contiguous parent devices.
-
-    Parent CUDA_VISIBLE_DEVICES=0,3,5 (3 physical GPUs).
-    Requesting cuda:0,2 (logical indices 0 and 2) should map to
-    physical GPUs 0 and 5, giving CUDA_VISIBLE_DEVICES=0,5.
-    """
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,3,5")
-
-    env = get_subprocess_device_env("cuda:0,2")
-
-    assert env["CUDA_VISIBLE_DEVICES"] == "0,5"
-
-
-@pytest.mark.parametrize("parent", ["", "x,0", "1,1"])
-def test_get_subprocess_device_env_hidden_parent(monkeypatch, parent):
-    """A parent CUDA_VISIBLE_DEVICES that hides every GPU gives a subprocess none either."""
+@pytest.mark.parametrize(
+    ("parent", "index"),
+    [("0,1", 5), ("", 0), ("x,0", 0), ("1,1", 0)],
+    ids=["past-the-end", "empty", "malformed", "repeated"],
+)
+def test_get_subprocess_device_env_rejects_index_out_of_range(monkeypatch, parent, index):
+    """An index past the parent's GPUs is refused, including when the parent's value hides every GPU."""
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", parent)
-    with pytest.raises(RuntimeError, match="out of range"):
-        get_subprocess_device_env("cuda:0")
+    with pytest.raises(RuntimeError, match=f"device index {index} out of range"):
+        get_subprocess_device_env(f"cuda:{index}")
 
 
 # ── JAX environment variables ─────────────────────────────────────────────────

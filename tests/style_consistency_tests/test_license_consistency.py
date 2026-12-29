@@ -152,18 +152,10 @@ def _validate_terms_block(block: Any, label: str, errors: list[str]) -> None:
 
 
 @pytest.mark.parametrize("toolkit_dir", _ALL_TOOLKITS, ids=_ALL_IDS)
-def test_toolkit_license_yaml_exists(toolkit_dir: Path) -> None:
-    """Every toolkit must ship a license.yaml."""
+def test_toolkit_license_yaml_schema(toolkit_dir: Path) -> None:
+    """Every toolkit must ship a license.yaml that parses and conforms to the schema."""
     license_path = toolkit_dir / "license.yaml"
     assert license_path.is_file(), f"missing license.yaml for {toolkit_dir.name}"
-
-
-@pytest.mark.parametrize("toolkit_dir", _ALL_TOOLKITS, ids=_ALL_IDS)
-def test_toolkit_license_yaml_schema(toolkit_dir: Path) -> None:
-    """license.yaml must parse and conform to the schema."""
-    license_path = toolkit_dir / "license.yaml"
-    if not license_path.exists():
-        pytest.skip("missing — covered by the existence test")
 
     # Parse YAML; surface any parse errors with the toolkit context.
     try:

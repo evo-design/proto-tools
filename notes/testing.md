@@ -45,7 +45,7 @@ Canonical reference is `pyproject.toml [tool.pytest.ini_options].markers`. Tool-
 - **`@pytest.mark.slow`**: Tests that may take several minutes. Skipped by default. Run with `--only-slow` or `--with-slow`
 - **`@pytest.mark.extensive`**: Combinatorial tests (e.g. every tool × device transition). Skipped unless `--with-ext` (or `--with-extensive`) is passed
 - **`@pytest.mark.benchmark('<tool-key>')`**: E2E benchmark for one tool. Required arg. Skipped by default. Opt in via `--benchmark` (or `--benchmark-report` / `--benchmark-app`), and narrow with `--tool` and `--toolkit`, which read the marker's tool. Each benchmark runs on every backend its tool implements (see "Choosing a backend"). `--benchmark-app=in-process --use-modal` benchmarks every tool one Modal app serves. Not enabled by `--with-slow` or `--only-slow`
-- **`@pytest.mark.skip_ci`**: Only for tests requiring optional/external dependencies not in `pyproject.toml`. Do not add for core deps, or for tests that submit jobs to shared public compute services (e.g. EBI Job Dispatcher), whose fair-use policies block automated submitters
+- **`@pytest.mark.skip_ci`**: For tests requiring optional/external dependencies not in `pyproject.toml`, and for tests whose duration is a real stall or timeout window being slept out rather than work being done. Do not add for core deps, or for tests that submit jobs to shared public compute services (e.g. EBI Job Dispatcher), whose fair-use policies block automated submitters
 - **`@pytest.mark.include_in_env_report`**: Applied automatically by `test_env_report.py` parametrization. Do not add manually
 - **`@pytest.mark.test_on_platforms('x86_64', ...)`**: Restrict to specific architectures
 - **`@pytest.mark.tests_tool('<tool-key>', ...)`**: The tools a test tests, only where inference cannot find them. See [Selecting by tool](#selecting-by-tool)
@@ -181,7 +181,8 @@ verifying a new platform.
 A declared `Outage` (see `notes/error-handling.md`) gets a recovery probe: the integration test for
 the affected mode, run with `monkeypatch.setenv("PROTO_IGNORE_OUTAGES", "1")` under
 `@pytest.mark.xfail(strict=True, raises=<the upstream's error>)`. While the outage lasts it XFAILs.
-once the upstream recovers it passes, strict xfail fails the nightly integration run, and the fix is to
+Once the upstream recovers it passes, strict xfail fails the next integration run (the `run-integration`
+label or a manual trigger; nothing runs on a schedule), and the fix is to
 delete the `Outage` and the marker.
 `tests/style_consistency_tests/test_outage_declarations.py` evaluates every scoped outage's `when` on the
 tool's example input and default config, and requires `False`: a scoped outage the defaults reach refuses

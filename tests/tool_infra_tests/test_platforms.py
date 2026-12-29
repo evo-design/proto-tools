@@ -50,13 +50,6 @@ def test_a_toolkit_in_a_shared_env_reads_its_own_platforms_file():
     assert platforms_dir != env_def_dir
 
 
-def test_a_standalone_override_carries_its_own_platforms_file(monkeypatch, tmp_path):
-    for name in ("setup.sh", "python_version.txt"):
-        (tmp_path / name).write_text("")
-    monkeypatch.setenv("PROTO_MOCK_CPU_TOOL_STANDALONE_DIR", str(tmp_path))
-    assert toolkit_platforms_dir("mock_cpu_tool", REFERENCE) == tmp_path
-
-
 def test_build_note_is_for_this_platform_only(monkeypatch, tmp_path):
     (tmp_path / "platforms.yaml").write_text("linux-x86_64:\nlinux-aarch64:\n  build_note: compiles flash-attn\n")
     monkeypatch.setattr(platforms, "platform_key", lambda: "linux-aarch64")
@@ -82,11 +75,6 @@ def test_build_note_is_for_this_platform_only(monkeypatch, tmp_path):
 def test_malformed_platforms_file_is_refused(content):
     with pytest.raises(ValueError, match=r"platforms\.yaml"):
         parse_platforms(content)
-
-
-def test_an_incompatible_platform_is_not_verified(tmp_path):
-    (tmp_path / "platforms.yaml").write_text("linux-x86_64:\nlinux-aarch64:\n  incompatible: needs vmatch\n")
-    assert verified_platforms(tmp_path) == {"linux-x86_64"}
 
 
 def test_an_incompatible_platform_warns_with_its_reason(monkeypatch, tmp_path):

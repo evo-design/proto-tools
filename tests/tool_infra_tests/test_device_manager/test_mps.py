@@ -35,16 +35,11 @@ def _recorder():
 # ── Allocation ───────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("device", ["mps", "mps:0"])
-def test_mps_request_allocates_mps0(mac_manager, device):
-    assert mac_manager.request_device("tool", "A", device, eviction_callback=_recorder()) == "mps:0"
-
-
 def test_mps_is_exclusive_by_default(mac_manager):
     """A second worker on mps:0 evicts the first, as on a cuda device."""
     first = _recorder()
-    mac_manager.request_device("tool", "A", "mps", eviction_callback=first)
-    assert mac_manager.request_device("tool", "B", "mps", eviction_callback=_recorder()) == "mps:0"
+    assert mac_manager.request_device("tool", "A", "mps", eviction_callback=first) == "mps:0"
+    assert mac_manager.request_device("tool", "B", "mps:0", eviction_callback=_recorder()) == "mps:0"
     assert first.calls == ["shutdown"]
     assert set(mac_manager.get_device_status()["allocations"]) == {"B"}
 

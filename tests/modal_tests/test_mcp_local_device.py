@@ -131,17 +131,19 @@ def _run_locally(monkeypatch, tool_key: str, *, device: str = "local", config: d
     return called["device"]
 
 
-def test_a_gpu_tool_is_handed_its_gpu_default(monkeypatch) -> None:
-    """The default reaches the registry unresolved and unchosen, so the registry may fall back to cpu."""
-    assert _run_locally(monkeypatch, _GPU_TOOL) == ("gpu", False)
-
-
-@pytest.mark.parametrize("chosen", ["cpu", "cuda:1"])
-def test_a_device_the_caller_chose_wins(monkeypatch, chosen: str) -> None:
-    """A device in the caller's config is used as given and stays explicit."""
-    assert _run_locally(monkeypatch, _GPU_TOOL, config={"device": chosen}) == (chosen, True)
-
-
-def test_a_local_only_gpu_tool_answered_here_gets_a_local_device(monkeypatch) -> None:
-    """A remote session's call that has to run here gets the local gpu default, never the remote device."""
-    assert _run_locally(monkeypatch, _LOCAL_ONLY_GPU_TOOL, device="modal") == ("gpu", False)
+@pytest.mark.parametrize(
+    ("tool_key", "call", "expected"),
+    [
+        # The default reaches the registry unresolved and unchosen, so the registry may fall back to cpu.
+        (_GPU_TOOL, {}, ("gpu", False)),
+        # A device in the caller's config is used as given and stays explicit.
+        (_GPU_TOOL, {"config": {"device": "cpu"}}, ("cpu", True)),
+        (_GPU_TOOL, {"config": {"device": "cuda:1"}}, ("cuda:1", True)),
+        # A remote session's call that has to run here gets the local gpu default, never the remote device.
+        (_LOCAL_ONLY_GPU_TOOL, {"device": "modal"}, ("gpu", False)),
+    ],
+)
+def test_the_device_a_call_answered_here_gets(
+    monkeypatch, tool_key: str, call: dict, expected: tuple[str, bool]
+) -> None:
+    assert _run_locally(monkeypatch, tool_key, **call) == expected

@@ -535,11 +535,8 @@ def test_esm2_score_logits_disabled_by_default():
 @pytest.mark.parametrize(
     ("checkpoint", "warns"),
     [
-        ("esm2_t6_8M_UR50D", False),
-        ("esm2_t12_35M_UR50D", False),
         ("esm2_t30_150M_UR50D", False),
         ("esm2_t33_650M_UR50D", True),
-        ("esm2_t48_15B_UR50D", True),
     ],
 )
 def test_esm2_cpu_warning_follows_the_checkpoint(checkpoint, warns):

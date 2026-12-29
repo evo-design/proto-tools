@@ -398,6 +398,7 @@ def _hold_lock(lock: Path, script: str) -> subprocess.Popen:
     raise AssertionError("holder never took the lock")
 
 
+@pytest.mark.skip_ci  # sleeps out a real stall window; the clock, not the runner, sets its duration
 @_needs_flock
 def test_waiter_outlasts_stall_window_while_holder_makes_progress(tmp_path: Path) -> None:
     """A slow but live download keeps its waiters waiting, however long it takes."""
@@ -427,6 +428,7 @@ def test_waiter_gives_up_on_a_stalled_holder(tmp_path: Path) -> None:
     assert elapsed < 10
 
 
+@pytest.mark.skip_ci  # sleeps out a real lock wait; the clock, not the runner, sets its duration
 @_needs_flock
 def test_waiter_has_no_hard_cap_by_default(tmp_path: Path) -> None:
     """Without PROTO_LOCK_TIMEOUT_SECONDS, a waiter with no progress path waits until the lock is free."""
@@ -477,6 +479,7 @@ def _serve(handler: type[http.server.BaseHTTPRequestHandler]) -> http.server.Thr
     return server
 
 
+@pytest.mark.skip_ci  # sleeps out a real stall window; the clock, not the runner, sets its duration
 def test_download_keeps_a_slow_transfer_that_is_still_progressing(tmp_path: Path) -> None:
     """A download that keeps receiving data is never aborted, however slow, even past the stall window."""
     server = _serve(_TricklingHandler)
@@ -508,6 +511,7 @@ class _StallingHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+@pytest.mark.skip_ci  # sleeps out a real stall window; the clock, not the runner, sets its duration
 def test_download_aborts_a_stalled_transfer(tmp_path: Path) -> None:
     """A transfer that receives nothing for PROTO_DOWNLOAD_STALL_SECONDS fails and leaves no temp file."""
     server = _serve(_StallingHandler)

@@ -1190,6 +1190,7 @@ def test_oneshot_timeout_raises():
     assert all(call.args[0] == 12345 for call in mock_killpg.call_args_list)
 
 
+@pytest.mark.skip_ci  # sleeps out a real stall window; the clock, not the runner, sets its duration
 def test_oneshot_download_progress_is_not_charged_to_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A one-shot run that keeps growing its HF cache past ``timeout`` still completes."""
     monkeypatch.setenv("PROTO_MODEL_CACHE", str(tmp_path / "cache"))

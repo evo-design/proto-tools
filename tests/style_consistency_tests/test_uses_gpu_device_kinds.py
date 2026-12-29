@@ -14,6 +14,7 @@ through a helper in a ``tests/**/_*.py`` module, pins ``kind="cuda"`` too.
 from __future__ import annotations
 
 import ast
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -92,6 +93,23 @@ def _gpu_run_in_env_helpers() -> frozenset[str]:
     return helpers
 
 
+@cache
+def _any_kind_gpu_tests() -> list[tuple[Path, ast.FunctionDef]]:
+    """Return each ``uses_gpu`` test that does not pin a kind, with its path under ``tests/``."""
+    found = []
+    for path in sorted(_TESTS_ROOT.rglob("test_*.py")):
+        tree = ast.parse(path.read_text())
+        module_kind = _uses_gpu_kind(_module_marks(tree))
+        found += [
+            (path.relative_to(_TESTS_ROOT), node)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name.startswith("test_")
+            and (_uses_gpu_kind(node.decorator_list) or module_kind) == "any"
+        ]
+    return found
+
+
 @pytest.mark.parametrize(
     ("mark", "expected"),
     [("uses_gpu", "any"), ("uses_gpu(2)", "any"), ("uses_gpu(kind=None)", "any"), ("uses_gpu(kind='cuda')", "cuda")],
@@ -105,16 +123,9 @@ def test_uses_gpu_kind_reads_the_mark(mark: str, expected: str) -> None:
 def test_uses_gpu_tests_without_a_kind_do_not_run_in_env_on_a_gpu() -> None:
     """``run_in_env`` takes cuda only, so a test that runs on any GPU kind would fail on a Mac."""
     helpers = _gpu_run_in_env_helpers()
-    offenders = []
-    for path in sorted(_TESTS_ROOT.rglob("test_*.py")):
-        tree = ast.parse(path.read_text())
-        module_kind = _uses_gpu_kind(_module_marks(tree))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.FunctionDef) or not node.name.startswith("test_"):
-                continue
-            if (_uses_gpu_kind(node.decorator_list) or module_kind) != "any":
-                continue
-            offenders += [f"{path.relative_to(_TESTS_ROOT)}:{line}" for line in _gpu_run_in_env_calls(node, helpers)]
+    offenders = [
+        f"{path}:{line}" for path, node in _any_kind_gpu_tests() for line in _gpu_run_in_env_calls(node, helpers)
+    ]
     assert not offenders, (
         "These uses_gpu tests run run_in_env on a GPU, which resolves among cuda only, but do not pin "
         "the kind. Mark them uses_gpu(..., kind='cuda') and pass device='cuda':\n  " + "\n  ".join(offenders)
@@ -123,16 +134,7 @@ def test_uses_gpu_tests_without_a_kind_do_not_run_in_env_on_a_gpu() -> None:
 
 def test_uses_gpu_tests_without_a_kind_pass_no_cuda_device() -> None:
     """A test that runs on any GPU kind would refuse or skip on a Mac if it asked for cuda."""
-    offenders = []
-    for path in sorted(_TESTS_ROOT.rglob("test_*.py")):
-        tree = ast.parse(path.read_text())
-        module_kind = _uses_gpu_kind(_module_marks(tree))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.FunctionDef) or not node.name.startswith("test_"):
-                continue
-            if (_uses_gpu_kind(node.decorator_list) or module_kind) != "any":
-                continue
-            offenders += [f"{path.relative_to(_TESTS_ROOT)}:{line}" for line in _cuda_device_arguments(node)]
+    offenders = [f"{path}:{line}" for path, node in _any_kind_gpu_tests() for line in _cuda_device_arguments(node)]
     assert not offenders, (
         "These uses_gpu tests pass a cuda device but do not pin the kind. Pass device='gpu' so they "
         "run on any GPU, or mark them uses_gpu(..., kind='cuda') if they are about cuda:\n  " + "\n  ".join(offenders)

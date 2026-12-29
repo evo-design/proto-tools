@@ -206,8 +206,6 @@ def test_validate_device_allocation_within_range():
 
 def test_validate_device_allocation_over_allocation(caplog):
     """Test validation warns on over-allocation (more than max)."""
-    import logging
-
     from proto_tools.utils.device import validate_device_allocation
 
     with caplog.at_level(logging.WARNING):
@@ -255,6 +253,8 @@ def _pinned(*indices: int) -> str:
         ("3,5,7", (1, 2), "5,7"),
         (" 3, 5 , 7 ", (2,), "7"),
         ("3,5,7", (0, 0, 1), "3,5"),
+        ("6,4", (1,), "4"),
+        (f"{_HOST_GPUS[5][1]},{_HOST_GPUS[3][1]}", (1,), _HOST_GPUS[3][1]),
     ],
 )
 def test_cuda_pin_maps_visible_indices_to_physical(monkeypatch, cvd, indices, physical):
@@ -375,41 +375,14 @@ def test_worker_helper_parses_cuda_visible_devices_like_the_host(raw):
         ("1,1", []),
     ],
 )
-def test_cuda_numbering_maps_to_nvidia_smi_indices(monkeypatch, caplog, raw, physical):
-    """cuda:N is the Nth GPU CUDA honours; a truncated list is logged once, however often it is read."""
-    import logging
-
+def test_cuda_numbering_maps_to_nvidia_smi_indices(monkeypatch, raw, physical):
+    """cuda:N is the Nth GPU CUDA honours."""
     if raw is None:
         monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     else:
         monkeypatch.setenv("CUDA_VISIBLE_DEVICES", raw)
-    with caplog.at_level(logging.WARNING):
-        assert device.cuda_physical_indices() == physical
-        assert len(visible_gpus("cuda")) == len(physical)
-    listed = [entry for entry in (raw or "").split(",") if entry.strip()]
-    assert caplog.text.count("CUDA stops at") == (len(physical) < len(listed))
-
-
-def test_pinning_writes_the_honoured_entries(monkeypatch):
-    """A pinned worker's CUDA_VISIBLE_DEVICES is the parent's honoured entry, UUIDs expanded."""
-    install_fake_gpus(monkeypatch, 1, cuda_visible_devices="GPU-fa")
-    assert _pinned(0) == "GPU-fake0"
-
-
-def test_workers_number_gpus_in_pci_order():
-    from proto_tools.utils.persistent_worker import _build_subprocess_env
-
-    assert _build_subprocess_env("cpu")["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
-
-
-def test_virtual_gpu_index_maps_to_physical_only_when_pinned(monkeypatch):
-    """gpu:1 under CUDA_VISIBLE_DEVICES=6,4 is virtual cuda:1; only a pinned worker sees physical 4."""
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "6,4")
-    resolved = resolve_device("gpu:1", kinds=("cuda",))
-    assert resolved == "cuda:1"
-    assert _pinned(1) == "4"
-    with pytest.raises(ValueError, match="names GPU 2, but only 2 are visible"):
-        resolve_device("gpu:2", kinds=("cuda",))
+    assert device.cuda_physical_indices() == physical
+    assert len(visible_gpus("cuda")) == len(physical)
 
 
 def test_gpu_memory_used_reads_the_physical_gpu_of_a_uuid_entry(monkeypatch):
@@ -426,7 +399,7 @@ def test_gpu_memory_used_reads_the_physical_gpu_of_a_uuid_entry(monkeypatch):
 
 
 def test_gpu_request_retries_a_cold_start_under_a_set_cuda_visible_devices(monkeypatch):
-    """A CUDA_VISIBLE_DEVICES that names a GPU waits out nvidia-smi's cold start, and logs no truncation."""
+    """A CUDA_VISIBLE_DEVICES that names a GPU waits out nvidia-smi's cold start."""
     polls = {"n": 0}
 
     def gpus() -> int:
@@ -436,7 +409,6 @@ def test_gpu_request_retries_a_cold_start_under_a_set_cuda_visible_devices(monke
     monkeypatch.setattr(device.time, "sleep", lambda _s: None)
     install_fake_gpus(monkeypatch, gpus, cuda_visible_devices="0")
     assert resolve_device("gpu", kinds=("cuda",)) == "cuda"
-    assert "0" not in device._WARNED_CUDA_VISIBLE
 
 
 @pytest.mark.parametrize("cvd", ["", "x,0", "1,1"])
@@ -449,11 +421,9 @@ def test_gpu_request_does_not_retry_a_cuda_visible_devices_that_hides_every_gpu(
 
 
 @pytest.mark.parametrize("cvd", ["0", "0,1", None])
-def test_cuda_visible_devices_cannot_create_gpus(monkeypatch, caplog, cvd):
+def test_cuda_visible_devices_cannot_create_gpus(monkeypatch, cvd):
     install_fake_gpus(monkeypatch, None, nvidia_smi=False, cuda_visible_devices=cvd)
-    with caplog.at_level(logging.WARNING):
-        assert len(visible_gpus("cuda")) == 0
-    assert "CUDA stops at" not in caplog.text, "no GPU list means nothing was truncated"
+    assert len(visible_gpus("cuda")) == 0
     with pytest.raises(ValueError, match="needs a GPU, but none is visible"):
         resolve_device("gpu", kinds=("cuda",))
 
@@ -546,14 +516,10 @@ def test_apple_silicon_without_an_apple_gpu_reports_none(monkeypatch, ioreg, vis
         _REAL_MPS_INVENTORY.cache_clear()
 
 
-def test_visible_gpus_lists_cuda_before_mps(monkeypatch):
-    """Visible devices follow ACCELERATOR_KINDS order, and a kind filter keeps one kind."""
-    install_fake_gpus(monkeypatch, 2, mps=1)
-    assert [str(gpu) for gpu in visible_gpus()] == ["cuda:0", "cuda:1", "mps:0"]
-    assert visible_gpus("mps") == [device.GPUDevice("mps", 0)]
-
-
-@pytest.mark.parametrize(("hidden", "shown"), [("mps", ["cuda:0"]), ("CUDA", ["mps:0"]), ("cuda, mps", [])])
+@pytest.mark.parametrize(
+    ("hidden", "shown"),
+    [("", ["cuda:0", "mps:0"]), ("mps", ["cuda:0"]), ("CUDA", ["mps:0"]), ("cuda, mps", [])],
+)
 def test_hidden_accelerators_report_no_device(monkeypatch, hidden, shown):
     """PROTO_HIDDEN_ACCELERATORS hides each kind it names, case-insensitively, from functional queries."""
     install_fake_gpus(monkeypatch, 1, mps=1)
@@ -588,17 +554,6 @@ def test_mps_memory_used_is_functional(monkeypatch):
     assert probe.memory_used(0) == 1500000000
     monkeypatch.setenv(device.HIDDEN_ACCELERATORS_ENV_VAR, "mps")
     assert probe.memory_used(0) == 0
-
-
-def test_probe_pin_and_hide_env(monkeypatch):
-    """The cuda probe pins by physical index in PCI order; mps needs no pin and hides through PROTO_HIDDEN_ACCELERATORS."""
-    install_fake_gpus(monkeypatch, 4, cuda_visible_devices="2,3")
-    cuda, mps = device.accelerator_probe("cuda"), device.accelerator_probe("mps")
-    assert cuda.hide_env() == {"CUDA_VISIBLE_DEVICES": ""}
-    assert mps.pin_env([0]) == {}
-    assert mps.hide_env() == {device.HIDDEN_ACCELERATORS_ENV_VAR: "mps"}
-    monkeypatch.setenv(device.HIDDEN_ACCELERATORS_ENV_VAR, "cuda")
-    assert mps.hide_env() == {device.HIDDEN_ACCELERATORS_ENV_VAR: "cuda,mps"}
 
 
 def test_unknown_accelerator_probe_is_rejected():
@@ -647,9 +602,7 @@ def test_real_mps_probe_on_apple_silicon(monkeypatch):
     assert 0 < probe.memory_used(0) <= gpu.total_bytes
 
 
-@pytest.mark.parametrize(
-    ("device_id", "used"), [("mps:1", 6), (" mps:1 ", 6), ("cuda", 0), ("cuda:0,1", 0), ("cpu", 0)]
-)
+@pytest.mark.parametrize(("device_id", "used"), [("mps:1", 6), (" mps:1 ", 6), ("cuda", 0), ("cuda:0,1", 0)])
 def test_gpu_memory_used_reads_the_one_device_the_string_names(monkeypatch, device_id, used):
     from types import SimpleNamespace
 

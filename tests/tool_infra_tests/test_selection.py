@@ -75,6 +75,7 @@ def _item(
     function = _env_check if env_check else None
     return types.SimpleNamespace(
         nodeid="t",
+        stash=pytest.Stash(),
         get_closest_marker=markers.get,
         iter_markers=lambda name: iter([markers[name]] if name in markers else []),
         callspec=None,
@@ -194,14 +195,6 @@ def test_backend_runs(item, requested: str | None, expected: list[b.BackendRun])
     assert b.backend_runs(item, requested) == expected
 
 
-def test_a_toolkits_backends_follow_a_patched_tool_table(monkeypatch) -> None:
-    assert b.toolkit_backends("mock_cpu_tool") == (REFERENCE,)
-    with monkeypatch.context() as patch:
-        patch.setattr(MockCPUToolConfig, "supported_backend_devices", {REFERENCE: {"cpu"}, MOCK_METAL: {"mps"}})
-        assert b.toolkit_backends("mock_cpu_tool") == (REFERENCE, MOCK_METAL)
-    assert b.toolkit_backends("mock_cpu_tool") == (REFERENCE,)
-
-
 def test_backend_name_drops_a_tool_without_it_though_its_toolkit_has_it(monkeypatch) -> None:
     monkeypatch.setattr(MockMPSToolPairConfig, "supported_backend_devices", {REFERENCE: {"cpu", "cuda"}})
     assert b.backend_runs(_item(tools=(_PAIR,)), MOCK_METAL) == []
@@ -229,6 +222,18 @@ def test_benchmark_mode_keeps_a_benchmark_that_runs_no_tool_env() -> None:
     assert items == [item]
 
 
+@pytest.mark.parametrize(
+    ("options", "kept"), [({"tool": [_RUN]}, {"run"}), ({"toolkit": ["mock_mps_tool"]}, {"run", "env_check"})]
+)
+def test_select_applies_tool_and_toolkit(options, kept: set[str]) -> None:
+    named = {"run": _item(tools=(_RUN,)), "env_check": _item(env_check=True), "other_toolkit": _item(tools=(_CPU,))}
+    config, dropped, items = _config(**options), [], list(named.values())
+    config.hook = types.SimpleNamespace(pytest_deselected=lambda **kwargs: dropped.extend(kwargs["items"]))
+    b.select(config, items)
+    assert items == [item for name, item in named.items() if name in kept]
+    assert dropped == [item for name, item in named.items() if name not in kept]
+
+
 def test_stacked_pins_add_up() -> None:
     """A module's ``pins_backend`` and a test's own both count, as a test pins every backend either lists."""
     marks = [pytest.mark.pins_backend(MOCK_METAL).mark, pytest.mark.pins_backend(REFERENCE).mark]
@@ -250,27 +255,15 @@ def _collect(*args: str) -> str:
     return result.stdout + result.stderr
 
 
-def test_backend_all_copies_an_unmarked_test_and_runs_a_pinned_one_once() -> None:
-    output = _collect(
-        "--backend",
-        "all",
-        "tests/tool_infra_tests/test_backend_config.py::test_mock_mps_tool_runs_on_the_gpu_kind_this_machine_has",
-        "tests/tool_infra_tests/test_backend_envs.py::test_reference_and_mock_metal_workers_run_side_by_side",
-    )
+def test_the_options_select_and_copy_tests_in_a_real_run() -> None:
+    """``--toolkit`` keeps the toolkit's tests and env checks, and ``--backend all`` copies only the unmarked ones."""
+    files = ("tests/tool_infra_tests/test_backend_config.py", "tests/tool_infra_tests/test_backend_envs.py")
+    output = _collect("--toolkit", "mock_mps_tool", "--backend", "all", *files)
     assert "test_mock_mps_tool_runs_on_the_gpu_kind_this_machine_has[reference]" in output, output
     assert "test_mock_mps_tool_runs_on_the_gpu_kind_this_machine_has[mock_metal]" in output, output
     assert "test_reference_and_mock_metal_workers_run_side_by_side>" in output, output
     assert "side_by_side[" not in output, output
-
-
-def test_tool_keeps_its_tests_and_toolkit_adds_the_toolkits_env_checks() -> None:
-    files = ("tests/tool_infra_tests/test_backend_config.py", "tests/tool_infra_tests/test_backend_envs.py")
-    by_tool, by_toolkit = _collect("--tool", _RUN, *files), _collect("--toolkit", "mock_mps_tool", *files)
-    for output in (by_tool, by_toolkit):
-        assert "test_mock_mps_tool_runs_on_the_gpu_kind_this_machine_has>" in output, output
-    env_check = "test_run_in_env_runs_in_the_backend_env_with_its_worker_importable>"
-    assert env_check in by_toolkit, by_toolkit
-    assert env_check not in by_tool, by_tool
+    assert "test_run_in_env_runs_in_the_backend_env_with_its_worker_importable>" in output, output
 
 
 # ── The guard ────────────────────────────────────────────────────────────────

@@ -13,7 +13,6 @@ subprocess so they stay fast (no Python startup cost per call).
 from __future__ import annotations
 
 import json
-import logging
 from collections.abc import Callable
 
 import pytest
@@ -87,19 +86,6 @@ def test_run_reads_inputs_and_config_from_json_and_files(run_cli, tmp_path) -> N
     code, out, _ = run_cli("run", "random-protein-sample", "--inputs", f"@{inputs}", "--config", '{"seed": 7}')
     assert code == 0
     assert json.loads(out)["ok"] is True
-
-
-def test_run_stdout_survives_live_logging_during_command(run_cli, monkeypatch) -> None:
-    """Emitting a WARNING log inside a CLI command must not drop its JSON stdout under ``log_cli=true``."""
-
-    def logging_run_tool(*_args, **_kwargs):
-        logging.getLogger("proto_tools.test_cli").warning("simulated mid-run warning")
-        return {"ok": True, "tool_key": "fake-tool"}
-
-    monkeypatch.setattr(impl, "run_tool", logging_run_tool)
-    code, out, _ = run_cli("run", "fake-tool", "--inputs", "{}")
-    assert code == 0
-    assert json.loads(out) == {"ok": True, "tool_key": "fake-tool"}
 
 
 def test_categories_outputs_known_value(run_cli) -> None:

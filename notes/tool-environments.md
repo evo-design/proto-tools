@@ -113,7 +113,8 @@ Only exact `==X.Y.Z` and `==X.Y.*` pins are adjusted; ranges pass through unchan
 PyTorch prunes old wheels from `download.pytorch.org/whl/<variant>`, so a pinned torch can stop
 resolving even when this repository has not changed. uv's default `first-index` strategy will not fall back to PyPI.
 Affected pins pass `--index-strategy unsafe-best-match` on the install line.
-`tests/tool_infra_tests/test_torch_index_pruning.py` dry-runs every pin against each variant daily.
+`tests/tool_infra_tests/test_torch_index_pruning.py` dry-runs every pin against each variant when run with
+`--with-network`, which the Integration Tests workflow does.
 
 ### Dependency Caps
 

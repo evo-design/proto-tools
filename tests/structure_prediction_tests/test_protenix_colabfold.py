@@ -94,17 +94,14 @@ def test_an_unset_model_takes_each_backends_default_and_a_set_one_is_kept():
     assert ProtenixConfig(backend="colabfold").model_name == "protenix-v2"
     assert ProtenixConfig(backend="reference").model_name == "protenix_base_default_v1.0.0"
     assert ProtenixConfig(backend="reference", model_name="protenix-v2").model_name == "protenix-v2"
+    assert "model_name" not in ProtenixConfig.minimal().model_fields_set, (
+        "minimal() must leave the model to each backend"
+    )
 
 
 def test_colabfold_refuses_every_model_but_protenix_v2():
     with pytest.raises(ValueError, match="not implemented for backend 'colabfold'"):
         ProtenixConfig(backend="colabfold", model_name="protenix_tiny_default_v0.5.0")
-
-
-def test_minimal_runs_on_both_backends():
-    """minimal() leaves the model to each backend, so the device tests' minimal config is never refused."""
-    assert ProtenixConfig.minimal(backend="colabfold").model_name == "protenix-v2"
-    assert ProtenixConfig.minimal(backend="reference").model_name == "protenix_base_default_v1.0.0"
 
 
 def test_paired_rows_go_in_the_paired_slot_and_a_chain_without_rows_gets_its_query(sent):

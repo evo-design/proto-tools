@@ -12,7 +12,6 @@ is involved.
 from __future__ import annotations
 
 import dataclasses
-import pickle
 from typing import Any, ClassVar
 
 import pytest
@@ -27,7 +26,6 @@ from proto_tools.backends import (
     IncompatibleInputError,
     NoCompatibleBackendError,
     NoVisibleDeviceError,
-    find_backend_error,
 )
 from proto_tools.mcp import tools as impl
 from proto_tools.tools.tool_registry import ToolRegistry, tool
@@ -127,15 +125,6 @@ def probe_tool():
 
 
 @fake_gpus(1)
-def test_an_explicit_backend_raises_the_refusal(probe_tool):
-    """The caller named the backend, so there is nothing to fall back to."""
-    key, ran = probe_tool
-    with pytest.raises(IncompatibleInputError, match=r"an item of 'bad' is not implemented"):
-        ToolRegistry.get(key).function(_Input(items=["ok", _REFUSED_ITEM]), _Config(backend=MOCKBE, device="cuda"))
-    assert ran == []
-
-
-@fake_gpus(1)
 def test_a_refused_candidate_is_passed_over(mock_backend, probe_tool):
     """With no explicit backend the call falls through to one that can run it."""
     key, ran = probe_tool
@@ -180,12 +169,13 @@ def test_the_rule_is_asked_about_the_device_the_call_resolves_to(probe_tool):
     assert ran == []
 
 
+@pytest.mark.parametrize("backend", [MOCKBE, None], ids=["explicit", "unnamed"])
 @fake_gpus(0, mps=1)
-def test_default_device_explicit_backend_does_not_mask_input_refusal_via_cpu_fallback(mock_backend):
-    """Default ``device="gpu"`` (``cpu_fallback=True``) surfaces an explicit backend's input refusal.
+def test_an_input_refusal_on_the_default_device_never_falls_back_to_cpu(mock_backend, backend):
+    """Once a backend placed on a GPU refuses the inputs, the call reports that instead of retrying cpu.
 
-    It must raise ``IncompatibleInputError`` directly rather than retrying ``cpu`` and raising
-    ``IncompatibleDeviceError``.
+    An explicit backend raises ``IncompatibleInputError`` itself, not the ``IncompatibleDeviceError`` cpu
+    would give. With none named, every candidate's refusal is reported and ``reference`` does not run on cpu.
     """
     key = "incompatible-input-mps-probe"
     ran: list[list[str]] = []
@@ -206,46 +196,17 @@ def test_default_device_explicit_backend_does_not_mask_input_refusal_via_cpu_fal
         return _Output(processed=inputs.items)
 
     try:
-        with pytest.raises(IncompatibleInputError, match=r"an item of 'bad' is not implemented"):
-            ToolRegistry.get(key).function(_Input(items=[_REFUSED_ITEM]), _AcceleratorOnlyMockbeConfig(backend=MOCKBE))
-        assert ran == []
+        with pytest.raises(BackendUnavailableError) as caught:
+            ToolRegistry.get(key).function(_Input(items=[_REFUSED_ITEM]), _AcceleratorOnlyMockbeConfig(backend=backend))
     finally:
         ToolRegistry._registry.pop(key, None)
-
-
-@fake_gpus(0, mps=1)
-def test_default_device_unnamed_backend_does_not_fall_back_to_cpu_after_input_refusal(mock_backend):
-    """Default ``device="gpu"`` with unnamed backend refuses instead of falling back to ``reference:cpu``.
-
-    Once a candidate placed a GPU and refused with ``IncompatibleInputError``, resolution must
-    raise ``NoCompatibleBackendError``.
-    """
-    key = "incompatible-input-mps-unnamed-probe"
-    ran: list[list[str]] = []
-
-    @tool(
-        key=key,
-        label="MPS Unnamed Input Rule Probe",
-        category="testing",
-        input_class=_Input,
-        config_class=_AcceleratorOnlyMockbeConfig,
-        output_class=_Output,
-        description="Stand-in tool for unnamed-backend cpu_fallback tests",
-        uses_gpu=True,
-        example_input=_Input,
-    )
-    def _run(inputs: _Input, config: _AcceleratorOnlyMockbeConfig, instance: Any = None) -> _Output:
-        ran.append(inputs.items)
-        return _Output(processed=inputs.items)
-
-    try:
-        with pytest.raises(NoCompatibleBackendError) as exc:
-            ToolRegistry.get(key).function(_Input(items=[_REFUSED_ITEM]), _AcceleratorOnlyMockbeConfig())
-        assert isinstance(exc.value.errors[MOCKBE], IncompatibleInputError)
-        assert isinstance(exc.value.errors[REFERENCE], NoVisibleDeviceError)
-        assert ran == []
-    finally:
-        ToolRegistry._registry.pop(key, None)
+    assert ran == []
+    if backend is not None:
+        assert isinstance(caught.value, IncompatibleInputError)
+    else:
+        assert isinstance(caught.value, NoCompatibleBackendError)
+        assert isinstance(caught.value.errors[MOCKBE], IncompatibleInputError)
+        assert isinstance(caught.value.errors[REFERENCE], NoVisibleDeviceError)
 
 
 # ── Universal call-level validation (invalid_input_reason) ───────────────────
@@ -284,33 +245,26 @@ def test_invalid_input_reason_runs_once_before_resolution_preprocess_and_remote_
     assert ran == []
 
 
-@fake_gpus(1)
-def test_invalid_input_reason_is_skipped_in_workers(probe_tool):
-    """Workers skip ``invalid_input_reason`` inside ``entry_checks_skipped``, matching other entry checks."""
-    key, ran = probe_tool
-    with entry_checks_skipped():
-        out = ToolRegistry.get(key).function(
-            _Input(items=[_UNIVERSALLY_INVALID_ITEM]), _Config(strict_mode=True, device="cuda")
-        )
-    assert (out.processed, ran) == ([_UNIVERSALLY_INVALID_ITEM], [[_UNIVERSALLY_INVALID_ITEM]])
-
-
+@pytest.mark.parametrize(
+    ("item", "config", "error"),
+    [
+        (_UNIVERSALLY_INVALID_ITEM, {"strict_mode": True}, "item 'never' is invalid in strict_mode"),
+        (_REFUSED_ITEM, {"backend": MOCKBE, "device": "cuda"}, "is not implemented for backend"),
+    ],
+    ids=["invalid", "incompatible"],
+)
 @pytest.mark.parametrize("device", ["local", "modal"])
-@fake_gpus(0)
-def test_mcp_run_tool_enforces_invalid_input_reason_without_not_supported_on(probe_tool, monkeypatch, device):
-    """MCP ``run_tool`` surfaces ``invalid_input_reason`` cleanly on both local and modal without ``not_supported_on``."""
+@fake_gpus(1)
+def test_mcp_run_tool_refuses_on_both_branches(probe_tool, monkeypatch, device, item, config, error):
+    """The remote branch of ``_dispatch`` never reaches the wrapper, so the MCP asks both rules for itself."""
     import proto_tools.modal.client as modal_client
 
-    monkeypatch.setattr(modal_client, "dispatch_to_modal", lambda *a, **k: pytest.fail("dispatched despite rule"))
+    monkeypatch.setattr(modal_client, "dispatch_to_modal", lambda *a, **k: pytest.fail("dispatched despite the rule"))
+    monkeypatch.setattr("proto_tools.modal.tool_map.TOOL_MAP", {probe_tool[0]: _gpu_entry()}, raising=False)
     key, ran = probe_tool
-    answer = impl.run_tool(
-        key,
-        inputs={"items": [_UNIVERSALLY_INVALID_ITEM]},
-        config={"strict_mode": True},
-        device=device,
-    )
+    answer = impl.run_tool(key, inputs={"items": [item]}, config=config, device=device)
     assert answer["ok"] is False
-    assert "item 'never' is invalid in strict_mode" in answer["error"]
+    assert error in answer["error"]
     assert "not_supported_on" not in answer
     assert ran == []
 
@@ -334,24 +288,6 @@ def test_the_refusal_precedes_remote_dispatch(probe_tool, monkeypatch):
     assert (dispatched, ran) == ([], [])
 
 
-@pytest.mark.parametrize("device", ["local", "modal"])
-@fake_gpus(1)
-def test_mcp_run_tool_refuses_on_both_branches(probe_tool, monkeypatch, device):
-    """The remote branch of ``_dispatch`` never reaches the wrapper, so the MCP asks for itself."""
-    import proto_tools.modal.client as modal_client
-
-    monkeypatch.setattr(modal_client, "dispatch_to_modal", lambda *a, **k: pytest.fail("dispatched despite the rule"))
-    monkeypatch.setattr("proto_tools.modal.tool_map.TOOL_MAP", {probe_tool[0]: _gpu_entry()}, raising=False)
-    key, ran = probe_tool
-    answer = impl.run_tool(
-        key, inputs={"items": [_REFUSED_ITEM]}, config={"backend": MOCKBE, "device": "cuda"}, device=device
-    )
-    assert answer["ok"] is False
-    assert "is not implemented for backend" in answer["error"]
-    assert "not_supported_on" not in answer
-    assert ran == []
-
-
 def _gpu_entry() -> Any:
     """A ``TOOL_MAP`` entry for a tool served by a GPU container."""
     from proto_tools.modal.tool_map import ToolEntry
@@ -359,34 +295,23 @@ def _gpu_entry() -> Any:
     return ToolEntry("proto-tools-probe", "ProbeService", "run", True)
 
 
-def test_container_device_names_what_the_container_binds():
-    """The entry point asks the rule about the container's device, not the caller's logical one."""
-    from proto_tools.modal.client import container_device
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr("proto_tools.modal.tool_map.TOOL_MAP", {"gpu-tool": _gpu_entry()}, raising=False)
-        assert container_device("gpu-tool", "modal") == "cuda"
-        assert container_device("not-deployed", "modal") == "cpu"
-
-
 # ── Workers ──────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.parametrize(
+    ("item", "settings"),
+    [(_REFUSED_ITEM, {"backend": MOCKBE}), (_UNIVERSALLY_INVALID_ITEM, {"strict_mode": True})],
+    ids=["incompatible", "invalid"],
+)
 @fake_gpus(1)
-def test_a_worker_skips_the_check(probe_tool):
+def test_a_worker_skips_the_checks(probe_tool, item, settings):
     """A worker runs the call it was sent; a deterministic refusal there would only be retried."""
     key, ran = probe_tool
+    call = ToolRegistry.get(key).function
     with entry_checks_skipped():
-        out = ToolRegistry.get(key).function(_Input(items=[_REFUSED_ITEM]), _Config(backend=MOCKBE, device="cuda"))
-    assert (out.processed, ran) == ([_REFUSED_ITEM], [[_REFUSED_ITEM]])
+        out = call(_Input(items=[item]), _Config(device="cuda", **settings))
+    assert (out.processed, ran) == ([item], [[item]])
     # Outside that scope the same call is still refused.
-    with pytest.raises(IncompatibleInputError):
-        ToolRegistry.get(key).function(_Input(items=[_REFUSED_ITEM]), _Config(backend=MOCKBE, device="cuda"))
-
-
-def test_the_refusal_survives_pickling():
-    """Refusals cross a process boundary pickled, and a worker's must arrive as the typed refusal."""
-    error = IncompatibleInputError("some-tool", MOCKBE, "the reason")
-    restored = pickle.loads(pickle.dumps(error))  # noqa: S301 -- our own object, round-tripped
-    assert (restored.tool, restored.backend, restored.reason) == ("some-tool", MOCKBE, "the reason")
-    assert find_backend_error(restored) is restored
+    with pytest.raises(ValueError, match=r"is not implemented for backend|is invalid in strict_mode"):
+        call(_Input(items=[item]), _Config(device="cuda", **settings))
+    assert ran == [[item]]

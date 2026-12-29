@@ -80,15 +80,15 @@ def _headers(a3m: str) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    ("checkpoint", "a3m", "model", "msa_flags"),
+    ("checkpoint", "num_loops", "a3m", "model", "msa_flags"),
     [
-        ("esmfold2-fast", [], "ef2-fast", []),
-        ("esmfold2", [">query\nAA\n"], "ef2", ["--msa-max-depth=1024", "--msa-column-mask-rate=0.1"]),
+        ("esmfold2-fast", 20, [], "ef2-fast", []),
+        ("esmfold2", 1, [">query\nAA\n"], "ef2", ["--msa-max-depth=1024", "--msa-column-mask-rate=0.1"]),
         # The MSA knobs need an MSA encoder and rows to apply to, so a single-sequence fold sends neither.
-        ("esmfold2", [], "ef2", []),
+        ("esmfold2", 10, [], "ef2", []),
     ],
 )
-def test_worker_passes_every_setting_as_a_flag(monkeypatch, checkpoint, a3m, model, msa_flags):
+def test_worker_passes_every_setting_as_a_flag(monkeypatch, checkpoint, num_loops, a3m, model, msa_flags):
     """Every setting reaches cf-ef2 explicitly, so each means what it means on the reference."""
     worker, folds = load_colabfold_worker(monkeypatch, "esmfold2")
     worker.dispatch(
@@ -97,7 +97,7 @@ def test_worker_passes_every_setting_as_a_flag(monkeypatch, checkpoint, a3m, mod
             "device": "mps:0",
             "seed": 7,
             "model_checkpoint": checkpoint,
-            "num_loops": 20,
+            "num_loops": num_loops,
             "num_sampling_steps": 50,
             "diffusion_samples": 3,
             "msa_max_depth": 1024,
@@ -108,7 +108,7 @@ def test_worker_passes_every_setting_as_a_flag(monkeypatch, checkpoint, a3m, mod
     assert call["flags"] == [
         "--seed=7",
         # num_loops counts the reference's refinement loops; the trunk makes one pass more.
-        "--passes=21",
+        f"--passes={num_loops + 1}",
         "--steps=50",
         "--samples=3",
         "--msa-draw=native",
@@ -119,29 +119,6 @@ def test_worker_passes_every_setting_as_a_flag(monkeypatch, checkpoint, a3m, mod
     # cf-ef2 has no mmCIF writer on Apple silicon, so both builds write PDB.
     assert call["suffix"] == ".pdb"
     assert call["input_files"] == {"a3m": a3m}
-
-
-def test_worker_counts_loops_from_the_setting(monkeypatch):
-    """``--passes`` tracks ``num_loops``, rather than being pinned to the reference's default."""
-    worker, folds = load_colabfold_worker(monkeypatch, "esmfold2")
-    for loops in (1, 10):
-        worker.dispatch(
-            {
-                "job": {},
-                "device": "cuda:0",
-                "seed": 1,
-                "model_checkpoint": "esmfold2-fast",
-                "num_loops": loops,
-                "num_sampling_steps": 20,
-                "diffusion_samples": 1,
-                "msa_max_depth": 1024,
-                "a3m": [],
-            }
-        )
-    assert [flag for call in folds for flag in call["flags"] if flag.startswith("--passes=")] == [
-        "--passes=2",
-        "--passes=11",
-    ]
 
 
 # ── The alignments the host hands over ──────────────────────────────────────
@@ -205,11 +182,8 @@ def test_metrics_are_esmfold2s(sent):
     assert (metrics["plddt"], metrics["ptm"], metrics["iptm"]) == (0.8, 0.7, 0.6)
     assert metrics["avg_pae"] == pytest.approx(2.0)
     assert "pae" not in metrics
-
-
-def test_pae_matrix_on_request(sent):
-    metrics = _fold(ESMFold2Config(backend="colabfold", include_pae_matrix=True)).metrics
-    assert metrics["pae"] == _CONFIDENCES["pae"]
+    on_request = _fold(ESMFold2Config(backend="colabfold", include_pae_matrix=True)).metrics
+    assert on_request["pae"] == _CONFIDENCES["pae"]
 
 
 def test_the_best_sample_is_the_highest_plddt_not_the_ports_own_pick(sent):
@@ -285,26 +259,38 @@ def _batch(bad_last: bool = False, modification_last: tuple[int, str] | None = N
 
 
 @fake_gpus(0, mps=1)
-def test_a_non_canonical_residue_refuses_the_whole_batch_on_mps(sent, colabfold_runs_mps_here):
-    """The Metal build maps any non-canonical residue to the wrong token, and the reference needs CUDA.
+@pytest.mark.parametrize(
+    ("last_complex", "match", "where"),
+    [
+        ({"bad_last": True}, "canonical amino acids", "complex 3"),
+        ({"modification_last": (1, "MSE")}, "MSE modification", "position 1"),
+    ],
+    ids=["non-canonical-residue", "mse"],
+)
+def test_an_input_the_metal_build_misreads_refuses_the_whole_batch(
+    sent, colabfold_runs_mps_here, last_complex, match, where
+):
+    """The Metal build maps any non-canonical residue to the wrong token, and its job reader refuses MSE.
 
     The port does not single out X: ``esmfold2Aatype`` returns its UNKNOWN code for every residue
     outside the twenty canonical amino acids, and the Metal build sends that code to ESM token 3
     where CUDA and the reference send it to 24. X is the one such residue ``ESMFold2Input`` accepts,
-    since its alphabet refuses the rest before a backend is chosen.
+    since its alphabet refuses the rest before a backend is chosen. The reader refuses MSE only after
+    loading the model's weight shards.
 
     The refusal is the config's input rule, so it is made once for the call rather than per complex:
     a batch whose *last* complex breaks the rule folds none of the three before it.
     """
     from proto_tools.backends.errors import BackendUnavailableError
 
-    with pytest.raises(BackendUnavailableError, match="canonical amino acids") as refusal:
-        run_esmfold2(_batch(bad_last=True), ESMFold2Config(backend="colabfold", device="mps", seed=7))
+    with pytest.raises(BackendUnavailableError, match=match) as refusal:
+        run_esmfold2(_batch(**last_complex), ESMFold2Config(backend="colabfold", device="mps", seed=7))
     assert "complex 3" in refusal.value.reason
+    assert where in refusal.value.reason
     assert "mps" in refusal.value.reason
     assert sent == []
-    # The same batch without the X folds every complex, so the refusal above is the rule's doing.
-    run_esmfold2(_batch(bad_last=False), ESMFold2Config(backend="colabfold", device="mps", seed=7))
+    # The same batch without it folds every complex, so the refusal above is the rule's doing.
+    run_esmfold2(_batch(), ESMFold2Config(backend="colabfold", device="mps", seed=7))
     assert len(sent) == 4
 
 
@@ -319,23 +305,6 @@ def test_a_non_canonical_residue_is_accepted_on_the_cuda_build():
     assert config.incompatible_input_reason(_batch(bad_last=True), "reference", "cuda:0") is None
 
 
-@fake_gpus(0, mps=1)
-def test_an_mse_modification_refuses_the_whole_batch_on_mps(sent, colabfold_runs_mps_here):
-    """The Metal job reader refuses MSE outright, and only after loading the model's weight shards.
-
-    Same shape as the non-canonical residue rule above, and for the same reason: the refusal is the
-    config's, so a batch whose *last* complex carries the modification folds none of the three
-    before it, where the port's own error would land part-way through.
-    """
-    from proto_tools.backends.errors import BackendUnavailableError
-
-    with pytest.raises(BackendUnavailableError, match="MSE modification") as refusal:
-        run_esmfold2(_batch(modification_last=(1, "MSE")), ESMFold2Config(backend="colabfold", device="mps", seed=7))
-    assert "complex 3" in refusal.value.reason
-    assert "position 1" in refusal.value.reason
-    assert sent == []
-
-
 def test_only_mse_is_refused_and_only_on_the_metal_build():
     """The reader refuses MSE alone, so neither another modification nor another build may trip it.
 
@@ -348,41 +317,6 @@ def test_only_mse_is_refused_and_only_on_the_metal_build():
     assert config.incompatible_input_reason(mse, "reference", "cuda:0") is None
     # A phosphothreonine is not the reader's problem, so the rule must name MSE rather than any modification.
     assert config.incompatible_input_reason(_batch(modification_last=(3, "TPO")), "colabfold", "mps") is None
-
-
-@fake_gpus(0, mps=1)
-def test_with_no_backend_named_on_apple_silicon_no_backend_can_run_it(sent, colabfold_runs_mps_here):
-    """The port refuses the residue and the reference needs CUDA, so the call names both reasons."""
-    from proto_tools.backends import NoCompatibleBackendError
-
-    with pytest.raises(NoCompatibleBackendError) as refusal:
-        run_esmfold2(_batch(bad_last=True), ESMFold2Config(device="mps", seed=7))
-    assert set(refusal.value.errors) == {"colabfold", "reference"}
-    assert "canonical amino acids" in refusal.value.errors["colabfold"].reason
-    assert sent == []
-
-
-@fake_gpus(0, mps=1)
-def test_default_device_explicit_colabfold_raises_incompatible_input_not_device(sent, colabfold_runs_mps_here):
-    """Omitting ``device`` (``cpu_fallback=True``) must still raise ``IncompatibleInputError``, not retry CPU."""
-    from proto_tools.backends import IncompatibleInputError
-
-    with pytest.raises(IncompatibleInputError, match="canonical amino acids") as refusal:
-        run_esmfold2(_batch(bad_last=True), ESMFold2Config(backend="colabfold", seed=7))
-    assert "complex 3" in refusal.value.reason
-    assert sent == []
-
-
-@fake_gpus(0, mps=1)
-def test_default_device_unnamed_backend_on_apple_silicon_does_not_fall_back_to_cpu(sent, colabfold_runs_mps_here):
-    """Omitting both ``backend`` and ``device`` on Apple silicon refuses with ``NoCompatibleBackendError``, not reference:cpu."""
-    from proto_tools.backends import IncompatibleInputError, NoCompatibleBackendError, NoVisibleDeviceError
-
-    with pytest.raises(NoCompatibleBackendError) as refusal:
-        run_esmfold2(_batch(bad_last=True), ESMFold2Config(seed=7))
-    assert isinstance(refusal.value.errors["colabfold"], IncompatibleInputError)
-    assert isinstance(refusal.value.errors["reference"], NoVisibleDeviceError)
-    assert sent == []
 
 
 # ── On the hardware ─────────────────────────────────────────────────────────

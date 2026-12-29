@@ -50,11 +50,18 @@ def _protein_input(spec, sequence: str):
 
 
 @pytest.mark.parametrize("spec", _predictor_specs(), ids=_ids(_predictor_specs()))
-@pytest.mark.parametrize("residue", ["U", "B", "Z", "O", "*", "a"])
-def test_every_predictor_refuses_a_residue_outside_its_alphabet(spec, residue: str) -> None:
-    """None of these has a token in any predictor here, and an explicit entity type reaches no detector."""
+def test_every_predictor_refuses_a_residue_outside_its_alphabet(spec) -> None:
+    """No predictor here has a token for U, and an explicit entity type reaches no detector."""
     with pytest.raises(ValidationError, match="chain carrying"):
-        _protein_input(spec, _PROTEIN + residue)
+        _protein_input(spec, _PROTEIN + "U")
+
+
+def test_every_non_canonical_character_is_refused() -> None:
+    from proto_tools.tools.structure_prediction import ESMFold2Input
+
+    for character in "UBZO*a":
+        with pytest.raises(ValidationError, match="chain carrying"):
+            ESMFold2Input(complexes=[Complex(chains=[Chain(sequence=_PROTEIN + character, entity_type="protein")])])
 
 
 @pytest.mark.parametrize("spec", _predictor_specs(), ids=_ids(_predictor_specs()))

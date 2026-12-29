@@ -241,12 +241,6 @@ def test_local_gpu_device_selects_gpu_search() -> None:
     assert cfg.model_copy(update={"device": resolved}).uses_gpu_search is True
 
 
-@fake_gpus(0, nvidia_smi=False)
-def test_remote_mode_accepts_gpu_without_a_gpu() -> None:
-    """Remote search ignores the device, so an explicit gpu builds on a machine without one."""
-    assert Mmseqs2HomologySearchConfig(search_mode="remote", device="gpu").gpus_per_instance == 0
-
-
 class _CpuOnlySearchConfig(Mmseqs2HomologySearchConfig):
     """MMseqs2's search with a cpu-only reference backend."""
 

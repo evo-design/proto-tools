@@ -2,12 +2,15 @@
 
 Tests that multi-line docstrings follow Google style with type annotations
 matching the actual function signatures and class annotations.
+
+Each test checks every docstring and lists all violations: one pytest case per docstring costs far more
+than the check itself.
 """
 
+import re
 from pathlib import Path
 
-import pytest
-from docstring_parser import DocstringStyle
+from docstring_parser import Docstring, DocstringStyle
 from docstring_parser import parse as parse_docstring
 
 from tests.style_consistency_tests.helpers import (
@@ -36,159 +39,66 @@ def _get_docstrings_with_annotations():
 _DOCSTRINGS = _get_docstrings_with_annotations()
 
 
+def _parse(docstring: str) -> Docstring | None:
+    """Parse a Google-style docstring, or return None if it cannot be parsed."""
+    try:
+        return parse_docstring(docstring, style=DocstringStyle.GOOGLE)
+    except Exception:
+        return None
+
+
 # ── Tests ───────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(
-    "file_path, name, docstring, annotations, return_type, node_kind, own_annotations",
-    _DOCSTRINGS,
-    ids=[f"{fp}::{n}" for fp, n, *_ in _DOCSTRINGS],
-)
-def test_docstring_types_match_signatures(
-    file_path: str,
-    name: str,
-    docstring: str,
-    annotations: dict[str, str],
-    return_type: str | None,
-    node_kind: str,
-    own_annotations: dict[str, str],
-):
-    """Docstring Args/Attributes types must be present and match signatures.
-
-    Every parameter in Args: or Attributes: that has a type annotation in
-    the function signature or class body must also have a matching type in
-    the docstring (in parentheses after the param name).
-    """
-    try:
-        parsed = parse_docstring(docstring, style=DocstringStyle.GOOGLE)
-    except Exception:
-        pytest.skip(f"Could not parse docstring for {file_path}::{name}")
-        return
-
+def test_docstring_types_match_signatures() -> None:
+    """Every annotated parameter in Args: or Attributes: has the signature's type in parentheses after its name."""
     violations = []
+    for file_path, name, docstring, annotations, *_ in _DOCSTRINGS:
+        parsed = _parse(docstring)
+        for param in parsed.params if parsed else []:
+            sig_type = annotations.get(param.arg_name)
+            if param.arg_name.startswith("*") or sig_type is None:
+                continue
+            norm_sig = normalize_type(sig_type)
+            if param.type_name is None:
+                violations.append(f"{file_path}::{name} {param.arg_name}: missing type (should be '{norm_sig}')")
+            elif normalize_type(param.type_name) != norm_sig:
+                violations.append(
+                    f"{file_path}::{name} {param.arg_name}: docstring type '{param.type_name}' "
+                    f"!= signature type '{sig_type}'"
+                )
+    assert not violations, "docstring param type mismatches:\n  " + "\n  ".join(violations)
 
-    for param in parsed.params:
-        # Skip *args, **kwargs
-        if param.arg_name.startswith("*"):
+
+def test_docstring_return_type_matches_signature() -> None:
+    """A Returns: or Yields: section names the function's return annotation. Functions returning None are exempt."""
+    violations = []
+    for file_path, name, docstring, _, return_type, node_kind, _ in _DOCSTRINGS:
+        if node_kind != "function" or return_type is None:
+            continue
+        norm_sig = normalize_type(return_type)
+        parsed = _parse(docstring)
+        if norm_sig == "None" or parsed is None or not parsed.returns:
             continue
 
-        # Look up the annotation from the signature/class
-        sig_type = annotations.get(param.arg_name)
-        if sig_type is None:
-            # No annotation in signature, skip
-            continue
-
-        norm_sig = normalize_type(sig_type)
-
-        if param.type_name is None:
-            violations.append(f"  {param.arg_name}: missing type in docstring (should be '{norm_sig}')")
-            continue
-
-        norm_doc = normalize_type(param.type_name)
-
-        if norm_doc != norm_sig:
-            violations.append(
-                f"  {param.arg_name}: docstring type '{param.type_name}' "
-                f"!= signature type '{sig_type}' "
-                f"(normalized: '{norm_doc}' vs '{norm_sig}')"
-            )
-
-    assert not violations, f"{file_path}::{name} has docstring param type mismatches:\n" + "\n".join(violations)
-
-
-@pytest.mark.parametrize(
-    "file_path, name, docstring, annotations, return_type, node_kind, own_annotations",
-    [item for item in _DOCSTRINGS if item[5] == "function" and item[4] is not None],
-    ids=[f"{fp}::{n}" for fp, n, _, _, rt, nk, _ in _DOCSTRINGS if nk == "function" and rt is not None],
-)
-def test_docstring_return_type_matches_signature(
-    file_path: str,
-    name: str,
-    docstring: str,
-    annotations: dict[str, str],
-    return_type: str | None,
-    node_kind: str,
-    own_annotations: dict[str, str],
-):
-    """Docstring Returns: type must be present and match the return annotation.
-
-    If a function has a return type annotation and a multi-line docstring with
-    a Returns: section, the return type in the docstring must match.
-    Skips functions returning None.
-    """
-    if return_type is None:
-        pytest.skip("No return annotation")
-        return
-
-    norm_sig = normalize_type(return_type)
-
-    # Skip -> None returns
-    if norm_sig == "None":
-        pytest.skip("Returns None")
-        return
-
-    try:
-        parsed = parse_docstring(docstring, style=DocstringStyle.GOOGLE)
-    except Exception:
-        pytest.skip(f"Could not parse docstring for {file_path}::{name}")
-        return
-
-    if not parsed.returns:
-        pytest.skip("No Returns: section in docstring")
-        return
-
-    # For Yields: sections, the docstring type is the yielded element type,
-    # while the signature uses Iterator[...] / Generator[...]. Unwrap.
-    if parsed.returns.is_generator:
-        import re
-
-        m = re.match(r"^(?:Iterator|Generator)\[(.+)\]$", norm_sig)
-        if m:
+        # Yields: documents the yielded element, while the signature says Iterator[...] / Generator[...]
+        if parsed.returns.is_generator and (m := re.match(r"^(?:Iterator|Generator)\[(.+)\]$", norm_sig)):
             norm_sig = normalize_type(m.group(1))
 
-    doc_return_type = parsed.returns.type_name
-
-    # Fallback: docstring_parser can't handle union types with spaces
-    # (e.g., "str | None: description"), so we parse manually
-    if doc_return_type is None:
-        doc_return_type = extract_returns_type(docstring)
-
-    if doc_return_type is None:
-        pytest.fail(f"{file_path}::{name}: Returns: section missing type (should be '{norm_sig}')")
-        return
-
-    norm_doc = normalize_type(doc_return_type)
-
-    assert norm_doc == norm_sig, (
-        f"{file_path}::{name}: return type mismatch, "
-        f"docstring '{doc_return_type}' != signature '{return_type}' "
-        f"(normalized: '{norm_doc}' vs '{norm_sig}')"
-    )
+        # docstring_parser can't handle union types with spaces ("str | None: description")
+        doc_type = parsed.returns.type_name or extract_returns_type(docstring)
+        if doc_type is None:
+            violations.append(f"{file_path}::{name}: Returns: section missing type (should be '{norm_sig}')")
+        elif normalize_type(doc_type) != norm_sig:
+            violations.append(f"{file_path}::{name}: docstring '{doc_type}' != signature '{return_type}'")
+    assert not violations, "docstring return type mismatches:\n  " + "\n  ".join(violations)
 
 
-@pytest.mark.parametrize(
-    "file_path, name, docstring, annotations, return_type, node_kind, own_annotations",
-    _DOCSTRINGS,
-    ids=[f"{fp}::{n}" for fp, n, *_ in _DOCSTRINGS],
-)
-def test_docstring_continuation_indentation(
-    file_path: str,
-    name: str,
-    docstring: str,
-    annotations: dict[str, str],
-    return_type: str | None,
-    node_kind: str,
-    own_annotations: dict[str, str],
-):
-    """Continuation lines in docstring sections must be indented past the entry line.
-
-    In Google-style docstrings, multi-line descriptions under Args:, Returns:,
-    Raises:, Attributes:, and Yields: sections must indent continuation lines
-    further than the entry's first line.
-    """
-    violations = find_continuation_indent_violations(docstring)
-    if not violations:
-        return
-
-    details = "\n".join(f"  {section} line {lineno}: {text}" for section, lineno, text in violations)
-    pytest.fail(f"{file_path}::{name} has continuation lines at entry indent (should be indented further):\n{details}")
+def test_docstring_continuation_indentation() -> None:
+    """Continuation lines in docstring sections are indented further than the entry's first line."""
+    violations = [
+        f"{file_path}::{name} {section} line {lineno}: {text}"
+        for file_path, name, docstring, *_ in _DOCSTRINGS
+        for section, lineno, text in find_continuation_indent_violations(docstring)
+    ]
+    assert not violations, "continuation lines at entry indent (indent them further):\n  " + "\n  ".join(violations)

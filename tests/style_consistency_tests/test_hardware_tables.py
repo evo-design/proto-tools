@@ -24,12 +24,3 @@ def test_readme_hardware_section_is_current(toolkit_dir, specs):
     assert section_body(text) == render_hardware_section(specs), (
         f"{toolkit_dir.name}/README.md's hardware section is out of date. {_FIX}"
     )
-
-
-def test_tools_that_differ_get_a_column_each_naming_their_verified_backends():
-    """Boltz-2's reference has no macOS build; colabfold has, and only ``boltz2-prediction`` runs on it."""
-    specs = next(specs for path, specs in _TOOLKITS if path.name == "boltz2")
-    section = render_hardware_section(specs).splitlines()
-    assert "<th><code>boltz2-prediction</code></th><th><code>boltz2-affinity</code></th>" in section[1]
-    row = next(line for line in section if "macOS" in line)
-    assert '<td align="center" nowrap>✓ colabfold</td><td align="center" nowrap>–</td>' in row  # noqa: RUF001

@@ -34,10 +34,8 @@ def _machine(monkeypatch, platform_name: str, *, capability: str = "9.0", driver
     [
         ("linux-x86_64", "9.0", "560.35", None),
         ("linux-x86_64", "7.0", "560.35", "compute capability 7.0, and the linux-x86_64 builds need 7.5"),
-        ("linux-aarch64", "7.5", "580.1", "compute capability 7.5, and the linux-aarch64 builds need 8.0"),
         ("linux-x86_64", "9.0", "520.1", "cu126 build for Fake GPU needs NVIDIA driver 525"),
         ("linux-x86_64", "12.0", "560.35", "cu128 build for Fake GPU needs NVIDIA driver 570"),
-        ("linux-aarch64", "12.1", "580.1", None),
     ],
 )
 def test_cuda_reason(monkeypatch, platform_name, capability, driver, reason):

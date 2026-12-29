@@ -23,9 +23,7 @@ import re
 import shlex
 from pathlib import Path
 
-import pytest
-
-from tests.style_consistency_tests.helpers import backend_folder_id, toolkit_backend_folders
+from tests.style_consistency_tests.helpers import toolkit_backend_folders
 
 _TOOLS_DIR = Path(__file__).resolve().parent.parent.parent / "proto_tools" / "tools"
 _SHARED_ENVS_DIR = Path(__file__).resolve().parent.parent.parent / "proto_tools" / "shared_envs"
@@ -46,11 +44,6 @@ def _discover_setup_scripts() -> list[Path]:
     scripts = [d / "setup.sh" for d in toolkit_backend_folders(_TOOLS_DIR) if (d / "setup.sh").is_file()]
     scripts.extend(_SHARED_ENVS_DIR.rglob("setup.sh"))
     return sorted(scripts)
-
-
-_ALL_SETUP_SCRIPTS = _discover_setup_scripts()
-
-_ID = lambda p: backend_folder_id(p.parent) if p.parent.name.startswith("standalone") else p.parent.name  # noqa: E731
 
 
 def _logical_lines(source: str) -> list[str]:
@@ -85,17 +78,11 @@ def _install_prefix(tokens: list[str]) -> str | None:
     return ""
 
 
-@pytest.mark.parametrize("setup_script", _ALL_SETUP_SCRIPTS, ids=[_ID(p) for p in _ALL_SETUP_SCRIPTS])
-def test_no_platform_forcing_on_install_into_tool_env(setup_script: Path) -> None:
-    """``--platform`` must not be forced onto an install into the tool env prefix.
-
-    Mixing subdirs inside one conda prefix is unsupported: the env builds cleanly and
-    fails at runtime with ``incompatible architecture`` from dyld. Install foreign-arch
-    packages into their own prefix (``micromamba create -p "$VENV_PATH/<name>"``) instead.
-    """
-    lines = _logical_lines(setup_script.read_text())
+def _forced_installs(script: str) -> list[str]:
+    """Return the prefix of each install that forces ``--platform`` onto the tool env, or ``"no -p given"``."""
+    lines = _logical_lines(script)
     forcing_arrays = _platform_forcing_arrays(lines)
-
+    found = []
     for line in lines:
         tokens = _tokenize(line)
         if not tokens or tokens[0] not in _MAMBA_TOKENS:
@@ -112,9 +99,25 @@ def test_no_platform_forcing_on_install_into_tool_env(setup_script: Path) -> Non
         if "--platform" not in expanded or "install" not in expanded:
             continue
         prefix = _install_prefix(expanded)
-        assert prefix not in _MAIN_PREFIX and prefix != "", (
-            f"{setup_script.relative_to(_TOOLS_DIR.parent)}: forces --platform on an install into "
-            f"the tool env prefix ({prefix or 'no -p given'}), which mixes subdirs in one conda "
-            "prefix and fails at runtime in dyld. Create a separate prefix for the foreign-arch "
-            "packages, as gene_annotation/crispr_tracr_rna does."
-        )
+        if prefix in _MAIN_PREFIX or prefix == "":
+            found.append(prefix or "no -p given")
+    return found
+
+
+def test_no_platform_forcing_on_install_into_tool_env() -> None:
+    """``--platform`` must not be forced onto an install into the tool env prefix.
+
+    Mixing subdirs inside one conda prefix is unsupported: the env builds cleanly and
+    fails at runtime with ``incompatible architecture`` from dyld. Install foreign-arch
+    packages into their own prefix (``micromamba create -p "$VENV_PATH/<name>"``) instead.
+    """
+    forced = [
+        f"{script.relative_to(_TOOLS_DIR.parent)} ({prefix})"
+        for script in _discover_setup_scripts()
+        for prefix in _forced_installs(script.read_text())
+    ]
+    assert not forced, (
+        "These force --platform on an install into the tool env prefix, which mixes subdirs in one conda "
+        "prefix and fails at runtime in dyld. Create a separate prefix for the foreign-arch packages, as "
+        "gene_annotation/crispr_tracr_rna does:\n  " + "\n  ".join(forced)
+    )

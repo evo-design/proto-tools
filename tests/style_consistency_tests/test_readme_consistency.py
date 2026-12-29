@@ -5,6 +5,7 @@ import socket
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -127,11 +128,20 @@ def _strip_inline_math(line: str) -> str:
     return re.sub(r"\$[^$]+\$", "", line)
 
 
+_README_CHECKS: list[Callable[[Path], None]] = []
+
+
+def _readme_check(check: Callable[[Path], None]) -> Callable[[Path], None]:
+    """Register a rule that ``test_readme_follows_every_rule`` applies to each README."""
+    _README_CHECKS.append(check)
+    return check
+
+
 # ── Formatting ────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_no_bare_math_notation(readme: Path) -> None:
+@_readme_check
+def _check_no_bare_math_notation(readme: Path) -> None:
     """Math subscripts/superscripts outside code blocks must be wrapped in $...$."""
     text = readme.read_text()
     violations = []
@@ -145,8 +155,8 @@ def test_no_bare_math_notation(readme: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_no_trailing_space_in_bold(readme: Path) -> None:
+@_readme_check
+def _check_no_trailing_space_in_bold(readme: Path) -> None:
     """Bold markers (**...**) must not have trailing whitespace inside."""
     text = readme.read_text()
     violations = []
@@ -161,8 +171,8 @@ def test_no_trailing_space_in_bold(readme: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_code_blocks_have_language(readme: Path) -> None:
+@_readme_check
+def _check_code_blocks_have_language(readme: Path) -> None:
     """Opening code fences should specify a language (```python, not bare ```)."""
     text = readme.read_text()
     violations = []
@@ -177,8 +187,8 @@ def test_code_blocks_have_language(readme: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_no_unclosed_code_fences(readme: Path) -> None:
+@_readme_check
+def _check_no_unclosed_code_fences(readme: Path) -> None:
     """Code fences must come in pairs (even count of ```)."""
     text = readme.read_text()
     fence_count = len(re.findall(r"^\s*```", text, re.MULTILINE))
@@ -188,8 +198,8 @@ def test_no_unclosed_code_fences(readme: Path) -> None:
 # ── Structure ─────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_starts_with_h1(readme: Path) -> None:
+@_readme_check
+def _check_starts_with_h1(readme: Path) -> None:
     """README must start with an H1 heading (after optional badge HTML)."""
     lines = readme.read_text().strip().split("\n")
     # Skip leading HTML badge line(s) and blank lines
@@ -202,8 +212,8 @@ def test_starts_with_h1(readme: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_has_doc_badge(readme: Path) -> None:
+@_readme_check
+def _check_has_doc_badge(readme: Path) -> None:
     """The docs badge must link to the toolkit's own docs page."""
     rel = readme.relative_to(_TOOLS_DIR)
     category, toolkit, _ = rel.parts
@@ -215,15 +225,15 @@ def test_has_doc_badge(readme: Path) -> None:
 # Canonical markup for the badges that appear in every README regardless of
 # license. Every tool README must contain each verbatim so they are
 # byte-for-byte identical catalog-wide. The View Docs badge's <a href> is
-# per-tool (validated by test_has_doc_badge), so only its constant <img> is
+# per-tool (validated by _check_has_doc_badge), so only its constant <img> is
 # pinned here.
 _VIEW_DOCS_BADGE_IMG = '<img align="right" src="https://img.shields.io/badge/View_Docs-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="View Docs">'
 _EXAMPLE_NOTEBOOK_BADGE = '<a href="examples/example.ipynb"><img align="right" src="https://img.shields.io/badge/Example_Notebook-2e7d32?style=flat-square&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik0yIDNoNmE0IDQgMCAwIDEgNCA0djE0YTMgMyAwIDAgMC0zLTNIMnoiLz48cGF0aCBkPSJNMjIgM2gtNmE0IDQgMCAwIDAtNCA0djE0YTMgMyAwIDAgMSAzLTNoN3oiLz48L3N2Zz4=" alt="Example Notebook"></a>'
 _GUIDE_BADGES = '<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>'
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_badges_use_compact_style(readme: Path) -> None:
+@_readme_check
+def _check_badges_use_compact_style(readme: Path) -> None:
     """Tool READMEs must use the compact ``flat-square`` shields.io badge style.
 
     The large ``style=for-the-badge`` style is not allowed for any badge.
@@ -236,16 +246,15 @@ def test_badges_use_compact_style(readme: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_badges_are_canonical(readme: Path) -> None:
+@_readme_check
+def _check_badges_are_canonical(readme: Path) -> None:
     """Tool READMEs must use the exact canonical markup for every fixed badge.
 
     Pins the View Docs ``<img>``, the Example Notebook anchor, and the four
     guide badges byte-for-byte so they are identical catalog-wide. The guide badges
     must sit at the top of ``## Tools``, before the first tool: Tool Persistence, Device
     Management, Parallel Execution, and Cloud Inference apply to every tool at
-    runtime. The Proto badge is capability-gated and verified in
-    ``test_proto_tools_badge_matches_remote_capability``.
+    runtime.
     """
     text = readme.read_text()
     tools = re.search(r"^## Tools\s*\n(.*?)(?=^##+ |\Z)", text, re.MULTILINE | re.DOTALL)
@@ -460,8 +469,8 @@ def _expected_license_callouts(lic: dict, name: str) -> list[str]:
     return callouts
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_license_section_matches_yaml(readme: Path) -> None:
+@_readme_check
+def _check_license_section_matches_yaml(readme: Path) -> None:
     """Tool READMEs must carry the canonical License callout above ``## Overview``.
 
     The callout is generated from the sibling ``license.yaml`` (code SPDX,
@@ -492,8 +501,8 @@ def test_license_section_matches_yaml(readme: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_has_required_sections(readme: Path) -> None:
+@_readme_check
+def _check_has_required_sections(readme: Path) -> None:
     """README must contain all required H2 sections (exact match)."""
     text = readme.read_text()
 
@@ -502,8 +511,8 @@ def test_has_required_sections(readme: Path) -> None:
     assert not missing, f"{_tool_id(readme)}/README.md is missing required sections: {missing}"
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_no_duplicate_h2(readme: Path) -> None:
+@_readme_check
+def _check_no_duplicate_h2(readme: Path) -> None:
     """README should not have duplicate H2 headings."""
     text = readme.read_text()
     h2_headings = re.findall(r"^## (.+)$", text, re.MULTILINE)
@@ -513,8 +522,8 @@ def test_no_duplicate_h2(readme: Path) -> None:
     assert not duplicates, f"{_tool_id(readme)}/README.md has duplicate H2 sections: {duplicates}"
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_overview_within_char_limit(readme: Path) -> None:
+@_readme_check
+def _check_overview_within_char_limit(readme: Path) -> None:
     """Overview section visible-text body must be at most ``_OVERVIEW_MAX_CHARS`` characters.
 
     Markdown link URLs (the ``(url)`` portion of ``[text](url)``) are
@@ -597,8 +606,8 @@ def _tools_section_h3_bodies(text: str) -> dict[str, str]:
 _REQUIRED_TOOL_H4S = ("Applications",)
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_tools_section_lists_all_tools(readme: Path) -> None:
+@_readme_check
+def _check_tools_section_lists_all_tools(readme: Path) -> None:
     """The ``## Tools`` section must contain one H3 per registered tool, each with a body.
 
     Each H3 must reference the tool's registry key as inline code (e.g. ``### BLAST Search
@@ -668,8 +677,8 @@ def test_tools_section_lists_all_tools(readme: Path) -> None:
 _HTTP_ONLY_DOMAINS = frozenset({"hmmer.org", "eddylab.org", "bioinfo.isyslab.info"})
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_no_http_urls(readme: Path) -> None:
+@_readme_check
+def _check_no_http_urls(readme: Path) -> None:
     """URLs should use https://, not plain http:// (unless the domain lacks HTTPS)."""
     text = readme.read_text()
     violations = []
@@ -857,16 +866,16 @@ def test_check_url_classifies_responses(
 # ── Markdown hygiene ──────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_no_excessive_blank_lines(readme: Path) -> None:
+@_readme_check
+def _check_no_excessive_blank_lines(readme: Path) -> None:
     """No more than 2 consecutive blank lines."""
     text = readme.read_text()
     # 4+ newlines in a row = 3+ consecutive blank lines
     assert not re.search(r"\n{4,}", text), f"{_tool_id(readme)}/README.md has more than 2 consecutive blank lines"
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_table_column_consistency(readme: Path) -> None:
+@_readme_check
+def _check_table_column_consistency(readme: Path) -> None:
     """Markdown tables must have consistent column counts across rows."""
     text = readme.read_text()
     violations = []
@@ -898,8 +907,8 @@ def test_table_column_consistency(readme: Path) -> None:
     assert not violations, f"{_tool_id(readme)}/README.md has inconsistent table columns:\n" + "\n".join(violations)
 
 
-@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
-def test_no_trailing_whitespace(readme: Path) -> None:
+@_readme_check
+def _check_no_trailing_whitespace(readme: Path) -> None:
     """Non-blank lines should not have trailing whitespace."""
     text = readme.read_text()
     violations = []
@@ -910,3 +919,18 @@ def test_no_trailing_whitespace(readme: Path) -> None:
                 break
 
     assert not violations, f"{_tool_id(readme)}/README.md has trailing whitespace on lines:\n" + "\n".join(violations)
+
+
+# ── Every rule, per README ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("readme", _ALL_READMES, ids=_ALL_IDS)
+def test_readme_follows_every_rule(readme: Path) -> None:
+    """One test per README, listing every rule it breaks: a case per rule costs more than the checks do."""
+    failures = []
+    for check in _README_CHECKS:
+        try:
+            check(readme)
+        except AssertionError as error:
+            failures.append(str(error))
+    assert not failures, "\n\n".join(failures)

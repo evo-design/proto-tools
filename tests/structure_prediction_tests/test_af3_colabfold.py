@@ -156,11 +156,8 @@ def test_the_best_sample_of_every_seed_is_kept_with_alphafold3s_metrics(sent):
     assert metrics["avg_pae"] == pytest.approx(2.5)
     assert metrics["chain_pair_iptm"] == _SUMMARY["chain_pair_iptm"]
     assert "pae" not in metrics
-
-
-def test_pae_matrix_on_request(sent):
-    metrics = _fold(AlphaFold3Config(backend="colabfold", use_msa=False, include_pae_matrix=True)).metrics
-    assert metrics["pae"] == _CONFIDENCES["pae"]
+    on_request = _fold(AlphaFold3Config(backend="colabfold", use_msa=False, include_pae_matrix=True)).metrics
+    assert on_request["pae"] == _CONFIDENCES["pae"]
 
 
 @pytest.mark.uses_gpu

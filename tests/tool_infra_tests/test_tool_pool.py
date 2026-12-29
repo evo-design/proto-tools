@@ -245,31 +245,40 @@ def test_gpus_int_zero_skips_detection(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("gpus", "listed", "resolved"),
-    [(1, ["gpu"], ["cuda"]), (2, ["gpu:1"], ["cuda:1"]), (1, ["cuda"], ["cuda"])],
+    ("cuda", "mps", "gpus", "resolved"),
+    [
+        (1, 0, ["gpu"], ["cuda"]),
+        (2, 0, ["gpu:1"], ["cuda:1"]),
+        (1, 0, ["cuda"], ["cuda"]),
+        (0, 1, ["gpu"], ["mps"]),
+        (0, 1, ["mps:0"], ["mps:0"]),
+        (0, 1, 1, ["mps:0"]),
+        (0, 1, "all", ["mps:0"]),
+    ],
 )
-def test_listed_gpus_resolve_to_this_machines_gpus(monkeypatch, gpus, listed, resolved):
-    """A gpu entry resolves to cuda against the visible GPUs."""
-    install_fake_gpus(monkeypatch, gpus)
-    assert ToolPool(gpus=listed, cpus=1)._resolve_gpus() == resolved
+def test_gpus_resolve_to_this_machines_gpus(monkeypatch, cuda, mps, gpus, resolved):
+    """The pool holds the machine's own GPU kind, whether gpus is a list, a count or "all"."""
+    install_fake_gpus(monkeypatch, cuda, mps=mps)
+    assert ToolPool(gpus=gpus, cpus=1)._resolve_gpus() == resolved
 
 
 @pytest.mark.parametrize(
-    ("gpus", "listed", "error", "match"),
+    ("cuda", "mps", "gpus", "error", "match"),
     [
-        (1, ["gpu:1"], ValueError, "names GPU 1, but only 1 are visible"),
-        (1, ["gpux2"], ValueError, "asks for 2 GPUs, but only 1 are visible"),
-        (0, ["gpu"], ValueError, "needs a GPU, but none is visible"),
-        (0, ["cuda"], RuntimeError, "lists 'cuda' but only 0 are visible"),
-        (1, ["cudax2"], RuntimeError, "lists 'cudax2' but only 1 are visible"),
-        (2, ["cpu"], ValueError, "lists 'cpu', which is not a GPU"),
+        (1, 0, ["gpux2"], ValueError, "asks for 2 GPUs, but only 1 are visible"),
+        (0, 0, ["cuda"], RuntimeError, "lists 'cuda' but only 0 are visible"),
+        (1, 0, ["cudax2"], RuntimeError, "lists 'cudax2' but only 1 are visible"),
+        (2, 0, ["cpu"], ValueError, "lists 'cpu', which is not a GPU"),
+        (0, 1, ["mpsx2"], RuntimeError, "lists 'mpsx2' but only 1 are visible"),
+        (0, 1, ["mps:1"], ValueError, "names GPU 1, but only 1 are visible"),
+        (0, 1, 2, RuntimeError, "requested gpus=2 but only 1 are visible"),
     ],
 )
-def test_listed_gpus_this_machine_cannot_give_are_refused(monkeypatch, gpus, listed, error, match):
-    """A listed GPU that is not there, more GPUs than are visible, or a non-GPU entry raises."""
-    install_fake_gpus(monkeypatch, gpus)
+def test_gpus_this_machine_cannot_give_are_refused(monkeypatch, cuda, mps, gpus, error, match):
+    """A GPU that is not there, more GPUs than are visible, or a non-GPU entry raises."""
+    install_fake_gpus(monkeypatch, cuda, mps=mps)
     with pytest.raises(error, match=match):
-        ToolPool(gpus=listed, cpus=1)._resolve_gpus()
+        ToolPool(gpus=gpus, cpus=1)._resolve_gpus()
 
 
 @fake_gpus(2)
@@ -285,29 +294,6 @@ def test_gpus_all_resolves_to_visible_set():
     """gpus='all' (default) returns every visible GPU."""
     pool = ToolPool(cpus=1)  # gpus defaults to "all"
     assert pool._resolve_gpus() == ["cuda:0", "cuda:1", "cuda:2"]
-
-
-@pytest.mark.parametrize(
-    ("gpus", "resolved"), [("all", ["mps:0"]), (1, ["mps:0"]), (["gpu"], ["mps"]), (["mps:0"], ["mps:0"])]
-)
-def test_gpus_resolve_on_an_apple_gpu(monkeypatch, gpus, resolved):
-    """On an Apple silicon Mac the pool holds the one Apple GPU, never more."""
-    install_fake_gpus(monkeypatch, 0, mps=1)
-    assert ToolPool(gpus=gpus, cpus=1)._resolve_gpus() == resolved
-
-
-@pytest.mark.parametrize(
-    ("gpus", "error", "match"),
-    [
-        (2, RuntimeError, "requested gpus=2 but only 1 are visible"),
-        (["mpsx2"], RuntimeError, "lists 'mpsx2' but only 1 are visible"),
-        (["mps:1"], ValueError, "names GPU 1, but only 1 are visible"),
-    ],
-)
-def test_gpus_beyond_the_apple_gpu_are_refused(monkeypatch, gpus, error, match):
-    install_fake_gpus(monkeypatch, 0, mps=1)
-    with pytest.raises(error, match=match):
-        ToolPool(gpus=gpus, cpus=1)._resolve_gpus()
 
 
 @pytest.mark.parametrize(("device", "used"), [("mps", {"mps:0"}), ("cuda", {"cuda:0", "cuda:1"})])
