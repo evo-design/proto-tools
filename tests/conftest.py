@@ -1,17 +1,30 @@
 """tests/conftest.py.
 
-Supports the same CLI options and markers as the main proto-language tests:
-  --cpu-only   Run only CPU tests
-  --gpu-only   Run only GPU tests (skip CPU tests)
-  --all        Include slow and GPU tests
-  --slow       Run only slow tests
-  --ext        Include extensive combinatorial tests (e.g., every tool x device). Long form: --extensive
-  --skip-ci    Skip tests marked skip_ci (mimics CI)
+Supports the same CLI options and markers as the main proto-language tests.
+
+Gate flags come in three families, and the name says which:
+  --with-*     ALSO run something the suite skips by default
+  --only-*     ONLY that kind of test; everything else is skipped
+  --no-* / --*-only   SKIP something that runs by default
+
+  --cpu-only        SKIP GPU tests (uses_gpu)
+  --gpu-only        SKIP CPU-only tests (uses_cpu without uses_gpu)
+  --no-envs         SKIP tests that build or run a tool env (uses_env)
+  --with-slow       ALSO run slow tests. GPU tests are not gated by default, so this
+                    does not affect them, and it does not enable network or extensive.
+  --only-slow       ONLY slow tests
+  --benchmark       ONLY benchmark tests. Bypasses the slow gate.
+  --multi-gpu       ONLY tests that need two or more GPUs, including slow ones
+  --with-ext        ALSO run extensive combinatorial tests (e.g. every tool x device).
+                    Implies --with-slow. Long form: --with-extensive
+  --with-network    ALSO run tests that call live external services. Narrows nothing;
+                    for only those tests add -m network.
+  --skip-ci         SKIP tests marked skip_ci (mimics CI)
   --no-log-console  Disable console logging during tests
-  --env-report[=PATH]  DELETE built tool envs, rebuild them for every backend
-                       with its own env, and generate a compatibility report
-                       (combine with -k to rebuild only specific tools or
-                       backends). Prompts before deleting.
+  --env-report[=PATH]  ONLY the env report tests. DELETES built tool envs, rebuilds
+                       them for every backend with its own env, and generates a
+                       compatibility report (combine with -k to rebuild only
+                       specific tools or backends). Prompts before deleting.
   -Y, --yes    Skip the --env-report confirmation prompt (-y is reserved by pytest)
   --tool KEY   Run only the tests of tool KEY (repeatable; see tests/_selection.py)
   --toolkit NAME  Run only the tests of toolkit NAME's tools, and those of NAME only
@@ -932,19 +945,19 @@ def pytest_addoption(parser):
         "--cpu-only",
         action="store_true",
         default=False,
-        help="Run only CPU tests, skip GPU tests",
+        help="SKIP GPU tests (uses_gpu). Everything else still runs.",
     )
     parser.addoption(
         "--gpu-only",
         action="store_true",
         default=False,
-        help="Run only GPU tests, skip CPU tests",
+        help="SKIP CPU-only tests (uses_cpu without uses_gpu). Everything else still runs.",
     )
     parser.addoption(
         "--multi-gpu",
         action="store_true",
         default=False,
-        help="Run only tests that need two or more GPUs (uses_gpu(n), n >= 2), including slow ones",
+        help="ONLY tests that need two or more GPUs (uses_gpu(n), n >= 2), including slow ones",
     )
     parser.addoption(
         "--random-order",
@@ -978,34 +991,38 @@ def pytest_addoption(parser):
         help="Keep collection order instead of running each toolkit's tests together (tests/_warm_workers.py)",
     )
     parser.addoption(
-        "--all",
+        "--with-slow",
         action="store_true",
         default=False,
-        help="Run all tests including slow and GPU tests",
+        help="ALSO run slow tests (marked slow), which are skipped by default. GPU tests are not "
+        "gated by default, so this does not affect them. Does not enable network or extensive "
+        "tests; pass --with-network and --with-ext for those.",
     )
     parser.addoption(
-        "--slow",
+        "--only-slow",
         action="store_true",
         default=False,
-        help="Run only slow tests",
+        help="ONLY slow tests (marked slow); everything not slow-marked is skipped",
     )
     parser.addoption(
         "--skip-ci",
         action="store_true",
         default=False,
-        help="Skip tests marked with skip_ci (mimics CI environment behavior)",
+        help="SKIP tests marked skip_ci (mimics CI environment behavior)",
     )
     parser.addoption(
-        "--network",
+        "--with-network",
         action="store_true",
         default=False,
-        help="Run tests that call live external services (marked network). Not enabled by --all or --ext.",
+        help="ALSO run tests that call live external services (marked network), which are skipped "
+        "by default. This does not narrow the run: everything else still runs too. For ONLY the "
+        "network tests, add -m network. Not enabled by --with-slow or --with-ext.",
     )
     parser.addoption(
         "--no-envs",
         action="store_true",
         default=False,
-        help="Skip tests that build or run a tool env (marked uses_env, which every uses_gpu test is too).",
+        help="SKIP tests that build or run a tool env (marked uses_env, which every uses_gpu test is too).",
     )
     parser.addoption(
         "--try-unverified-platforms",
@@ -1015,24 +1032,25 @@ def pytest_addoption(parser):
         "skipping their uses_env tests (PROTO_STRICT_PLATFORMS stays unset). Implied by --env-report.",
     )
     parser.addoption(
-        "--extensive",
-        "--ext",
+        "--with-extensive",
+        "--with-ext",
         action="store_true",
         default=False,
         dest="extensive",
-        help="Include extensive combinatorial tests (e.g., every tool x device transition)",
+        help="ALSO run extensive combinatorial tests (marked extensive), e.g. every tool x device "
+        "transition. Implies --with-slow.",
     )
     parser.addoption(
         "--benchmark",
         action="store_true",
         default=False,
-        help="Run only @pytest.mark.benchmark tests. Selecting benchmark mode deselects "
+        help="ONLY @pytest.mark.benchmark tests. Selecting benchmark mode deselects "
         "everything that isn't benchmark-marked (similar to --env-report). The 'slow' gate is "
-        "bypassed for benchmarks (no need to also pass --slow); hardware gates (uses_gpu, GPU "
+        "bypassed for benchmarks (no need to also pass --with-slow); hardware gates (uses_gpu, GPU "
         "count) are bypassed only when --use-modal is set. Each benchmark runs on every backend its "
         "tool implements; narrow with --backend, --tool and --toolkit. Without this flag (or "
         "--benchmark-report / --benchmark-app, which imply --benchmark), "
-        "benchmark-marked tests are skipped — they do NOT run under --all or --slow.",
+        "benchmark-marked tests are skipped: they do NOT run under --with-slow or --only-slow.",
     )
     parser.addoption(
         "--backend",
@@ -1090,8 +1108,9 @@ def pytest_addoption(parser):
         const=True,
         default=False,
         help=(
-            "DELETES built tool environments and rebuilds them from scratch, then writes a "
-            "platform compatibility report with one row per backend that has its own environment. "
+            "ONLY the environment report tests. DELETES built tool environments and rebuilds them "
+            "from scratch, then writes a platform compatibility report with one row per backend that "
+            "has its own environment. "
             "Without -k this removes ALL of tool_envs/; combine with -k to delete only the selected "
             "tools' and backends' envs (results merge into the existing report). Prompts for "
             "confirmation unless -y is passed. Optionally specify output path: "
@@ -1716,19 +1735,21 @@ def pytest_collection_modifyitems(config, items):
 
     # Handle slow test filtering
     # Multi-GPU tests are mostly slow; --multi-gpu runs them all rather than selecting and then skipping them.
-    run_all = config.getoption("--all") or multi_gpu
-    run_slow_only = config.getoption("--slow")
+    run_all = config.getoption("--with-slow") or multi_gpu
+    run_slow_only = config.getoption("--only-slow")
     benchmark_mode = _selection.benchmark_mode(config)
 
     if run_slow_only:
-        # When --slow is specified, skip tests NOT marked as slow
-        skip_non_slow = pytest.mark.skip(reason="--slow specified, skipping non-slow tests")
+        # When --only-slow is specified, skip tests NOT marked as slow
+        skip_non_slow = pytest.mark.skip(reason="--only-slow specified, skipping non-slow tests")
         for item in items:
             if "slow" not in item.keywords:
                 item.add_marker(skip_non_slow)
     elif not run_all and not config.getoption("extensive"):
         # Skip slow tests by default. --benchmark exempts benchmark-marked slow tests only.
-        skip_slow = pytest.mark.skip(reason="slow test (use --all to run, or --slow to run only slow tests)")
+        skip_slow = pytest.mark.skip(
+            reason="slow test (use --with-slow or --with-ext to run, or --only-slow to run only slow tests)"
+        )
         for item in items:
             if "slow" in item.keywords:
                 if benchmark_mode and "benchmark" in item.keywords:
@@ -1742,17 +1763,17 @@ def pytest_collection_modifyitems(config, items):
             if "uses_env" in item.keywords:
                 item.add_marker(skip_env)
 
-    # Skip tests that call live external services unless --network is specified. --all does not
-    # enable them: an upstream queue or outage would otherwise decide how long a run takes.
-    if not config.getoption("--network"):
-        skip_network = pytest.mark.skip(reason="needs network access to an external service; pass --network")
+    # Skip tests that call live external services unless --with-network is specified. --with-slow
+    # does not enable them: an upstream queue or outage would otherwise decide how long a run takes.
+    if not config.getoption("--with-network"):
+        skip_network = pytest.mark.skip(reason="needs network access to an external service; pass --with-network")
         for item in items:
             if "network" in item.keywords:
                 item.add_marker(skip_network)
 
-    # Skip extensive tests unless --ext (or --extensive) is specified
+    # Skip extensive tests unless --with-ext (or --with-extensive) is specified
     if not config.getoption("extensive"):
-        skip_extensive = pytest.mark.skip(reason="extensive test (use --ext to run)")
+        skip_extensive = pytest.mark.skip(reason="extensive test (use --with-ext to run)")
         for item in items:
             if "extensive" in item.keywords:
                 item.add_marker(skip_extensive)

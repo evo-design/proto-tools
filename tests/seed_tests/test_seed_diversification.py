@@ -16,7 +16,7 @@ Three tests per stochastic iterable tool:
 - ``test_unseeded_calls_produce_different_outputs``: ``seed=None`` repeat
   → cache-skip yields different results.
 
-Marked ``@pytest.mark.extensive`` — opt-in via ``pytest --ext``.
+Marked ``@pytest.mark.extensive`` — opt-in via ``pytest --with-ext``.
 """
 
 import json

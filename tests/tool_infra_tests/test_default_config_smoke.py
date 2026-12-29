@@ -19,7 +19,7 @@ from proto_tools.tools.tool_registry import ToolRegistry, ToolSpec
 from proto_tools.utils.device import parse_device_string
 
 # Keys run here at their default config. Each one's own tests pin a smaller checkpoint or cheaper
-# settings, and the only test that runs its defaults is a benchmark, which ``--all`` does not run.
+# settings, and the only test that runs its defaults is a benchmark, which ``--with-slow`` does not run.
 _SMOKE_KEYS: dict[str, str] = {
     "alphafold3-prediction": "test_af3.py runs defaults only in its benchmark",
     "boltz2-prediction": "test_boltz2.py pins 50 sampling steps; defaults only in its benchmark",
@@ -114,7 +114,7 @@ def test_the_named_default_coverage_exists(toolkit: str) -> None:
 WARM_WORKERS = True
 
 
-# Slow but not extensive: this is the only place these defaults run, so a plain --all run keeps it.
+# Slow but not extensive: this is the only place these defaults run, so a plain --with-slow run keeps it.
 @pytest.mark.uses_gpu
 @pytest.mark.slow
 @pytest.mark.parametrize("key", sorted(_SMOKE_KEYS))

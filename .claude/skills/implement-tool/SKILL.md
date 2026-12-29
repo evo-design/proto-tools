@@ -515,10 +515,10 @@ HF_TOKEN
 Run all tests (functional + infra) for the new tool's toolkit:
 
 ```bash
-pytest -k "{toolkit}" --all --ext --network -v
+pytest -k "{toolkit}" --with-slow --with-ext --with-network -v
 ```
 
-Filter on the **toolkit** name, not one tool key, so every key in the toolkit and the infra tests parametrized over them run: `example_input`, device consistency, registry integration, the GPU lifecycle test, and the seed tests. `--all --ext` turns on slow, integration and extensive tests. `--network` also runs the tests marked `network`, which call live external services; the suite skips them by default. Tests marked `requires_credential(...)` still skip unless their credentials are set. A detailed log file is generated in `logs/` (project root).
+Filter on the **toolkit** name, not one tool key, so every key in the toolkit and the infra tests parametrized over them run: `example_input`, device consistency, registry integration, the GPU lifecycle test, and the seed tests. `--with-slow --with-ext` turns on slow, integration and extensive tests. `--with-network` also runs the tests marked `network`, which call live external services; the suite skips them by default. Tests marked `requires_credential(...)` still skip unless their credentials are set. A detailed log file is generated in `logs/` (project root).
 
 ---
 
@@ -1031,7 +1031,7 @@ Review the **actual diff**, not just the files in isolation, against the quality
 
 6. **Run the full sweep for the new toolkit, as the last step, after the PR exists:**
    ```bash
-   pytest -k "{toolkit}" --all --ext --network
+   pytest -k "{toolkit}" --with-slow --with-ext --with-network
    ```
    This is the final gate on every tool implementation. It runs the toolkit's own
    tests plus every parametrized infra and style test that touches it, on real

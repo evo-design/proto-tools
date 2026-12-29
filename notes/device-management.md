@@ -230,7 +230,7 @@ independent examples and in tests).
   `DeviceManager.get_instance()._auto_pin_exclusive = False` to exercise routing
   on such a node.
 - `tests/tool_infra_tests/test_device_manager/test_gpu_lifecycle.py`
-  (`--all --ext`, 2 GPUs for the move) runs every GPU toolkit through one worker:
+  (`--with-slow --with-ext`, 2 GPUs for the move) runs every GPU toolkit through one worker:
   - it leases `cuda:1` and fails if any process opens a context on another GPU.
   - it moves the tool to `cuda:0` and checks the next run follows.
   - a mock tool evicts it, and it must run on a GPU again.

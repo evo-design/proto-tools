@@ -505,10 +505,10 @@ def test_local_metagenomic_search_deepens_msa() -> None:
     MSA must be at least as deep — and for this query, strictly deeper. This is the
     end-to-end check that the local ``--db3`` / ``--use-env 1`` wiring actually runs.
 
-    Marked ``extensive`` (run with ``--ext``): a full UniRef30 + ~650 GB envdb search
+    Marked ``extensive`` (run with ``--with-ext``): a full UniRef30 + ~650 GB envdb search
     takes many minutes. Requires both DBs provisioned with GPU indexes — point
     ``PROTO_DATABASES_DIR`` at wherever they live (e.g. scratch) — and enough RAM to
-    hold the sequence DBs; below that the search mmaps and ``--ext`` alone is not a
+    hold the sequence DBs; below that the search mmaps and ``--with-ext`` alone is not a
     strong enough gate for the hours that follow.
     """
     if reason := _low_memory_skip_reason("uniref30-2302", "colabfold-envdb-202108"):

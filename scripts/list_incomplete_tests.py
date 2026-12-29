@@ -8,7 +8,7 @@ Compare the tests that would run on this machine with the log's
 
 The log's first line records the exact pytest invocation, e.g.::
 
-    Pytest Run Command: `/path/to/pytest --all --ext -sv`
+    Pytest Run Command: `/path/to/pytest --with-slow --with-ext -sv`
 
 We re-run that command via the inline plugin in
 ``scripts/_pytest_collect_runnable.py``, which performs full collection
@@ -21,7 +21,7 @@ those that never ran or were interrupted.
 Usage::
 
     python scripts/list_incomplete_tests.py logs/pytest_20260509_223444.log -o incomplete.txt
-    pytest --all @incomplete.txt
+    pytest --with-slow @incomplete.txt
 
 With no log argument, the most recently modified ``logs/pytest_*.log``
 is used.
@@ -41,7 +41,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 LOGS_DIR = REPO_ROOT / "logs"
 
 # Header line written by the test logging setup, e.g.:
-#   Pytest Run Command: `/home/.../bin/pytest --all --ext -sv`
+#   Pytest Run Command: `/home/.../bin/pytest --with-slow --with-ext -sv`
 COMMAND_HEADER_RE = re.compile(r"Pytest Run Command:\s*`([^`]+)`")
 
 # Mid-log per-test status lines, e.g.:

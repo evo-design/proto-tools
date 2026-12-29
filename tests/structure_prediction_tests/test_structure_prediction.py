@@ -181,10 +181,10 @@ def _generate_test_params() -> list:
 
     For MSA-capable predictors, generates three variants: cloud (``remote``)
     search, on-disk (``local``) search against UniRef30-2302, and ``without_msa``.
-    The ``local`` variant is marked ``extensive`` (runs only under ``--ext``)
+    The ``local`` variant is marked ``extensive`` (runs only under ``--with-ext``)
     because its on-disk mmseqs2 search dominates runtime (~30 min/test on
     memory-constrained hosts); ``remote`` and ``without_msa`` give the same
-    folding coverage under a default ``--all`` run. The ``local`` variant also
+    folding coverage under a default ``--with-slow`` run. The ``local`` variant also
     skips when UniRef30 isn't provisioned or when the host lacks the RAM for an
     on-disk search.
     """

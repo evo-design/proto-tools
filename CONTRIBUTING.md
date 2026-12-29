@@ -107,29 +107,42 @@ Tests use flat functions only, no test classes.
 
 ### Running Tests
 
+Gate flags come in three families, and the prefix tells you which:
+`--with-*` ALSO runs something skipped by default, `--only-*` runs ONLY that kind,
+and `--no-*` / `--*-only` SKIP something that runs by default.
+
 ```bash
-pytest                          # run everything the host can handle (GPU tests run iff a GPU is visible; slow + network + extensive skipped)
-pytest --gpu-only               # filter: only GPU-marked tests
-pytest --cpu-only               # filter: only CPU-only tests
-pytest --no-envs                # filter: skip tests that build or run a tool env (what CI's unit jobs run)
-pytest --network                # add: include tests that call live external services
-pytest --ext                    # add: include extensive (combinatorial) tests
-pytest --benchmark              # add: include @pytest.mark.benchmark tests (slow gate bypassed)
-pytest --all                    # add: include slow (does NOT include network, extensive or benchmark)
-pytest --all --cpu-only         # add slow, but skip GPU
+pytest                            # everything the host can handle (GPU tests run iff a GPU is visible; slow + network + extensive skipped)
+
+pytest --with-slow                # ALSO slow tests (does NOT add network, extensive or benchmark)
+pytest --with-ext                 # ALSO extensive (combinatorial) tests; implies --with-slow
+pytest --with-network             # ALSO tests that call live external services
+
+pytest --only-slow                # ONLY slow tests
+pytest --benchmark                # ONLY @pytest.mark.benchmark tests (slow gate bypassed)
+
+pytest --cpu-only                 # SKIP GPU tests
+pytest --gpu-only                 # SKIP CPU-only tests
+pytest --no-envs                  # SKIP tests that build or run a tool env (what CI's unit jobs run)
+
+pytest --with-slow --cpu-only     # add slow, but skip GPU
+pytest --with-network -m network  # ONLY the network tests: open the gate, then narrow with -m
 ```
+
+A `--with-*` flag on its own does not narrow the run. `pytest --with-network` is a full-suite run
+that additionally un-skips the network tests. Compose it with `-m` to run only those.
 
 ### Markers
 
 - `@pytest.mark.uses_gpu`: requires GPU (auto-skipped without one)
 - `@pytest.mark.uses_env`: builds or runs a tool env on CPU (runs by default; `--no-envs` skips it, along with every GPU test)
-- `@pytest.mark.network`: calls a live external service (skipped unless `--network`)
+- `@pytest.mark.network`: calls a live external service (skipped unless `--with-network`)
 - `@pytest.mark.slow`: long-running tests
 - `@pytest.mark.skip_ci`: skip in CI (e.g., tests that exceed CI runner memory limits)
 
 ### CI Integration Tests
 
-CI's unit jobs run with `--no-envs`, so tests that build a tool env, and tests that call live services, do not run on every push. To run them on a PR, add the `run-integration` label: the Integration Tests workflow runs `pytest --network --cpu-only`. Once the label is present, it re-runs automatically on each subsequent push. Remove the label to stop running them. It also runs daily.
+CI's unit jobs run with `--no-envs`, so tests that build a tool env, and tests that call live services, do not run on every push. To run them on a PR, add the `run-integration` label: the Integration Tests workflow runs `pytest --with-network --cpu-only`. Once the label is present, it re-runs automatically on each subsequent push. Remove the label to stop running them. It also runs daily.
 
 See [notes/testing.md](notes/testing.md) for full conventions including naming, assertions, and file structure.
 
