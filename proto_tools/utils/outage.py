@@ -32,7 +32,7 @@ class Outage(BaseModel):
         reason (str): What is down, in the upstream's terms.
         since (date): When the outage began.
         tracking_url (str): Where its status is tracked (upstream issue or status page).
-        affects (str | None): Label for the affected mode (e.g. ``"include_msa"``);
+        affects (str | None): Label for the affected mode (e.g. ``"include_pae"``);
             ``None`` when the whole tool is down.
         when (Callable[[Any, Any], bool] | None): Given ``(inputs, config)``, whether a call
             reaches the affected mode. Requires ``affects``; never serialized, so an outage

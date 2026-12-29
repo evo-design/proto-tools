@@ -238,7 +238,7 @@ def test_mcp_surfaces_show_the_outage_before_a_run(degraded_tool):
 
 @pytest.mark.parametrize(
     ("scopes", "marker"),
-    [(None, ""), ([None], " (OFFLINE)"), (["include_msa"], " (DEGRADED: include_msa)"), (["a", None], " (OFFLINE)")],
+    [(None, ""), ([None], " (OFFLINE)"), (["include_pae"], " (DEGRADED: include_pae)"), (["a", None], " (OFFLINE)")],
 )
 def test_cli_summary_marks_outages(scopes, marker):
     """A whole-tool outage outranks scoped ones; scoped ones name the affected modes."""

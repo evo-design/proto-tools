@@ -25,7 +25,6 @@
   "pae_doc_url": "https://alphafold.ebi.ac.uk/files/AF-P04637-F1-predicted_aligned_error_v6.json",
   "plddt_doc_url": "https://alphafold.ebi.ac.uk/files/AF-P04637-F1-confidence_v6.json",
   "pae_image_url": "https://alphafold.ebi.ac.uk/files/AF-P04637-F1-predicted_aligned_error_v6.png",
-  "msa_url": "https://alphafold.ebi.ac.uk/files/msa/AF-P04637-F1-msa_v6.a3m",
   "am_annotations_url": "https://alphafold.ebi.ac.uk/files/AF-P04637-F1-aa-substitutions.csv",
   "am_annotations_hg19_url": "https://alphafold.ebi.ac.uk/files/AF-P04637-F1-hg19.csv",
   "am_annotations_hg38_url": "https://alphafold.ebi.ac.uk/files/AF-P04637-F1-hg38.csv",
@@ -437,7 +436,6 @@
     },
     "msa_conditioning": null
   },
-  "msa_a3m": null,
   "source_url": "https://alphafold.ebi.ac.uk/api/prediction/P04637",
   "raw_entry": {
     "toolUsed": "AlphaFold Monomer v2.0 pipeline",
@@ -478,7 +476,6 @@
     "cifUrl": "https://alphafold.ebi.ac.uk/files/AF-P04637-F1-model_v6.cif",
     "pdbUrl": "https://alphafold.ebi.ac.uk/files/AF-P04637-F1-model_v6.pdb",
     "paeImageUrl": "https://alphafold.ebi.ac.uk/files/AF-P04637-F1-predicted_aligned_error_v6.png",
-    "msaUrl": "https://alphafold.ebi.ac.uk/files/msa/AF-P04637-F1-msa_v6.a3m",
     "plddtDocUrl": "https://alphafold.ebi.ac.uk/files/AF-P04637-F1-confidence_v6.json",
     "paeDocUrl": "https://alphafold.ebi.ac.uk/files/AF-P04637-F1-predicted_aligned_error_v6.json",
     "amAnnotationsUrl": "https://alphafold.ebi.ac.uk/files/AF-P04637-F1-aa-substitutions.csv",

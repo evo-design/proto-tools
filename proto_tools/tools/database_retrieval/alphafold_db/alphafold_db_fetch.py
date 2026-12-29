@@ -7,7 +7,6 @@ from the AlphaFold Protein Structure Database by UniProt accession.
 import csv
 import json
 import logging
-from datetime import date
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
@@ -22,7 +21,6 @@ from proto_tools.utils import (
     BaseToolOutput,
     ConfigField,
     InputField,
-    Outage,
     build_http_session,
     request_with_retry,
 )
@@ -77,9 +75,6 @@ class AlphaFoldDBFetchConfig(BaseConfig):
             error) matrix and attach it to ``output.structure.metrics["pae"]``.
             Disabled by default — PAE files can be tens of MB for long proteins.
             No-op when ``include_structure=False``.
-        include_msa (bool): If True, fetch the A3M MSA used as input to the
-            AlphaFold prediction. Disabled by default — A3M files can be
-            hundreds of KB to several MB for highly conserved proteins.
     """
 
     structure_format: Literal["pdb", "cif"] = ConfigField(
@@ -96,11 +91,6 @@ class AlphaFoldDBFetchConfig(BaseConfig):
         title="Include PAE Matrix",
         default=False,
         description="Also fetch the predicted aligned error matrix; tens of MB for long proteins",
-    )
-    include_msa: bool = ConfigField(
-        title="Include MSA",
-        default=False,
-        description="Fetch the A3M MSA used for prediction; large for conserved proteins",
     )
 
 
@@ -146,9 +136,9 @@ class AlphaFoldDBMetrics(Metrics):
 class AlphaFoldDBFetchOutput(BaseToolOutput):
     """Output from AlphaFold DB fetch.
 
-    CSV export writes the structure, MSA, and raw record as sibling sidecar
-    files referenced by ``structure_path``, ``msa_path``, ``raw_path``
-    columns; see the README for the layout. JSON export is unchanged.
+    CSV export writes the structure and raw record as sibling sidecar files
+    referenced by ``structure_path`` and ``raw_path`` columns; see the README
+    for the layout. JSON export is unchanged.
 
     Attributes:
         uniprot_accession (str): Primary UniProt accession that was looked up.
@@ -180,7 +170,6 @@ class AlphaFoldDBFetchOutput(BaseToolOutput):
         plddt_doc_url (str): URL to the per-residue pLDDT JSON document on
             AlphaFold DB.
         pae_image_url (str): URL to the rendered PAE PNG on AlphaFold DB.
-        msa_url (str | None): URL to the MSA A3M used for prediction, when present.
         am_annotations_url (str | None): AlphaMissense pathogenicity CSV URL
             (sequence coords); None for non-human or unscored entries.
         am_annotations_hg19_url (str | None): AlphaMissense annotations on GRCh37.
@@ -191,9 +180,6 @@ class AlphaFoldDBFetchOutput(BaseToolOutput):
             with an :class:`AlphaFoldDBMetrics` ``metrics`` container carrying
             ``avg_plddt``, ``per_residue_plddt``, and (when ``include_pae=True``)
             ``pae``. None when ``include_structure=False``.
-        msa_a3m (str | None): A3M-format MSA contents used as input to the
-            AlphaFold prediction. None when ``include_msa`` is False or when the
-            entry has no associated MSA URL.
         source_url (str): AlphaFold DB API URL used for the metadata lookup.
         raw_entry (dict[str, Any]): Complete AlphaFold DB JSON record for advanced
             programmatic access.
@@ -230,7 +216,6 @@ class AlphaFoldDBFetchOutput(BaseToolOutput):
     pae_doc_url: str = Field(title="PAE Document URL", description="URL to PAE JSON document")
     plddt_doc_url: str = Field(title="pLDDT Document URL", description="URL to per-residue pLDDT JSON document")
     pae_image_url: str = Field(title="PAE Image URL", description="URL to rendered PAE PNG")
-    msa_url: str | None = Field(default=None, title="MSA URL", description="URL to MSA A3M file, when present")
     am_annotations_url: str | None = Field(
         default=None,
         title="AlphaMissense URL",
@@ -251,9 +236,6 @@ class AlphaFoldDBFetchOutput(BaseToolOutput):
         default=None,
         title="Predicted Structure",
         description="Parsed AlphaFold Structure (PLDDT B-factors, metrics with pLDDT and PAE); None when skipped",
-    )
-    msa_a3m: str | None = Field(
-        default=None, title="MSA A3M", description="A3M-format MSA contents used as input to prediction"
     )
     source_url: str = Field(title="Source URL", description="AlphaFold DB API URL used for lookup")
     raw_entry: dict[str, Any] = Field(
@@ -301,13 +283,6 @@ class AlphaFoldDBFetchOutput(BaseToolOutput):
                 structure_obj.write_cif(sidecar)
             structure_basename = sidecar.name
 
-        msa_basename = ""
-        msa_text = self.__dict__.get("msa_a3m")
-        if msa_text:
-            sidecar = parent / f"{stem}.a3m"
-            sidecar.write_text(msa_text, encoding="utf-8")
-            msa_basename = sidecar.name
-
         raw_basename = ""
         raw = self.__dict__.get("raw_entry") or {}
         if raw:
@@ -316,9 +291,8 @@ class AlphaFoldDBFetchOutput(BaseToolOutput):
                 json.dump(raw, f, indent=2)
             raw_basename = sidecar.name
 
-        row = self.model_dump(exclude={"structure", "msa_a3m", "raw_entry"})
+        row = self.model_dump(exclude={"structure", "raw_entry"})
         row["structure_path"] = structure_basename
-        row["msa_path"] = msa_basename
         row["raw_path"] = raw_basename
 
         with csv_path.open("w", encoding="utf-8", newline="") as f:
@@ -354,15 +328,6 @@ def example_input() -> Any:
     uses_gpu=False,
     example_input=example_input,
     cacheable=True,
-    outages=[
-        Outage(
-            reason="AlphaFold DB has temporarily restricted MSA downloads",
-            since=date(2026, 8, 24),
-            tracking_url="https://github.com/google-deepmind/alphafold/issues/1137",
-            affects="include_msa",
-            when=lambda _inputs, config: config.include_msa,
-        )
-    ],
 )
 def run_alphafold_db_fetch(
     inputs: AlphaFoldDBFetchInput,
@@ -378,14 +343,14 @@ def run_alphafold_db_fetch(
     Args:
         inputs (AlphaFoldDBFetchInput): UniProt accession to look up.
         config (AlphaFoldDBFetchConfig): Format selection (pdb/cif) and
-            artifact toggles (PAE, MSA).
+            artifact toggles (structure, PAE).
 
         instance (Any): Unused by this HTTP-only tool.
 
     Returns:
         AlphaFoldDBFetchOutput: Prediction metadata plus an optional parsed
             ``Structure`` (with per-residue pLDDT and optional PAE on
-            ``structure.metrics``) and optionally the A3M MSA.
+            ``structure.metrics``).
     """
     del instance
 
@@ -431,15 +396,6 @@ def run_alphafold_db_fetch(
                 source="alphafold-db-fetch",
             )
 
-        # The MSA is optional and is not available for every prediction.
-        msa_a3m: str | None = None
-        if config.include_msa:
-            msa_url = entry.get("msaUrl")
-            if msa_url:
-                msa_a3m = _fetch_text(msa_url, session)
-            else:
-                logger.debug("AlphaFold DB entry %s has no msaUrl; msa_a3m will be None", entry.get("modelEntityId"))
-
         return AlphaFoldDBFetchOutput(
             uniprot_accession=entry.get("uniprotAccession", accession),
             entry_id=entry["modelEntityId"],
@@ -459,13 +415,11 @@ def run_alphafold_db_fetch(
             pae_doc_url=entry["paeDocUrl"],
             plddt_doc_url=entry["plddtDocUrl"],
             pae_image_url=entry["paeImageUrl"],
-            msa_url=entry.get("msaUrl"),
             am_annotations_url=entry.get("amAnnotationsUrl"),
             am_annotations_hg19_url=entry.get("amAnnotationsHg19Url"),
             am_annotations_hg38_url=entry.get("amAnnotationsHg38Url"),
             sequence_checksum=entry.get("sequenceChecksum"),
             structure=structure,
-            msa_a3m=msa_a3m,
             source_url=api_url,
             raw_entry=entry,
         )
