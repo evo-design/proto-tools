@@ -12,4 +12,6 @@ flax
 # (numpy newaxis), which only a numpy-backed array accepts. Without this bound a fresh env resolves
 # pandas 3 and breaks alphagenome-score-variants and alphagenome-score-ism-variants-batch.
 pandas<3
+# tensorflow 2.22 (from alphagenome_research) fails to import under numpy 2.6.
+numpy<2.6
 # JAX with CUDA is installed by setup.sh (auto-detects CUDA 12 vs 13 and uses bundled libraries)

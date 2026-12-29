@@ -3,12 +3,18 @@
 Tests for AlphaGenome.
 """
 
+import re
+from pathlib import Path
+
 import pytest
 
+from proto_tools.utils.persistent_worker import _parse_env_vars_file
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_dna_sequences
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _persistent_tool = make_persistent_fixture("alphagenome")
+
+_STANDALONE = Path(__file__).resolve().parents[2] / "proto_tools/tools/sequence_scoring/alphagenome/standalone"
 
 
 # Smallest supported context length (fastest inference for predictions).
@@ -20,6 +26,22 @@ _SHORT_MID = _SHORT // 2  # 8_192, centre of the short interval
 # Use the smallest supported context that fits: 524,288 bp.
 _SCORE = 524_288
 _SCORE_MID = _SCORE // 2  # 262_144, centre of the scoring interval
+
+
+# ---------------------------------------------------------------------------
+# Unit tests
+
+
+def test_setup_overrides_reach_setup_sh():
+    """Every ``ALPHAGENOME_*`` override setup.sh reads with a default is listed under [passthrough].
+
+    setup.sh runs with only whitelisted variables plus the toolkit's [passthrough] names, so an
+    override missing from that list is silently dropped and setup.sh falls back to its default.
+    """
+    overrides = set(re.findall(r"\$\{(ALPHAGENOME_[A-Z0-9_]+):-", (_STANDALONE / "setup.sh").read_text()))
+    passthrough = set(_parse_env_vars_file(_STANDALONE / "env_vars.txt")["passthrough"])
+    assert overrides, "found no ALPHAGENOME_* overrides in setup.sh; the pattern no longer matches it"
+    assert overrides <= passthrough, f"not passed through to setup.sh: {sorted(overrides - passthrough)}"
 
 
 # ---------------------------------------------------------------------------
