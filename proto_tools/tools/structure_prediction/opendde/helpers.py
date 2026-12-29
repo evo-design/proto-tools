@@ -234,8 +234,8 @@ def fold_on_colabfold(
         config=config,
     )
     # The best sample by ranking score, as the reference keeps; cf-af3 scores these models with the same formula.
-    sample = max(result["samples"], key=lambda sample: sample["summary"]["ranking_score"])
-    fold = colabfold_metrics(sample["confidences"], sample["summary"])
+    sample = max(result["samples"], key=lambda sample: sample["ranking_score"])
+    fold = colabfold_metrics(sample["confidences"], sample["summary"], sample["ranking_score"])
     metrics: dict[str, Any] = {
         "avg_plddt": fold["plddt"],
         "ptm": fold["ptm"],

@@ -441,8 +441,8 @@ def _fold_on_colabfold(
         config=config,
     )
     # The best sample by ranking score, as the reference keeps; cf-af3 scores Mol-1 with the same formula.
-    sample = max(result["samples"], key=lambda sample: sample["summary"]["ranking_score"])
-    fold = colabfold_metrics(sample["confidences"], sample["summary"])
+    sample = max(result["samples"], key=lambda sample: sample["ranking_score"])
+    fold = colabfold_metrics(sample["confidences"], sample["summary"], sample["ranking_score"])
     pair_iptm = np.asarray(fold["chain_pair_iptm"], dtype=np.float64)
     np.fill_diagonal(pair_iptm, 0.0)
     metrics: dict[str, Any] = {

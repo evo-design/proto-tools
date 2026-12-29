@@ -257,7 +257,9 @@ def _weighted_mean(values: np.ndarray, weights: np.ndarray) -> float | None:
     return float((values * weights).sum() / total) if total > 0 else None
 
 
-def colabfold_metrics(confidences: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any]:
+def colabfold_metrics(
+    confidences: dict[str, Any], summary: dict[str, Any], ranking_score: float | None = None
+) -> dict[str, Any]:
     """Parse ``cf-af3`` confidence and summary JSON into plain metrics.
 
     When ``--save-pde`` was passed, also computes contact-probability-weighted PDE aggregates:
@@ -268,6 +270,9 @@ def colabfold_metrics(confidences: dict[str, Any], summary: dict[str, Any]) -> d
     Args:
         confidences (dict[str, Any]): Parsed ``<out>_confidences.json``.
         summary (dict[str, Any]): Parsed ``<out>_summary_confidences.json``.
+        ranking_score (float | None): The sample's unrounded ranking score, as ``colabfold.fold``
+            returns it. ``cf-af3`` writes the summary's copy with ``%.2f``, so that copy is only
+            used when no unrounded score is available (a fold of one sample writes no CSV).
 
     Returns:
         dict[str, Any]: ``ptm``, ``iptm`` (None for monomers), ``ranking_score``, ``plddt`` (0-1),
@@ -279,7 +284,7 @@ def colabfold_metrics(confidences: dict[str, Any], summary: dict[str, Any]) -> d
     metrics: dict[str, Any] = {
         "ptm": float(summary["ptm"]),
         "iptm": float(summary["iptm"]) if summary.get("iptm") is not None else None,
-        "ranking_score": float(summary["ranking_score"]),
+        "ranking_score": float(summary["ranking_score"]) if ranking_score is None else float(ranking_score),
         # cf-af3 writes mean_plddt and chain_plddt on AlphaFold 3's 0-100 scale; proto-tools reports 0-1.
         "plddt": float(summary["mean_plddt"]) / 100.0,
         "fraction_disordered": float(summary["fraction_disordered"]),

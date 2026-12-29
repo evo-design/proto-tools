@@ -55,11 +55,18 @@ def sent(monkeypatch):
 
     def fake_dispatch(toolkit, input_data, **kwargs):
         calls.append(input_data)
-        better = {**_SUMMARY, "ranking_score": 0.9, "ptm": 0.8}
+        # cf-af3 rounds the score in both summaries to the same 0.65; its ranking CSV, which
+        # colabfold.fold reads into "ranking_score", is all that tells the two samples apart.
+        better = {**_SUMMARY, "ptm": 0.8}
         return {
             "samples": [
-                {"structure": synthetic_cif(["A", "B"]), "confidences": _CONFIDENCES, "summary": summary}
-                for summary in (_SUMMARY, better)
+                {
+                    "structure": synthetic_cif(["A", "B"]),
+                    "confidences": _CONFIDENCES,
+                    "summary": summary,
+                    "ranking_score": score,
+                }
+                for summary, score in ((_SUMMARY, 0.65), (better, 0.9))
             ]
         }
 

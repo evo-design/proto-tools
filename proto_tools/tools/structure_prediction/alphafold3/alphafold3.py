@@ -416,8 +416,8 @@ def _run_on_colabfold(
         config=config,
     )
     # The best of every seed's samples by AlphaFold 3's ranking score, which is the one cf-af3 computes for it.
-    sample = max(result["samples"], key=lambda sample: sample["summary"]["ranking_score"])
-    fold = colabfold_metrics(sample["confidences"], sample["summary"])
+    sample = max(result["samples"], key=lambda sample: sample["ranking_score"])
+    fold = colabfold_metrics(sample["confidences"], sample["summary"], sample["ranking_score"])
     metrics: dict[str, Any] = {
         "avg_plddt": float(np.mean(sample["confidences"]["atom_plddts"])) / 100.0,
         "avg_pae": fold["avg_pae"],

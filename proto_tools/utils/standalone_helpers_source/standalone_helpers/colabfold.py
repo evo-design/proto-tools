@@ -25,6 +25,7 @@ download and unpack weights only once. ``standalone_colabfold/`` scripts re-expo
 from __future__ import annotations
 
 import atexit
+import csv
 import json
 import os
 import re
@@ -47,6 +48,48 @@ logger = get_logger(__name__)
 
 # Every output a fold writes is named from its --out stem; a fixed stem keeps warm folds byte-identical.
 _STEM = "fold"
+
+
+def _ranking_scores(directory: Path, count: int) -> list[float | None]:
+    """Return each sample's unrounded ranking score, in the order :meth:`_Server.fold` reads samples.
+
+    ``cf-af3`` writes the score into every ``_summary_confidences.json`` with ``%.2f``, which ties
+    samples it ranks apart: five samples of one fold all read ``0.03`` while differing in the fifth
+    decimal. It keeps the full-precision score only in ``<stem>_ranking_scores.csv``, one row per
+    ``(seed, sample)``, and writes that file only for a fold with several samples or seeds. Rows are
+    matched by sorting them on ``(seed, sample)``, which is the order the sample files are read in,
+    rather than trusting the order they were written in.
+
+    Args:
+        directory (Path): The fold's output directory.
+        count (int): How many samples were read back.
+
+    Returns:
+        list[float | None]: One score per sample, or ``None`` in every position when no usable CSV
+            was written, leaving the caller the summary's rounded score as the only one there is.
+    """
+    path = directory / f"{_STEM}_ranking_scores.csv"
+    if not path.exists():
+        if count > 1:  # expected for one sample, but a build that stopped writing it would rank on 2 decimals
+            logger.warning(
+                "No %s for %d samples; ranking on the scores cf-af3 rounded into each summary", path.name, count
+            )
+        return [None] * count
+    try:
+        rows = sorted(
+            csv.DictReader(path.read_text().splitlines()), key=lambda row: (int(row["seed"]), int(row["sample"]))
+        )
+        scores: list[float | None] = [float(row["ranking_score"]) for row in rows]
+    except (KeyError, TypeError, ValueError):
+        logger.warning("Ignoring unreadable %s; ranking on the scores cf-af3 rounded into each summary", path.name)
+        return [None] * count
+    if len(scores) != count:
+        logger.warning(
+            "%s has %d rows for %d samples; ranking on the rounded summary scores", path.name, len(scores), count
+        )
+        return [None] * count
+    return scores
+
 
 # A server's output is logged up to this many lines, so a chatty one cannot fill the worker's log.
 _MAX_LOGGED_LINES = 200
@@ -224,9 +267,11 @@ class _Server:
         Returns:
             list[dict[str, Any]]: One dict per sample (``--samples`` per seed), ordered by seed
                 then sample index, with keys ``structure`` (text in the requested format),
-                ``confidences`` (parsed ``_confidences.json``), and ``summary`` (parsed
-                ``_summary_confidences.json``). Callers rank samples themselves, since ``cf-af3``
-                always ranks by AlphaFold 3's score regardless of model.
+                ``confidences`` (parsed ``_confidences.json``), ``summary`` (parsed
+                ``_summary_confidences.json``), and ``ranking_score``, the unrounded score from
+                :func:`_ranking_scores`. Callers rank samples on ``ranking_score``, never on the
+                summary's copy of it, since ``cf-af3`` always ranks by AlphaFold 3's score
+                regardless of model.
         """
         with tempfile.TemporaryDirectory(prefix="colabfold-job-") as tmp:
             job_path = Path(tmp) / "job.json"
@@ -266,7 +311,7 @@ class _Server:
                 (path.name.removesuffix(suffix) for path in Path(tmp).glob(f"{_STEM}_*sample*{suffix}")),
                 key=lambda stem: [int(number) for number in re.findall(r"\d+", stem)],
             ) or [_STEM]
-            return [
+            samples = [
                 {
                     "structure": (Path(tmp) / f"{stem}{suffix}").read_text(),
                     "confidences": json.loads((Path(tmp) / f"{stem}_confidences.json").read_text()),
@@ -274,6 +319,10 @@ class _Server:
                 }
                 for stem in stems
             ]
+            scores = _ranking_scores(Path(tmp), len(samples))
+            for sample, score in zip(samples, scores, strict=True):
+                sample["ranking_score"] = float(sample["summary"]["ranking_score"]) if score is None else score
+            return samples
 
     def stop(self) -> None:
         """Stop the server and remove its directory."""

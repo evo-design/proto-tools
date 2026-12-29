@@ -78,13 +78,21 @@ out = Path(args["out"])
 fmt = out.suffix
 inputs = {{flag: [Path(path).read_text() for path in args[flag].split(",")] for flag in ("a3m", "paired-a3m") if flag in args}}
 samples = int(args.get("samples", 1))
-seeds = args["seeds"].split(",") if "seeds" in args else []
-names = [f"seed{{seed}}_sample{{index}}" if len(seeds) > 1 else f"sample{{index}}" for seed in seeds or [0] for index in range(samples)]
+seeds = args["seeds"].split(",") if "seeds" in args else [args.get("seed", "0")]
+pairs = [(seed, index) for seed in seeds for index in range(samples)]
+names = [f"seed{{seed}}_sample{{index}}" if len(seeds) > 1 else f"sample{{index}}" for seed, index in pairs]
 stems = [out.stem] + ([f"{{out.stem}}_{{name}}" for name in names] if len(names) > 1 else [])
+scores = [float(score) for score in os.environ.get("FAKE_CF_RANKING", "").split(",") if score]
+scores = scores + [0.5] * (len(pairs) - len(scores))
+if len(names) > 1:  # rows in the seed order given, which need not be the order they sort in
+    rows = ["seed,sample,ranking_score"] + [f"{{seed}},{{index}},{{scores[at]!r}}" for at, (seed, index) in enumerate(pairs)]
+    (out.parent / f"{{out.stem}}_ranking_scores.csv").write_text("\\n".join(rows) + "\\n")
 for index, stem in enumerate(stems):
     (out.parent / f"{{stem}}{{fmt}}").write_text("data_fold")
     for suffix in ("_confidences.json", "_summary_confidences.json"):
-        report = {{"args": args, "xdg": os.environ.get("XDG_CACHE_HOME"), "sample": index - 1, "inputs": inputs}}
+        # cf-af3 prints the score into every summary with "%.2f", losing the precision its CSV keeps.
+        report = {{"args": args, "xdg": os.environ.get("XDG_CACHE_HOME"), "sample": index - 1, "inputs": inputs,
+                  "ranking_score": float(f"{{scores[max(index - 1, 0)]:.2f}}")}}
         (out.parent / f"{{stem}}{{suffix}}").write_text(json.dumps(report))
 """
 
@@ -142,6 +150,63 @@ def test_every_seeds_samples_are_returned(fake_colabfold):
     """Several seeds each write their own samples, named for the seed."""
     samples = _samples(flags=["--seeds=11,3", "--samples=2"])
     assert [sample["summary"]["sample"] for sample in samples] == [2, 3, 0, 1]  # seed 3's, then seed 11's
+
+
+#: ``fold_ranking_scores.csv`` from one real 5-sample fold, whose summaries all read ``0.03``.
+_REAL_SCORES = (
+    0.032737578386440876,
+    0.032953649489209057,
+    0.032552054617553949,
+    0.032894403617829082,
+    0.032689826032146811,
+)
+
+
+def test_the_best_sample_is_the_one_the_ranking_scores_file_ranks_first(fake_colabfold, monkeypatch):
+    """Ranking on the summary would take sample 0 of a 0.03 tie; the CSV separates them."""
+    monkeypatch.setenv("FAKE_CF_RANKING", ",".join(repr(score) for score in _REAL_SCORES))
+    samples = _samples(flags=["--samples=5"])
+    assert [sample["summary"]["ranking_score"] for sample in samples] == [0.03] * 5, "cf-af3 rounds every summary"
+    assert [sample["ranking_score"] for sample in samples] == list(_REAL_SCORES)
+    assert samples.index(max(samples, key=lambda sample: sample["ranking_score"])) == 1
+
+
+def test_a_ranking_score_belongs_to_its_own_seed_and_sample(fake_colabfold, monkeypatch):
+    """A CSV whose rows are not in sorted order is matched by (seed, sample), not by position."""
+    monkeypatch.setenv("FAKE_CF_RANKING", "0.111,0.112,0.221,0.222")  # seed 11's samples, then seed 3's
+    samples = _samples(flags=["--seeds=11,3", "--samples=2"])
+    assert [sample["summary"]["sample"] for sample in samples] == [2, 3, 0, 1]  # seed 3's, then seed 11's
+    assert [sample["ranking_score"] for sample in samples] == [0.221, 0.222, 0.111, 0.112]
+
+
+def test_one_sample_keeps_the_score_from_its_summary(fake_colabfold, monkeypatch):
+    """A single sample gets no CSV, so the rounded summary score is the only one cf-af3 wrote."""
+    monkeypatch.setenv("FAKE_CF_RANKING", "0.4567")
+    (sample,) = _samples()
+    assert sample["ranking_score"] == 0.46
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        pytest.param(None, id="no file at all"),
+        pytest.param("seed,sample,ranking_score\n", id="a header and no rows"),
+        pytest.param("seed,sample,ranking_score\n101,0,0.03\n", id="fewer rows than samples"),
+        pytest.param("seed,sample,score\n101,0,0.03\n101,1,0.04\n", id="no ranking_score column"),
+        pytest.param("seed,sample,ranking_score\n101,0,high\n101,1,0.04\n", id="a score that is not a number"),
+        pytest.param("seed,sample,ranking_score\nfirst,0,0.03\nfirst,1,0.04\n", id="a seed that is not a number"),
+    ],
+)
+def test_a_ranking_file_that_cannot_be_used_leaves_the_rounded_scores(tmp_path, contents):
+    """Nothing here is worth failing a finished fold over, so each falls back to the summary's score."""
+    if contents is not None:
+        (tmp_path / "fold_ranking_scores.csv").write_text(contents)
+    assert colabfold._ranking_scores(tmp_path, 2) == [None, None]
+
+
+def test_one_sample_expects_no_ranking_file(tmp_path):
+    """cf-af3 writes the CSV only for several samples or seeds, so its absence is not a problem."""
+    assert colabfold._ranking_scores(tmp_path, 1) == [None]
 
 
 def test_the_alignments_go_in_the_files_the_flags_name(fake_colabfold):
