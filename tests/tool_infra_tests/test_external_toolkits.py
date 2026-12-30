@@ -140,9 +140,14 @@ def _seed_env(toolkit: str) -> ToolInstance:
 
 @pytest.fixture
 def proto_home(tmp_path, monkeypatch):
-    """Point PROTO_HOME at a private dir so seeded envs never touch the real env root."""
+    """Point PROTO_HOME at a private dir so seeded envs never touch the real env root.
+
+    ``PROTO_TOOL_ENVS`` is cleared with it: it overrides ``PROTO_HOME/proto_tool_envs/``, so a
+    developer who sets it would otherwise seed envs outside the private dir this fixture promises.
+    """
     home = tmp_path / "home"
     monkeypatch.setenv("PROTO_HOME", str(home))
+    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
     return home
 
 
