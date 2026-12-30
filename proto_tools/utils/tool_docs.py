@@ -46,7 +46,7 @@ from docstring_parser import DocstringStyle
 from docstring_parser import parse as parse_docstring
 from pydantic import BaseModel, Field
 
-from proto_tools.utils.tool_io import Directionality, Metrics, _extra_dict
+from proto_tools.utils.tool_io import Directionality, Metrics, _extra_dict, chooses_primary_metric
 
 logger = logging.getLogger(__name__)
 
@@ -663,10 +663,16 @@ def _clean_docstring(obj: Any) -> str:
 
 
 def _build_metric_specs(metrics_class: type[Metrics]) -> tuple[list[MetricSpecDoc], str | None]:
-    """Build the metric-spec table and primary-metric name from a Metrics subclass."""
+    """Build the metric-spec table and primary-metric name from a Metrics subclass.
+
+    A class that picks its headline per run has no fixed primary to report, so none is
+    named and no row is flagged; each metric's ``availability`` says when it appears.
+    """
     primary = (
         metrics_class.model_fields["primary_metric"].default if "primary_metric" in metrics_class.model_fields else None
     )
+    if chooses_primary_metric(metrics_class):
+        primary = None
     specs = [
         MetricSpecDoc(
             name=name,

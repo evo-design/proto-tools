@@ -22,7 +22,14 @@ from proto_tools.utils.canonical_metrics import (
 from proto_tools.utils.standalone_helpers_source.standalone_helpers.scoring import (
     log_likelihood_metrics,
 )
-from proto_tools.utils.tool_io import CANONICAL_UNITS, MetricField, Metrics, MetricSpec
+from proto_tools.utils.tool_io import (
+    CANONICAL_UNITS,
+    MetricField,
+    Metrics,
+    MetricSpec,
+    chooses_primary_metric,
+    walk_metrics,
+)
 
 
 class _SampleMetrics(Metrics):
@@ -444,3 +451,89 @@ def test_the_canonical_factories_agree_with_the_vocabulary():
     assert (spec["helix_pct"]["max"], spec["helix_pct"]["unit"]) == (100.0, "%")
     assert (spec["hbonds"]["type"], spec["hbonds"]["unit"], spec["hbonds"]["min"]) == ("int", "count", 0)
     assert {spec[name]["unit"] for name in spec} - {None} <= CANONICAL_UNITS
+
+
+# ── primary_metric_for: a headline that depends on the run ───────────────────
+
+
+class _ModalMetrics(Metrics):
+    """Emits disjoint metrics per mode, so its headline has to follow the config."""
+
+    metric_spec: ClassVar[dict[str, MetricSpec]] = {
+        "perplexity": {
+            "availability": "masked mode only",
+            "type": "float",
+            "min": 1.0,
+            "max": None,
+            "better_values_are": "lower",
+        },
+        "confidence": {
+            "availability": "single-pass mode only",
+            "type": "float",
+            "min": None,
+            "max": 0.0,
+            "better_values_are": "higher",
+        },
+    }
+
+    @classmethod
+    def primary_metric_for(cls, _inputs, config):
+        return "confidence" if getattr(config, "mode", None) == "confidence" else "perplexity"
+
+
+def test_the_base_hook_leaves_the_headline_alone():
+    assert Metrics.primary_metric_for(None, None) is None
+
+
+def test_only_a_class_that_declares_the_hook_counts_as_choosing():
+    """Guards the classmethod trap: ``cls.hook is Base.hook`` is False even for the base."""
+    assert chooses_primary_metric(_ModalMetrics)
+    assert not chooses_primary_metric(_SampleMetrics)  # fixed default, must stay untouched
+    assert not chooses_primary_metric(Metrics)
+
+
+def test_an_override_is_found_through_an_intermediate_subclass():
+    class _Derived(_ModalMetrics):
+        pass
+
+    assert chooses_primary_metric(_Derived)
+
+
+def test_a_per_run_headline_must_name_a_metric_the_run_emitted():
+    m = _ModalMetrics(confidence=-0.4)
+    m.primary_metric = "perplexity"  # what a stale fixed default leaves behind
+    with pytest.raises(AssertionError, match=r"primary_metric is 'perplexity'.*did not emit"):
+        m.validate_against_spec()
+
+
+def test_a_fixed_headline_is_exempt_from_that_check():
+    """A class with no hook keeps today's behaviour, so one toolkit cannot break another."""
+
+    class _Fixed(Metrics):
+        metric_spec: ClassVar[dict[str, MetricSpec]] = {}
+        primary_metric: str | None = "missing_key"
+
+    _Fixed().validate_against_spec()
+
+
+def test_no_headline_at_all_is_a_valid_answer():
+    m = _ModalMetrics(confidence=-0.4)
+    m.primary_metric = None
+    m.validate_against_spec()
+    assert m.primary_value is None
+
+
+def test_walk_metrics_finds_containers_the_registry_must_stamp():
+    """The registry stamps whatever this yields, so both output shapes must be reached."""
+    from pydantic import BaseModel
+
+    class _Item(BaseModel):
+        metrics: Metrics
+
+    class _Output(BaseModel):
+        scores: list[Metrics]
+        items: list[_Item]
+
+    direct, nested = _ModalMetrics(confidence=-0.1), _ModalMetrics(confidence=-0.2)
+    found = list(walk_metrics(_Output(scores=[direct], items=[_Item(metrics=nested)])))
+    assert found == [direct, nested]

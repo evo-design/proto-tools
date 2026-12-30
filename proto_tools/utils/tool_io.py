@@ -18,6 +18,9 @@ if TYPE_CHECKING:
     # only uses it as an annotation. Importing it lazily keeps the actual floor at pydantic>=2.0.
     from pydantic import ModelWrapValidatorHandler
 
+    # Type-only: BaseConfig lives in base_config, which this module must not import at runtime.
+    from proto_tools.utils.base_config import BaseConfig
+
 from proto_tools.utils.compressed_array import is_compressed_array
 from proto_tools.utils.export_names import sanitize_field
 from proto_tools.utils.file_inputs import coerce_path_field, coerce_path_values
@@ -279,7 +282,8 @@ class Metrics(BaseModel):
 
     Subclasses declare ``metric_spec`` to document ranges, types, and
     availability. Validation against the spec is performed by test helpers
-    (``tests/tool_infra_tests/_metric_helpers.py``), not at construction.
+    (``tests/tool_infra_tests/_metric_helpers.py``, which walks an output with
+    :func:`walk_metrics`), not at construction.
 
     Example:
         >>> class ESM2Score(Metrics):
@@ -306,7 +310,9 @@ class Metrics(BaseModel):
             Empty on the base class; subclasses override.
         primary_metric (str | None): Name of the metric that best summarizes
             the result overall (e.g. ``"avg_plddt"`` for AlphaFold2). Used by
-            downstream UI and reporting to pick a headline value.
+            downstream UI and reporting to pick a headline value. A class whose
+            headline depends on the run overrides :meth:`primary_metric_for`
+            rather than fixing this default.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -529,6 +535,29 @@ class Metrics(BaseModel):
         for key, value in src.items():
             self[key] = value
 
+    @classmethod
+    def primary_metric_for(cls, _inputs: "BaseToolInput", _config: "BaseConfig") -> str | None:
+        """Return the headline metric for a run with these inputs and config.
+
+        The base class has no opinion and returns ``None``; the class default for
+        ``primary_metric`` stands. A subclass overrides this when the right headline
+        depends on the run rather than being fixed — a scoring mode that emits a
+        different metric, for instance. Returning ``None`` from an override is
+        meaningful: it says this run has no headline metric at all.
+
+        The tool wrapper calls this once per run and stamps the answer onto every
+        metrics container in the output, so a tool function never passes its config
+        to a ``Metrics`` constructor. Only classes that override it are consulted.
+
+        Args:
+            _inputs (BaseToolInput): The run's inputs. Unused here.
+            _config (BaseConfig): The run's config. Unused here.
+
+        Returns:
+            str | None: The metric name to use as the headline, or ``None``.
+        """
+        return None
+
     @property
     def primary_value(self) -> MetricValue | None:
         """Value of the metric named by ``primary_metric``, or ``None`` if unset.
@@ -544,8 +573,12 @@ class Metrics(BaseModel):
     def validate_against_spec(self) -> None:
         """Assert spec-declared metrics are present, correctly typed, and in-range.
 
-        Three checks, in order:
+        Four checks, in order:
 
+        0. **Headline**: a class that picks its headline per run (see
+           :func:`chooses_primary_metric`) must name a metric this run emitted.
+           Classes with a fixed default are exempt, so adding the hook to one
+           toolkit cannot start failing another.
         1. **Presence**: every ``metric_spec`` entry whose ``availability`` is
            ``"always"`` must be a stored key on this container. Absent
            always-available metrics are a tool bug, not a quiet miss.
@@ -572,6 +605,11 @@ class Metrics(BaseModel):
                 raise AssertionError(
                     f"Metric {name!r} declared as always-available but missing from {type(self).__name__}"
                 )
+        if chooses_primary_metric(type(self)) and self.primary_metric is not None and self.primary_metric not in self:
+            raise AssertionError(
+                f"{type(self).__name__}.primary_metric is {self.primary_metric!r}, which this run did not emit; "
+                f"metrics present: {sorted(self.keys())}"
+            )
         for name, value in self.items():
             value_spec = self.metric_spec.get(name)
             if value_spec is None:
@@ -692,6 +730,58 @@ def _check_list_in_spec(name: str, value: Any, spec: MetricSpec) -> None:
             raise AssertionError(f"Metric {name!r} element at index {i} = {entry} below declared min {min_v}")
         if max_v is not None and entry > max_v:
             raise AssertionError(f"Metric {name!r} element at index {i} = {entry} above declared max {max_v}")
+
+
+def chooses_primary_metric(metrics_class: type[Metrics]) -> bool:
+    """Return whether ``metrics_class`` picks its headline metric per run.
+
+    True when the class, or one of its bases below :class:`Metrics`, declares its own
+    :meth:`Metrics.primary_metric_for`. Identity on the bound classmethod cannot answer
+    this: attribute access builds a fresh object each time, so even ``Metrics`` would
+    compare unequal to itself. The declaration is looked up in the MRO instead.
+
+    Args:
+        metrics_class (type[Metrics]): The container class to inspect.
+
+    Returns:
+        bool: Whether the class overrides the hook.
+    """
+    for klass in metrics_class.__mro__:
+        if klass is Metrics:
+            return False
+        if "primary_metric_for" in klass.__dict__:
+            return True
+    return False
+
+
+def walk_metrics(obj: object) -> Iterator[Metrics]:
+    """Yield every :class:`Metrics` instance reachable from ``obj``.
+
+    Recurses through ``BaseModel`` fields and ``list``/``tuple`` containers, so it finds
+    metrics on direct-store outputs (``output.metrics``), iterable outputs
+    (``output.scores[i]``, where each item is itself a ``Metrics``), and
+    structures-with-metrics (``output.structures[i].metrics``).
+
+    Args:
+        obj (object): Any object to search; typically a ``BaseToolOutput``.
+
+    Yields:
+        Metrics: Each metrics container found, in field-declaration order.
+    """
+    if isinstance(obj, Metrics):
+        yield obj
+        return
+    if isinstance(obj, BaseModel):
+        for field_name in type(obj).model_fields:
+            try:
+                value = getattr(obj, field_name)
+            except AttributeError:
+                continue
+            yield from walk_metrics(value)
+        return
+    if isinstance(obj, (list, tuple)):
+        for item in obj:
+            yield from walk_metrics(item)
 
 
 class BaseToolInput(BaseModel):

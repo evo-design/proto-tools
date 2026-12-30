@@ -152,7 +152,14 @@ from proto_tools.utils.tool_cache import (
     deduplicate_items,
 )
 from proto_tools.utils.tool_instance import ToolInstance
-from proto_tools.utils.tool_io import BaseToolInput, BaseToolOutput, Metrics, MissingAssetError
+from proto_tools.utils.tool_io import (
+    BaseToolInput,
+    BaseToolOutput,
+    Metrics,
+    MissingAssetError,
+    chooses_primary_metric,
+    walk_metrics,
+)
 from proto_tools.utils.tool_versions import load_versions, toolkit_version
 
 ToolDispatchBackend = Callable[[str, BaseToolInput, BaseConfig], BaseToolOutput | None]
@@ -161,6 +168,24 @@ ToolDispatchBackend = Callable[[str, BaseToolInput, BaseConfig], BaseToolOutput 
 _REMOTE_ROADMAP_NOTE = "We are looking into supporting remote options for these tools in the future."
 
 _CPU_NOTICES_LOGGED: set[str] = set()  # cpu-run notices already logged, so each is logged once per process
+
+
+def _stamp_primary_metrics(result: BaseToolOutput, inputs: BaseToolInput, config: BaseConfig) -> None:
+    """Set the headline metric on every metrics container whose class picks one per run.
+
+    Classes that leave :meth:`Metrics.primary_metric_for` alone keep the default they
+    declare, so this is a no-op for them. For a class that overrides it, whatever the hook
+    returns is written, ``None`` included: that is how a run with no headline says so.
+
+    Args:
+        result (BaseToolOutput): The finished output, walked for metrics containers.
+        inputs (BaseToolInput): The run's inputs, passed to the hook.
+        config (BaseConfig): The run's config, passed to the hook.
+    """
+    for metrics in walk_metrics(result):
+        metrics_class = type(metrics)
+        if chooses_primary_metric(metrics_class):
+            metrics.primary_metric = metrics_class.primary_metric_for(inputs, config)
 
 
 def _cpu_run_notice(key: str, config: BaseConfig, device: str) -> str | None:
@@ -1315,6 +1340,7 @@ class ToolRegistry:
                     if dispatched.success is None:
                         dispatched.success = True
                     dispatched.execution_time = time.time() - start_time
+                    _stamp_primary_metrics(dispatched, inputs, config)
                     return _post_dispatch_cache_and_expand(
                         key,
                         spec,
@@ -1683,6 +1709,8 @@ class ToolRegistry:
 
                                             # Re-emit warnings so they still get logged/printed
                                             _re_emit_warnings(filtered_warnings)
+
+                                    _stamp_primary_metrics(result, inputs, config)
 
                                     # Post-dispatch: cache store, stitch, dedup expand
                                     result = _post_dispatch_cache_and_expand(

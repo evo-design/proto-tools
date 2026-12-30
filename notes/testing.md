@@ -28,7 +28,8 @@ All tests use **flat functions** (no test classes). Follow these patterns when w
 ### Metric ranges
 
 Every tool run in a `uses_env` test or a benchmark, local or on Modal, has its metrics checked against their
-declared spec: range, type, finite values, and presence when `availability` is `"always"`. A violation fails
+declared spec: range, type, finite values, presence when `availability` is `"always"`, and — for a class that
+picks its headline per run via `primary_metric_for` — that `primary_metric` names a metric the run emitted. A violation fails
 the test, so no test has to ask for it (`tests/_metric_ranges.py`). Results served from cache are not checked
 again. Call `assert_metrics_in_spec(result)` only where the check does not reach, such as a live test of an
 in-process tool.
