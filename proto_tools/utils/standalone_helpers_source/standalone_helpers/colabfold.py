@@ -50,8 +50,14 @@ logger = get_logger(__name__)
 _STEM = "fold"
 
 
-def _ranking_scores(directory: Path, count: int) -> list[float | None]:
-    """Return each sample's unrounded ranking score, in the order :meth:`_Server.fold` reads samples.
+def _summary_score(summary: dict[str, Any]) -> float | None:
+    """Return the ranking score a summary carries, or ``None`` for a binary that writes none."""
+    score = summary.get("ranking_score")
+    return None if score is None else float(score)
+
+
+def _ranking_scores(directory: Path, rounded: list[float | None]) -> list[float | None]:
+    """Return each sample's ranking score, in the order :meth:`_Server.fold` reads samples.
 
     ``cf-af3`` writes the score into every ``_summary_confidences.json`` with ``%.2f``, which ties
     samples it ranks apart: five samples of one fold all read ``0.03`` while differing in the fifth
@@ -62,19 +68,22 @@ def _ranking_scores(directory: Path, count: int) -> list[float | None]:
 
     Args:
         directory (Path): The fold's output directory.
-        count (int): How many samples were read back.
+        rounded (list[float | None]): Each sample's score as its summary carries it, ``None`` for a
+            binary whose trimmed summary carries none.
 
     Returns:
-        list[float | None]: One score per sample, or ``None`` in every position when no usable CSV
-            was written, leaving the caller the summary's rounded score as the only one there is.
+        list[float | None]: One score per sample, falling back to ``rounded`` when no usable CSV was
+            written.
     """
+    count = len(rounded)
     path = directory / f"{_STEM}_ranking_scores.csv"
     if not path.exists():
-        if count > 1:  # expected for one sample, but a build that stopped writing it would rank on 2 decimals
+        # Expected for one sample, and for a binary that scores nothing; otherwise the ranking loses precision.
+        if count > 1 and any(score is not None for score in rounded):
             logger.warning(
                 "No %s for %d samples; ranking on the scores cf-af3 rounded into each summary", path.name, count
             )
-        return [None] * count
+        return rounded
     try:
         rows = sorted(
             csv.DictReader(path.read_text().splitlines()), key=lambda row: (int(row["seed"]), int(row["sample"]))
@@ -82,12 +91,12 @@ def _ranking_scores(directory: Path, count: int) -> list[float | None]:
         scores: list[float | None] = [float(row["ranking_score"]) for row in rows]
     except (KeyError, TypeError, ValueError):
         logger.warning("Ignoring unreadable %s; ranking on the scores cf-af3 rounded into each summary", path.name)
-        return [None] * count
+        return rounded
     if len(scores) != count:
         logger.warning(
             "%s has %d rows for %d samples; ranking on the rounded summary scores", path.name, len(scores), count
         )
-        return [None] * count
+        return rounded
     return scores
 
 
@@ -269,9 +278,10 @@ class _Server:
                 then sample index, with keys ``structure`` (text in the requested format),
                 ``confidences`` (parsed ``_confidences.json``), ``summary`` (parsed
                 ``_summary_confidences.json``), and ``ranking_score``, the unrounded score from
-                :func:`_ranking_scores`. Callers rank samples on ``ranking_score``, never on the
-                summary's copy of it, since ``cf-af3`` always ranks by AlphaFold 3's score
-                regardless of model.
+                :func:`_ranking_scores`, or ``None`` on ``cf-af2`` and ``cf-ef2``, whose trimmed
+                summaries carry no score and whose toolkits rank on their own metrics. Callers
+                rank samples on ``ranking_score``, never on the summary's copy of it, since
+                ``cf-af3`` always ranks by AlphaFold 3's score regardless of model.
         """
         with tempfile.TemporaryDirectory(prefix="colabfold-job-") as tmp:
             job_path = Path(tmp) / "job.json"
@@ -319,9 +329,10 @@ class _Server:
                 }
                 for stem in stems
             ]
-            scores = _ranking_scores(Path(tmp), len(samples))
-            for sample, score in zip(samples, scores, strict=True):
-                sample["ranking_score"] = float(sample["summary"]["ranking_score"]) if score is None else score
+            # cf-af2 and cf-ef2 write a trimmed summary with no score, leaving those samples unscored.
+            rounded = [_summary_score(sample["summary"]) for sample in samples]
+            for sample, score in zip(samples, _ranking_scores(Path(tmp), rounded), strict=True):
+                sample["ranking_score"] = score
             return samples
 
     def stop(self) -> None:
@@ -370,7 +381,8 @@ def fold(
         input_files (Mapping[str, Sequence[str]] | None): Alignments read from files, keyed by flag name.
 
     Returns:
-        list[dict[str, Any]]: Sample dicts, each with ``structure``, ``confidences``, and ``summary``.
+        list[dict[str, Any]]: Sample dicts, each with ``structure``, ``confidences``, ``summary``,
+            and ``ranking_score``, which is ``None`` on a binary whose summary carries no score.
     """
     global _server  # noqa: PLW0603 -- one server per worker process
     signature = (toolkit, binary, model, device, tuple(server_flags))

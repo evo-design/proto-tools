@@ -84,15 +84,16 @@ names = [f"seed{{seed}}_sample{{index}}" if len(seeds) > 1 else f"sample{{index}
 stems = [out.stem] + ([f"{{out.stem}}_{{name}}" for name in names] if len(names) > 1 else [])
 scores = [float(score) for score in os.environ.get("FAKE_CF_RANKING", "").split(",") if score]
 scores = scores + [0.5] * (len(pairs) - len(scores))
-if len(names) > 1:  # rows in the seed order given, which need not be the order they sort in
+if len(names) > 1 and not os.environ.get("FAKE_CF_TRIMMED_SUMMARY"):  # rows in the seed order given, which need not be the order they sort in
     rows = ["seed,sample,ranking_score"] + [f"{{seed}},{{index}},{{scores[at]!r}}" for at, (seed, index) in enumerate(pairs)]
     (out.parent / f"{{out.stem}}_ranking_scores.csv").write_text("\\n".join(rows) + "\\n")
 for index, stem in enumerate(stems):
     (out.parent / f"{{stem}}{{fmt}}").write_text("data_fold")
     for suffix in ("_confidences.json", "_summary_confidences.json"):
         # cf-af3 prints the score into every summary with "%.2f", losing the precision its CSV keeps.
-        report = {{"args": args, "xdg": os.environ.get("XDG_CACHE_HOME"), "sample": index - 1, "inputs": inputs,
-                  "ranking_score": float(f"{{scores[max(index - 1, 0)]:.2f}}")}}
+        report = {{"args": args, "xdg": os.environ.get("XDG_CACHE_HOME"), "sample": index - 1, "inputs": inputs}}
+        if not os.environ.get("FAKE_CF_TRIMMED_SUMMARY"):  # cf-af2 and cf-ef2 write no score of their own
+            report["ranking_score"] = float(f"{{scores[max(index - 1, 0)]:.2f}}")
         (out.parent / f"{{stem}}{{suffix}}").write_text(json.dumps(report))
 """
 
@@ -180,6 +181,13 @@ def test_one_sample_keeps_the_score_from_its_summary(fake_colabfold, monkeypatch
     assert sample["ranking_score"] == 0.46
 
 
+def test_a_trimmed_summary_leaves_the_score_unset(fake_colabfold, monkeypatch):
+    """cf-af2 and cf-ef2 write no ranking score, and their toolkits rank on their own metrics."""
+    monkeypatch.setenv("FAKE_CF_TRIMMED_SUMMARY", "1")
+    samples = _samples(flags=["--samples=2"])
+    assert [sample["ranking_score"] for sample in samples] == [None, None]
+
+
 @pytest.mark.parametrize(
     "contents",
     [
@@ -195,7 +203,7 @@ def test_a_ranking_file_that_cannot_be_used_leaves_the_rounded_scores(tmp_path, 
     """Nothing here is worth failing a finished fold over, so each falls back to the summary's score."""
     if contents is not None:
         (tmp_path / "fold_ranking_scores.csv").write_text(contents)
-    assert colabfold._ranking_scores(tmp_path, 2) == [None, None]
+    assert colabfold._ranking_scores(tmp_path, [0.03, 0.04]) == [0.03, 0.04]
 
 
 def test_the_alignments_go_in_the_files_the_flags_name(fake_colabfold):
