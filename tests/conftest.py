@@ -722,42 +722,53 @@ class BenchmarkReportCollector:
         logging.getLogger("proto_tools.tests").info(
             "[%s on %s] %s in %.0fs%s", tool_key, backend, outcome.upper(), duration_seconds, suffix
         )
+        # Write the report this result belongs to now. A sweep over the fleet runs for hours, and
+        # holding every report to the end loses all of them to one interruption.
+        target = self._report_path(self.results[(tool_key, backend)])
+        if target is not None:
+            self._render(target, [r for r in self.results.values() if self._report_path(r) == target])
+
+    def _report_path(self, result: BenchmarkResult) -> Path | None:
+        """Return the file reporting ``result``, or ``None`` if nothing reports it.
+
+        A tool with no deployment is dropped on a remote run rather than filed somewhere else: it
+        was skipped there, so there is no deployment cost to report for it. Its numbers come from a
+        local run, which writes under ``output_dir`` instead.
+        """
+        if not self.remote_device:
+            return self.output_dir / result.toolkit / f"{result.tool_key}.md"
+        target_dir = _deployment_dir_for_tool(result.tool_key)
+        return None if target_dir is None else target_dir / "README.md"
+
+    def _render(self, target: Path, results: list[BenchmarkResult]) -> None:
+        """Merge ``results`` into ``target``, replacing only the sections they measured."""
+        target.parent.mkdir(parents=True, exist_ok=True)
+        existing = target.read_text() if target.is_file() else ""
+        merged = (
+            _merge_benchmark_readme(existing, results, target.parent)
+            if self.remote_device
+            else _merge_tool_benchmarks(existing, results)
+        )
+        # Rename over the old file so a crash mid-write leaves the previous report, not half of one.
+        scratch = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+        scratch.write_text(merged)
+        scratch.replace(target)
+
+    def _grouped(self) -> dict[Path, list[BenchmarkResult]]:
+        """Group every recorded result under the file that reports it."""
+        grouped: dict[Path, list[BenchmarkResult]] = {}
+        for result in self.results.values():
+            target = self._report_path(result)
+            if target is not None:
+                grouped.setdefault(target, []).append(result)
+        return grouped
 
     def write_reports(self) -> list[Path]:
         """Render the recorded results. Returns the paths written."""
-        if self.remote_device:
-            return self._write_deployment_readmes()
-        by_tool: dict[Path, list[BenchmarkResult]] = {}
-        for result in self.results.values():
-            by_tool.setdefault(self.output_dir / result.toolkit / f"{result.tool_key}.md", []).append(result)
-        written: list[Path] = []
-        for target, results in by_tool.items():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(_merge_tool_benchmarks(target.read_text() if target.is_file() else "", results))
-            written.append(target)
-        return written
-
-    def _write_deployment_readmes(self) -> list[Path]:
-        """Write one merged README per deployed app, beside the service it describes.
-
-        A tool with no deployment is dropped rather than filed somewhere else: it was skipped on a
-        remote device, so there is no deployment cost to report for it. Its numbers come from a
-        local run, which writes to ``output_dir`` instead.
-        """
-        by_dir: dict[Path, list[BenchmarkResult]] = {}
-        for result in self.results.values():
-            target_dir = _deployment_dir_for_tool(result.tool_key)
-            if target_dir is None:
-                continue
-            by_dir.setdefault(target_dir, []).append(result)
-
-        written: list[Path] = []
-        for target_dir, results in by_dir.items():
-            readme = target_dir / "README.md"
-            merged = _merge_benchmark_readme(readme.read_text() if readme.is_file() else "", results, target_dir)
-            readme.write_text(merged)
-            written.append(readme)
-        return written
+        grouped = self._grouped()
+        for target, results in grouped.items():
+            self._render(target, results)
+        return list(grouped)
 
 
 # Opens a tool's section in a deployment README. The heading carries the tool key so a merge can

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,6 +13,7 @@ except ModuleNotFoundError:  # requires-python allows 3.10
     import tomli as tomllib  # type: ignore[no-redef]
 
 from tests.conftest import (
+    BenchmarkReportCollector,
     BenchmarkResult,
     _deployment_dir_for_tool,
     _merge_benchmark_readme,
@@ -171,3 +173,28 @@ def test_a_device_pinned_benchmark_is_not_labelled_with_the_remote_backend() -> 
     rendered = _merge_benchmark_readme("", [result], _DIR)
     assert "modal environment" not in rendered
     assert "local" in rendered
+
+
+def _item(nodeid: str) -> pytest.Item:
+    """A stand-in carrying the only attributes the collector reads off an item."""
+    return SimpleNamespace(nodeid=nodeid, callspec=None)  # type: ignore[return-value]
+
+
+def test_a_report_is_on_disk_before_the_session_ends(tmp_path: Path) -> None:
+    """A sweep runs for hours, so an interruption must not cost the results already measured."""
+    collector = BenchmarkReportCollector(output_dir=tmp_path)
+    collector.record_result(_item("tests/test_spliceai.py::a"), "spliceai-predict", "passed", 1.0)
+
+    report = tmp_path / "spliceai" / "spliceai-predict.md"
+    assert report.is_file(), "the first result was still unwritten when the next test started"
+    assert "spliceai-predict" in report.read_text()
+
+
+def test_each_result_keeps_the_ones_recorded_before_it(tmp_path: Path) -> None:
+    """Writing per result must merge, not clobber: a second backend keeps the first's section."""
+    collector = BenchmarkReportCollector(output_dir=tmp_path)
+    collector.record_result(_item("tests/test_rf3.py::a"), "rf3-prediction", "passed", 1.0)
+    collector.record_result(_item("tests/test_rf3.py::a"), "rf3-prediction", "passed", 2.0, backend="colabfold")
+
+    text = (tmp_path / "rf3" / "rf3-prediction.md").read_text()
+    assert "`reference`" in text and "`colabfold`" in text
