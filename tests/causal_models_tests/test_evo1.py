@@ -4,6 +4,8 @@ Tests for Evo1.
 """
 
 import json
+import math
+import random
 
 import numpy as np
 import pytest
@@ -185,11 +187,16 @@ def test_evo1_sample_tool():
 
 @pytest.mark.uses_gpu
 def test_evo1_sample_batched():
-    """Test batched sampling with batch_size=2 on 6 prompts (3 batches)."""
-    prompts = ["ATCG", "GCTA", "AAAA", "GGGG", "CCCC", "TTTT"]
+    """Test batched sampling over a prompt count that does not divide by batch_size.
+
+    Prompts run past ``force_prompt_threshold`` so that generation prefills and then
+    forces the prompt, the path on which a short trailing batch yields NaN scores.
+    """
+    random.seed(0)
+    prompts = ["".join(random.choice("ACGT") for _ in range(130)) for _ in range(5)]
     inputs = Evo1SampleInput(prompts=prompts)
     config = Evo1SampleConfig(
-        max_new_tokens=50,
+        max_new_tokens=20,
         temperature=1.0,
         batch_size=2,
         verbose=False,
@@ -198,8 +205,10 @@ def test_evo1_sample_batched():
     result = run_evo1_sample(inputs=inputs, config=config)
     validate_output(result)
 
-    assert len(result.results) == 6
+    assert len(result.results) == 5
     assert all(sample.metrics is not None for sample in result.results)
+    scores = [sample.metrics.log_likelihood for sample in result.results]
+    assert all(math.isfinite(s) for s in scores), f"Non-finite log-likelihoods: {scores}"
 
 
 @pytest.mark.uses_gpu

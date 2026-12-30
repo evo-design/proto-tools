@@ -410,5 +410,7 @@ along with the deadline.
   scope.
 - Outputs must stay JSON-serializable for the worker wire protocol (see
   `notes/finding-tools.md`).
+- When looping batches over a loaded model, keep every batch the same size, or
+  verify the model tolerates a shrinking one.
 - For batch APIs, prefer one shared worker (`persist()`) or a `ToolPool` over
   repeated per-item `get()` and `shutdown()` calls.
