@@ -109,6 +109,20 @@ def test_colabfold_refuses_one_denoising_step():
         RF3Config(backend="colabfold", num_steps=1)
 
 
+def test_cyclic_chains_reach_the_job_as_cf_af3_reads_them():
+    """``cyclic_chains`` must fold a ring on this backend too, not be dropped on the way to the port.
+
+    The reference backend passes the setting to RF3 as a Hydra override; ``cf-af3`` takes it as the
+    job's own ``cyclicChains``, naming chains by the same ids :func:`resolve_chain_ids` gives both.
+    """
+    sp_complex = Complex(chains=[Chain(sequence=_A, entity_type="protein"), Chain(sequence=_B, entity_type="protein")])
+    job, _ = colabfold_rf3_job(sp_complex, None, "complex", 1, cyclic_chains=["A"])
+    assert job["cyclicChains"] == ["A"]
+    assert [next(iter(entry.values()))["id"] for entry in job["sequences"]] == ["A", "B"]
+    plain, _ = colabfold_rf3_job(sp_complex, None, "complex", 1)
+    assert "cyclicChains" not in plain
+
+
 def test_worker_passes_every_setting_and_rf3s_own_sampler(monkeypatch):
     """cf-af3 counts recycles after the first pass and steps between noise levels, so both are one lower."""
     worker, folds = load_colabfold_worker(monkeypatch, "rf3")
