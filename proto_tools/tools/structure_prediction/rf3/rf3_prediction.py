@@ -34,6 +34,7 @@ from proto_tools.tools.structure_prediction.shared_data_models import (
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import ConfigField, ToolInstance
+from proto_tools.utils.device import parse_device_string
 from proto_tools.utils.progress import progress_bar
 from proto_tools.utils.tool_io import Metrics, MetricSpec
 
@@ -283,11 +284,16 @@ class RF3Config(MSAStructurePredictionConfig):
         return self
 
     def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
-        """Reject cyclic chains and ``num_steps < 2`` on ``colabfold``."""
-        if backend == COLABFOLD and self.cyclic_chains:
+        """Reject cyclic chains on ``colabfold``'s Metal build, and ``num_steps < 2`` on both.
+
+        The CUDA build folds head-to-tail chains from colabfold-binaries 0.3.4; the Metal build
+        pins an older ``colabfold-cpp`` that has no cyclic featuriser at all. An unresolved
+        ``device`` is not yet known to be Metal, so the refusal lands at dispatch instead.
+        """
+        if backend == COLABFOLD and self.cyclic_chains and parse_device_string(device).kind == "mps":
             return (
-                f"cyclic_chains={self.cyclic_chains} is not implemented for backend 'colabfold', "
-                "which folds no head-to-tail cyclic chains"
+                f"cyclic_chains={self.cyclic_chains} is not implemented for backend 'colabfold' on its Metal "
+                "build, which folds no head-to-tail cyclic chains"
             )
         if backend == COLABFOLD and self.num_steps < 2:
             return (

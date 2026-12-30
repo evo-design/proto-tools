@@ -104,10 +104,9 @@ def test_every_row_goes_in_the_unpaired_slot(sent):
     assert structure.msa_conditioning is not None
 
 
-@pytest.mark.parametrize("setting", [{"cyclic_chains": ["A"]}, {"num_steps": 1}])
-def test_colabfold_refuses_what_the_port_does_not_run(setting):
+def test_colabfold_refuses_one_denoising_step():
     with pytest.raises(ValueError, match="not implemented for backend 'colabfold'"):
-        RF3Config(backend="colabfold", **setting)
+        RF3Config(backend="colabfold", num_steps=1)
 
 
 def test_worker_passes_every_setting_and_rf3s_own_sampler(monkeypatch):

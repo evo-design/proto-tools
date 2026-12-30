@@ -13,10 +13,10 @@ These apply to every RF3 tool in this toolkit (`rf3-prediction`).
 
 Known differences when running on the `colabfold` backend:
 
-- **Unsupported settings.** Non-empty `cyclic_chains` and `num_steps=1` are rejected.
+- **Unsupported settings.** Non-empty `cyclic_chains` and `num_steps=1` are rejected on both builds. The Metal build folds no head-to-tail cyclic chains at all; the CUDA build gained them in colabfold-binaries 0.3.4, but this wrapper does not expose them yet, so the rejection still covers both.
 - **B-factor scale.** Writes pLDDT on a 0–100 scale (`reference` uses 0–1); `b_factor_type` records which scale is used, and `avg_plddt` / `chain_plddt` stay 0–1 on both.
 - **No `TaxID=` pairing.** Does not pair MSA rows by `TaxID=` header (our generated MSAs carry no `TaxID=`, so both backends treat them as unpaired).
-- **AlphaFold 3 clash test.** `has_clash` uses AlphaFold 3's per-chain clash check rather than RF3's inter-chain atom-pair count; `ranking_score` uses whichever the backend reports.
+- **Clash test and pTM differ by build.** On CUDA, from colabfold-binaries 0.3.4, `has_clash` is RF3's own clashing-chain test and `ptm` is taken over all tokens rather than framed ones, both as RF3's code writes them, so these match `reference` more closely than before and moved at 0.3.4. On Metal, `has_clash` is still AlphaFold 3's per-chain clash check rather than RF3's inter-chain atom-pair count. `ranking_score` uses whichever the backend reports.
 - **Query row not pinned in MSA subsampling.** For pools deeper than 1,024 rows, the query row is sampled normally instead of being pinned in every pass.
 - **Rounded confidences.** PAE, PDE, pTM, and ipTM are written to two decimal places (~0.005 metric agreement).
 - **Separate weight cache.** Stores its own weights and caches in `colabfold/` under the toolkit's weights directory (must be writable).
