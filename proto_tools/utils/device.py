@@ -16,7 +16,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, TypeGuard, get_args
 
@@ -39,6 +39,30 @@ def _run_nvidia_smi_query(*args: str) -> str | None:
 
 # Accelerator kinds, in the order a "gpu" request tries them and visible_gpus lists them.
 ACCELERATOR_KINDS: tuple[str, ...] = ("cuda", "mps")
+
+
+def unknown_accelerator_kinds(kinds: Iterable[str | None]) -> tuple[str, ...]:
+    """Return the names in ``kinds`` that are not in :data:`ACCELERATOR_KINDS`.
+
+    ``None`` means "any kind" and is never reported. Names keep the caller's order with
+    duplicates collapsed, so a message built from the result lists each bad name once.
+
+    Callers that gate on an accelerator kind use this to reject a misspelling where it is
+    cheap to check, rather than inside a device probe they may skip. Test suites in this
+    repo and in downstream repos validate ``uses_gpu(kind=...)`` markers through it.
+
+    Args:
+        kinds (Iterable[str | None]): Candidate accelerator kind names.
+
+    Returns:
+        tuple[str, ...]: The unrecognized names, in order, without duplicates.
+
+    Examples:
+        >>> unknown_accelerator_kinds(["cuda", None, "cude", "cude"])  # ('cude',)
+        ('cude',)
+    """
+    return tuple(dict.fromkeys(kind for kind in kinds if kind is not None and kind not in ACCELERATOR_KINDS))
+
 
 # Comma-separated accelerator kinds that this process and its workers treat as absent, e.g. "mps".
 HIDDEN_ACCELERATORS_ENV_VAR = "PROTO_HIDDEN_ACCELERATORS"

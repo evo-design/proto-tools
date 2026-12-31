@@ -86,7 +86,9 @@ A `uses_gpu` test runs on whichever GPU kind is available (`cuda` or `mps`), so 
 `device="gpu"`. Never leave `device` unset: on a Mac it falls back to CPU and runs the full model
 there. Tests tied to a specific kind (DeviceManager, multi-GPU, `CUDA_VISIBLE_DEVICES`, pinning, or
 `run_in_env` calls) pin it via `uses_gpu(n, kind="cuda")`. `test_uses_gpu_device_kinds.py` rejects
-explicit `cuda` device arguments in tests without a pinned `kind`. `--skip-ci` hides all GPU kinds.
+explicit `cuda` device arguments in tests without a pinned `kind`, and rejects a `kind=` that is
+not in `ACCELERATOR_KINDS` — a misspelling would otherwise drop the test out of those same
+checks instead of failing. `--skip-ci` hides all GPU kinds.
 
 Unpinned `uses_gpu` tests auto-skip when setup or execution raises a backend refusal (via
 `find_backend_error`) indicating only that the required device kinds aren't visible here (e.g. a
