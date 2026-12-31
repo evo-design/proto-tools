@@ -9,6 +9,9 @@ A ``uses_gpu`` test without a ``kind`` runs on a Mac with only mps visible, so i
 
 ``run_in_env`` resolves ``gpu`` among cuda only, so a test that reaches it on a GPU, directly or
 through a helper in a ``tests/**/_*.py`` module, pins ``kind="cuda"`` too.
+
+Also rejects a ``kind=`` that is not an accelerator kind, since the checks here read the mark
+and a misspelled kind silently excludes the test from them.
 """
 
 from __future__ import annotations
@@ -108,6 +111,42 @@ def _any_kind_gpu_tests() -> list[tuple[Path, ast.FunctionDef]]:
             and (_uses_gpu_kind(node.decorator_list) or module_kind) == "any"
         ]
     return found
+
+
+def _pinned_kinds() -> list[tuple[Path, int, str]]:
+    """Return every constant ``kind=`` pinned on a ``uses_gpu`` mark, with its path and line."""
+    found = []
+    for path in sorted(_TESTS_ROOT.rglob("test_*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(node, ast.Call):
+                continue
+            target = node.func
+            if not (isinstance(target, ast.Attribute) and target.attr == "uses_gpu"):
+                continue
+            kind = next((k.value for k in node.keywords if k.arg == "kind"), None)
+            if isinstance(kind, ast.Constant) and isinstance(kind.value, str):
+                found.append((path.relative_to(_TESTS_ROOT), kind.lineno, kind.value))
+    return found
+
+
+def test_pinned_uses_gpu_kinds_are_real_accelerator_kinds() -> None:
+    """Every pinned ``kind=`` names an accelerator kind this repo knows about.
+
+    A typo does not merely go unnoticed. ``_uses_gpu_kind`` returns the misspelling, which is
+    neither ``"any"`` nor a real kind, so the test drops out of ``_any_kind_gpu_tests`` and
+    escapes both guards below. The conftest raises on a bad kind too, but only over the items
+    a run collects; this check covers the whole suite from any run, including CI's.
+    """
+    from proto_tools.utils.device import ACCELERATOR_KINDS, unknown_accelerator_kinds
+
+    offenders = [
+        f"{path}:{line}: {kind!r}" for path, line, kind in _pinned_kinds() if unknown_accelerator_kinds([kind])
+    ]
+    assert not offenders, (
+        f"These uses_gpu(kind=...) marks name something that is not in ACCELERATOR_KINDS "
+        f"{ACCELERATOR_KINDS}. A test marked this way is silently excluded from the kind checks "
+        f"in this file:\n  " + "\n  ".join(offenders)
+    )
 
 
 @pytest.mark.parametrize(

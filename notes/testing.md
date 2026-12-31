@@ -86,7 +86,9 @@ A `uses_gpu` test runs on whichever GPU kind is available (`cuda` or `mps`), so 
 `device="gpu"`. Never leave `device` unset: on a Mac it falls back to CPU and runs the full model
 there. Tests tied to a specific kind (DeviceManager, multi-GPU, `CUDA_VISIBLE_DEVICES`, pinning, or
 `run_in_env` calls) pin it via `uses_gpu(n, kind="cuda")`. `test_uses_gpu_device_kinds.py` rejects
-explicit `cuda` device arguments in tests without a pinned `kind`. `--skip-ci` hides all GPU kinds.
+explicit `cuda` device arguments in tests without a pinned `kind`, and rejects a `kind=` that is
+not in `ACCELERATOR_KINDS` — a misspelling would otherwise drop the test out of those same
+checks instead of failing. `--skip-ci` hides all GPU kinds.
 
 Unpinned `uses_gpu` tests auto-skip when setup or execution raises a backend refusal (via
 `find_backend_error`) indicating only that the required device kinds aren't visible here (e.g. a
@@ -133,14 +135,16 @@ backend if compatible, else `reference`), running each test once.
 | Option | What runs |
 |---|---|
 | `--backend NAME` (aliases accepted) | `uses_env` (including `uses_gpu`) tests for tools implementing `NAME`, plus tests marked `pins_backend(..., NAME, ...)`, running once on `NAME`. Toolkit-only tests run if any tool in that toolkit implements `NAME`. Non-env unit tests are deselected. |
-| `--backend all` | Same selection, but unmarked env tests expand into one parametrized copy per supported backend (`test_x[reference]`, `test_x[a-mock_metal]`). Filter copies with `-k` (not full node IDs, which pytest checks before expansion); pytest's initial "N selected" count also excludes expanded copies. `pins_backend` tests run once. |
+| `--backend all` | Names every backend rather than narrowing to one, so it does not narrow selection either: non-env tests are kept and run once, as without `--backend`. Unmarked env tests expand into one parametrized copy per supported backend (`test_x[reference]`, `test_x[a-mock_metal]`). Filter copies with `-k` (not full node IDs, which pytest checks before expansion); pytest's initial "N selected" count also excludes expanded copies. `pins_backend` tests run once. |
 
 Tests belonging to neither a tool nor a toolkit default to `reference`. Selected tests run with
 `PROTO_BACKEND=<backend>` and `PROTO_BACKEND_STRICT=1`, so unset backends target that backend and
 refusals raise instead of falling back (hardware refusals skip; setting refusals fail). Toolkit-only
 tests skip when the tool lacks the backend, while nested calls to other toolkits (such as MSA
 searches) resolve normally. Warm workers are grouped per backend so copies run back to back.
-`--backend` cannot be combined with `--use-modal` since remote dispatch ignores `PROTO_BACKEND`.
+`--backend` combines with `--use-modal`, reaching the container through `PROTO_BACKEND`. A benchmark
+run there without `--backend` runs each benchmark once, on whichever backend the deployment resolves,
+so refreshing a deployment's benchmarks on every backend it serves needs `--backend all`.
 
 ```bash
 pytest --toolkit boltz2 --with-slow --with-ext --backend colabfold   # boltz2's colabfold tests, on colabfold

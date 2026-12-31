@@ -134,10 +134,30 @@ def _gpu_available() -> bool:
     return any(_visible_gpus(kind)[0] for kind in ACCELERATOR_KINDS)
 
 
+def _validate_uses_gpu_kinds(items: list[pytest.Item]) -> None:
+    """Reject a misspelled ``uses_gpu(kind=...)`` on any collected test.
+
+    Kept out of :func:`_gpu_shortfall` on purpose. That function only runs when a GPU test
+    could execute here, so a check living inside it is skipped under ``--cpu-only`` — the mode
+    CI runs in. A typo would then pass CI and fail much later on a GPU host, where a
+    ``UsageError`` interrupts collection and takes the whole run down.
+    """
+    from proto_tools.utils.device import ACCELERATOR_KINDS, unknown_accelerator_kinds
+
+    for item in items:
+        for marker in item.iter_markers("uses_gpu"):
+            if unknown := unknown_accelerator_kinds([marker.kwargs.get("kind")]):
+                raise pytest.UsageError(
+                    f"{item.nodeid}: uses_gpu(kind=...) must be one of {ACCELERATOR_KINDS}, not {unknown}"
+                )
+
+
 def _gpu_shortfall(item: pytest.Item) -> str | None:
     """Return why this machine cannot run a ``uses_gpu`` test, or None.
 
     ``uses_gpu(n)`` (or ``kind=None``) needs ``n`` visible GPUs of one kind, and ``uses_gpu(n, kind="cuda")`` of that kind.
+
+    Assumes every ``kind=`` has already been validated by :func:`_validate_uses_gpu_kinds`.
     """
     from proto_tools.utils.device import ACCELERATOR_KINDS
 
@@ -145,10 +165,6 @@ def _gpu_shortfall(item: pytest.Item) -> str | None:
         required = marker.args[0] if marker.args else 1
         kind = marker.kwargs.get("kind")
         kinds = (kind,) if kind else ACCELERATOR_KINDS
-        if unknown := set(kinds) - set(ACCELERATOR_KINDS):
-            raise pytest.UsageError(
-                f"{item.nodeid}: uses_gpu(kind=...) must be one of {ACCELERATOR_KINDS}, not {unknown}"
-            )
         found = {kind: _visible_gpus(kind) for kind in kinds}
         if all(count < required for count, _ in found.values()):
             reasons = "; ".join(f"{kind}: {reason}" for kind, (_, reason) in found.items())
@@ -1636,6 +1652,9 @@ def _skip_without_credentials(items) -> None:
 
 def pytest_collection_modifyitems(config, items):
     """Modify test collection based on command line options and auto-mark tests."""
+    # Before any early return or gate: a bad kind= is a mistake in the suite, not a property of
+    # this machine, so it is reported in every run rather than only where GPU tests can execute.
+    _validate_uses_gpu_kinds(items)
     _skip_without_credentials(items)
     # --env-report: keep only env-report smoke tests, deselect everything else
     if config.getoption("--env-report"):

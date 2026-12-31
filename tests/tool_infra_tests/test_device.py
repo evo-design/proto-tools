@@ -562,6 +562,13 @@ def test_unknown_accelerator_probe_is_rejected():
         device.accelerator_probe("tpu")
 
 
+def test_unknown_accelerator_kinds_reports_bad_names_once_in_order():
+    """``None`` is "any kind" and passes; unknown names come back deduplicated, in order."""
+    assert device.unknown_accelerator_kinds([*device.ACCELERATOR_KINDS, None]) == ()
+    assert device.unknown_accelerator_kinds([]) == ()
+    assert device.unknown_accelerator_kinds(["cude", "cuda", "tpu", "cude"]) == ("cude", "tpu")
+
+
 def test_functional_paths_never_read_display_helpers(monkeypatch):
     """Resolution, visibility and memory use never call a display helper."""
     from proto_tools.utils.device_manager import DeviceManager
