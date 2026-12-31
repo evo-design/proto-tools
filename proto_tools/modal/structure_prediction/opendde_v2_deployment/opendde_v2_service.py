@@ -14,7 +14,14 @@ from proto_tools.modal.base_images import GPU_BASE, with_proto_tools
 from proto_tools.modal.gpu_profiles import GPU_DEFAULT
 from proto_tools.modal.manifest import SERVICE_MODAL_TIMEOUTS
 from proto_tools.modal.registry import register_tools
-from proto_tools.modal.utils import RUNTIME_ENV, ensure_gpu_ready, env_for, run_tool_call
+from proto_tools.modal.utils import (
+    RUNTIME_ENV,
+    container_backends,
+    ensure_gpu_ready,
+    env_for,
+    persist_backends,
+    run_tool_call,
+)
 
 
 def _warmup() -> None:
@@ -22,6 +29,9 @@ def _warmup() -> None:
 
     ``use_msa=False`` so the build stages weights rather than also searching the ColabFold server,
     which is slow, external, and unrelated to whether the image is sound. Matches chai1 and protenix.
+
+    Warms every backend this container can run, so each backend's environment is baked
+    into the image instead of being built inside a request.
     """
     from proto_tools.tools.structure_prediction.opendde_v2.opendde_v2_prediction import (
         OpenDDEV2Config,
@@ -29,7 +39,8 @@ def _warmup() -> None:
         run_opendde_v2_prediction,
     )
 
-    run_opendde_v2_prediction(example_input(), OpenDDEV2Config(use_msa=False))
+    for backend in container_backends("OpenDDEV2Service", "opendde_v2"):
+        run_opendde_v2_prediction(example_input(), OpenDDEV2Config(use_msa=False, backend=backend))
 
 
 image = (
@@ -61,17 +72,14 @@ class OpenDDEV2Service:
 
     @modal.enter()
     def setup(self) -> None:
-        """Start a persistent worker so the model stays loaded across requests."""
+        """Start one persistent worker per backend, so the models stay loaded across requests."""
         ensure_gpu_ready("opendde_v2")
-        from proto_tools.utils.tool_instance import ToolInstance
-
-        self._persist_ctx = ToolInstance.persist_tool("opendde_v2")
-        self.instance = self._persist_ctx.__enter__()
+        self._persist_ctx = persist_backends("OpenDDEV2Service", "opendde_v2")
 
     @modal.exit()
     def teardown(self) -> None:
-        """Close the persistent worker context manager on container shutdown."""
-        self._persist_ctx.__exit__(None, None, None)
+        """Shut the persistent workers down on container shutdown."""
+        self._persist_ctx.close()
 
     @modal.method()
     def predict(self, input_dict: dict[str, Any], config_dict: dict[str, Any]) -> dict[str, Any]:
@@ -90,6 +98,4 @@ class OpenDDEV2Service:
             run_opendde_v2_prediction,
         )
 
-        return run_tool_call(
-            run_opendde_v2_prediction, OpenDDEV2Input, OpenDDEV2Config, input_dict, config_dict, instance=self.instance
-        )
+        return run_tool_call(run_opendde_v2_prediction, OpenDDEV2Input, OpenDDEV2Config, input_dict, config_dict)

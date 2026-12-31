@@ -19,7 +19,9 @@ their toolkits. One whose tools cannot, but whose toolkit can (an env check thro
   ``pins_backend`` test runs once.
 - Benchmark mode (``--benchmark``, ``--benchmark-report``, ``--benchmark-app``) runs every backend
   by default, as ``--backend all`` does, but keeps the benchmarks that run no tool env, once each.
-  ``--backend NAME`` narrows it as usual. Under ``--use-modal`` it runs each once, on the deployment.
+  ``--backend NAME`` narrows it as usual. Under ``--use-modal`` it runs each once, on the deployment:
+  without ``--backend`` on whichever backend the deployment resolves, with it on that backend, which
+  reaches the container through ``PROTO_BACKEND``.
 
 A guard, installed for each kept test, checks the calls it makes:
 
@@ -83,14 +85,11 @@ def requested_backend(config: pytest.Config) -> str | None:
     """Return the canonical backend ``--backend`` names, ``"all"``, or None without it.
 
     Raises:
-        pytest.UsageError: If it names no registered backend, or comes with ``--use-modal``, whose
-            remote calls ignore ``PROTO_BACKEND``.
+        pytest.UsageError: If it names no registered backend.
     """
     value = config.getoption("--backend")
     if value is None:
         return None
-    if config.getoption("--use-modal"):
-        raise pytest.UsageError("--backend cannot be combined with --use-modal: remote calls ignore PROTO_BACKEND")
     if value.strip() == ALL:
         return ALL
     return _registered(value, "--backend")

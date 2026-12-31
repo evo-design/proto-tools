@@ -23,8 +23,9 @@ from tests.conftest import (
 _DIR = _deployment_dir_for_tool("spliceai-predict")
 
 
-def _result(tool_key: str, toolkit: str, duration: float = 1.0) -> BenchmarkResult:
+def _result(tool_key: str, toolkit: str, duration: float = 1.0, backend: str = "reference") -> BenchmarkResult:
     return BenchmarkResult(
+        backend=backend,
         tool_key=tool_key,
         toolkit=toolkit,
         test_nodeid=f"tests/test_{toolkit}.py::test_{tool_key.replace('-', '_')}_benchmark",
@@ -68,8 +69,8 @@ def test_merge_preserves_a_sibling_that_did_not_run() -> None:
     first = _merge_benchmark_readme("", [_result("spliceai-predict", "spliceai", 10.0)], _DIR)
     both = _merge_benchmark_readme(first, [_result("spliceai-score", "spliceai", 20.0)], _DIR)
 
-    assert "## `spliceai-predict`" in both
-    assert "## `spliceai-score`" in both
+    assert "## `spliceai-predict` (`reference`)" in both
+    assert "## `spliceai-score` (`reference`)" in both
     assert "10.00s" in both, "the untouched sibling keeps its original timing"
 
 
@@ -78,7 +79,7 @@ def test_merge_replaces_rather_than_appends_a_rerun_tool() -> None:
     first = _merge_benchmark_readme("", [_result("spliceai-predict", "spliceai", 10.0)], _DIR)
     again = _merge_benchmark_readme(first, [_result("spliceai-predict", "spliceai", 99.0)], _DIR)
 
-    assert again.count("## `spliceai-predict`") == 1
+    assert again.count("## `spliceai-predict` (`reference`)") == 1
     assert "99.00s" in again
     assert "10.00s" not in again
 
@@ -116,7 +117,36 @@ def test_split_round_trips_a_generated_readme() -> None:
         "", [_result("spliceai-predict", "spliceai"), _result("spliceai-score", "spliceai")], _DIR
     )
     _, sections = _split_readme_sections(text)
-    assert set(sections) == {"spliceai-predict", "spliceai-score"}
+    assert set(sections) == {("spliceai-predict", "reference"), ("spliceai-score", "reference")}
+
+
+def test_merge_preserves_a_backend_that_did_not_run() -> None:
+    """A deployment serves several backends, and re-running one must not erase another's numbers.
+
+    Benchmarking a tool backend by backend is the normal way of filling the report, so collapsing
+    them onto one section per tool would mean only the last backend run ever survived.
+    """
+    first = _merge_benchmark_readme("", [_result("spliceai-predict", "spliceai", 10.0)], _DIR)
+    both = _merge_benchmark_readme(first, [_result("spliceai-predict", "spliceai", 20.0, "mock-metal")], _DIR)
+
+    assert "## `spliceai-predict` (`reference`)" in both
+    assert "## `spliceai-predict` (`mock-metal`)" in both
+    assert "10.00s" in both, "the backend that did not run keeps its original timing"
+
+
+def test_a_report_written_before_backends_reads_as_reference() -> None:
+    """An existing section predates per-backend reports; it measured reference and is kept as one.
+
+    Treating it as a separate section would leave two headings for the same measurement, with the
+    legacy one never updated again.
+    """
+    legacy = _merge_benchmark_readme("", [_result("spliceai-score", "spliceai", 10.0)], _DIR)
+    legacy = legacy.replace("## `spliceai-score` (`reference`)", "## `spliceai-score`")
+
+    merged = _merge_benchmark_readme(legacy, [_result("spliceai-predict", "spliceai")], _DIR)
+    assert merged.count("## `spliceai-score`") == 1
+    assert "## `spliceai-score` (`reference`)" in merged
+    assert "10.00s" in merged, "migrating the heading must not lose the numbers under it"
 
 
 @pytest.mark.parametrize("pattern", ["**/modal/*/*_deployment/README.md"])

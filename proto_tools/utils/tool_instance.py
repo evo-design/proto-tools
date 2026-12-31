@@ -2752,6 +2752,27 @@ class ToolInstance:
         return [name for name in backend_names() if name in names | {REFERENCE}]
 
     @classmethod
+    def runnable_backends(cls, toolkit: str, device: str) -> list[str]:
+        """Return the backends of ``toolkit`` a host with ``device`` can run, ``reference`` first.
+
+        ``reference`` is always included: every toolkit has one, whether or not its tools declare
+        a device table. Any other backend is included only when it lists ``device``'s kind, so a
+        CUDA host never starts an ``mps``-only worker.
+
+        Args:
+            toolkit (str): Toolkit directory name.
+            device (str): A concrete device, such as ``"cuda"`` or ``"cpu"``. ``"gpu"`` is not
+                resolved here and matches no backend.
+
+        Returns:
+            list[str]: Backend names in ``backend_names()`` order.
+        """
+        kind = parse_device_string(device).kind
+        tables = cls._toolkit_device_tables(cls._normalize_toolkit(toolkit))
+        named = {REFERENCE} | {backend for table in tables for backend, kinds in table.items() if kind in kinds}
+        return [name for name in backend_names() if name in named]
+
+    @classmethod
     def _device_kinds(cls, toolkit: str, backend: str) -> tuple[str, ...]:
         """Return accelerator kinds supported by ``backend`` in ``toolkit``, in ``ACCELERATOR_KINDS`` order.
 

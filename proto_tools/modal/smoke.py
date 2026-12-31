@@ -17,8 +17,37 @@ def _tool_keys_for_service(service_class: str) -> dict[str, str]:
     return {key: method for key, (cls_name, method) in get_registry().items() if cls_name == service_class}
 
 
-def run_tool(service_class: str, tool_key: str, method_name: str) -> tuple[bool, str]:
-    """Run one tool's example input against its deployed service.
+def backends_for_tool(service_class: str, tool_key: str) -> list[str]:
+    """Return the backends of ``tool_key`` the service's container can run, ``reference`` first.
+
+    Keyed on the tool rather than its toolkit, because a toolkit can implement a backend for some
+    of its tools and not others, and a smoke run should only ask for what the tool declares.
+
+    Args:
+        service_class (str): Service class name, as the deployment manifest names it.
+        tool_key (str): Registry key of the tool.
+
+    Returns:
+        list[str]: Backend names to smoke this tool on.
+    """
+    from proto_tools.backends import REFERENCE, backend_names
+    from proto_tools.tools import ToolRegistry
+
+    device = physical_device_for_service(service_class)
+    table = getattr(ToolRegistry.get(tool_key).config_model, "supported_backend_devices", {})
+    runnable = {REFERENCE} | {name for name, kinds in table.items() if device in kinds}
+    return [name for name in backend_names() if name in runnable]
+
+
+def run_tool(service_class: str, tool_key: str, method_name: str, backend: str) -> tuple[bool, str]:
+    """Run one tool's example input against its deployed service, on one backend.
+
+    Args:
+        service_class (str): Service class name, as the deployment manifest names it.
+        tool_key (str): Registry key of the tool.
+        method_name (str): Service method serving ``tool_key``.
+        backend (str): Backend to run on. The deployment holds a warm worker for each backend
+            :func:`backends_for_tool` reports, so this never builds an environment in-request.
 
     Returns:
         tuple[bool, str]: ``(passed, detail)``. ``detail`` is a short status
@@ -38,6 +67,7 @@ def run_tool(service_class: str, tool_key: str, method_name: str) -> tuple[bool,
     # and keep the smoke test from paying for a full design run.
     config = config_model.minimal()
     config.device = physical_device_for_service(service_class)
+    config.backend = backend
 
     # Resolve the deployed method and time the example call.
     app_name = get_app_name_for_service(service_class)
@@ -59,7 +89,7 @@ def run_tool(service_class: str, tool_key: str, method_name: str) -> tuple[bool,
 
 
 def smoke_app(app_name: str) -> tuple[int, int]:
-    """Run every tool registered to ``app_name``. Returns ``(passed, failed)``."""
+    """Run every tool registered to ``app_name``, on every backend it serves. Returns ``(passed, failed)``."""
     passed = failed = 0
     for service_class in APP_BUCKETS[app_name]:
         tools = _tool_keys_for_service(service_class)
@@ -67,17 +97,19 @@ def smoke_app(app_name: str) -> tuple[int, int]:
             print(f"  ⚠️  {service_class}: no registered tools (license-gated or unregistered)")
             continue
         for tool_key, method_name in sorted(tools.items()):
-            try:
-                ok, detail = run_tool(service_class, tool_key, method_name)
-            except Exception:
-                print(f"  ❌ {tool_key}")
-                traceback.print_exc()
-                failed += 1
-                continue
-            if ok:
-                print(f"  ✅ {tool_key} ({detail})")
-                passed += 1
-            else:
-                print(f"  ❌ {tool_key} — {detail}")
-                failed += 1
+            for backend in backends_for_tool(service_class, tool_key):
+                label = f"{tool_key} [{backend}]"
+                try:
+                    ok, detail = run_tool(service_class, tool_key, method_name, backend)
+                except Exception:
+                    print(f"  ❌ {label}")
+                    traceback.print_exc()
+                    failed += 1
+                    continue
+                if ok:
+                    print(f"  ✅ {label} ({detail})")
+                    passed += 1
+                else:
+                    print(f"  ❌ {label} — {detail}")
+                    failed += 1
     return passed, failed

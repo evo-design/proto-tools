@@ -1,4 +1,4 @@
-"""Mol-1 prediction service using a persistent standalone worker."""
+"""Mol-1 prediction service using a persistent standalone worker per backend."""
 
 from typing import Any
 
@@ -9,18 +9,30 @@ from proto_tools.modal.base_images import GPU_BASE, with_proto_tools
 from proto_tools.modal.gpu_profiles import GPU_DEFAULT
 from proto_tools.modal.manifest import SERVICE_MODAL_TIMEOUTS
 from proto_tools.modal.registry import register_tools
-from proto_tools.modal.utils import RUNTIME_ENV, ensure_gpu_ready, env_for, run_tool_call
+from proto_tools.modal.utils import (
+    RUNTIME_ENV,
+    container_backends,
+    ensure_gpu_ready,
+    env_for,
+    persist_backends,
+    run_tool_call,
+)
 
 
 def _warmup() -> None:
-    """Build the environment and warm the default checkpoint without an MSA search."""
+    """Build the environment and warm the default checkpoint without an MSA search.
+
+    Warms every backend this container can run, so each backend's environment is baked
+    into the image instead of being built inside a request.
+    """
     from proto_tools.tools.structure_prediction.mol1.mol1_prediction import (
         Mol1Config,
         example_input,
         run_mol1_prediction,
     )
 
-    run_mol1_prediction(example_input(), Mol1Config(use_msa=False))
+    for backend in container_backends("Mol1Service", "mol1"):
+        run_mol1_prediction(example_input(), Mol1Config(use_msa=False, backend=backend))
 
 
 image = (
@@ -47,16 +59,13 @@ app = get_app_for_service("Mol1Service")
 )
 @register_tools({"mol1-prediction": "predict"})
 class Mol1Service:
-    """Serve Mol-1 predictions from one persistent worker per container."""
+    """Serve Mol-1 predictions from one persistent worker per backend, per container."""
 
     @modal.enter()
     def setup(self) -> None:
-        """Start the standalone worker."""
+        """Start one persistent worker per backend, so the models stay loaded across requests."""
         ensure_gpu_ready("mol1")
-        from proto_tools.utils.tool_instance import ToolInstance
-
-        self._persist_ctx = ToolInstance.persist_tool("mol1")
-        self.instance = self._persist_ctx.__enter__()
+        self._persist_ctx = persist_backends("Mol1Service", "mol1")
 
     @modal.exit()
     def teardown(self) -> None:
@@ -80,6 +89,4 @@ class Mol1Service:
             run_mol1_prediction,
         )
 
-        return run_tool_call(
-            run_mol1_prediction, Mol1Input, Mol1Config, input_dict, config_dict, instance=self.instance
-        )
+        return run_tool_call(run_mol1_prediction, Mol1Input, Mol1Config, input_dict, config_dict)

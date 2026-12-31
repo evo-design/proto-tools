@@ -47,7 +47,7 @@ import subprocess
 import sys
 import time
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -771,8 +771,8 @@ class BenchmarkReportCollector:
         return list(grouped)
 
 
-# Opens a tool's section in a deployment README. The heading carries the tool key so a merge can
-# replace one section without disturbing the others.
+# Opens a section in a benchmark README. The heading names what the section measured, so a merge
+# can replace one section without disturbing the others.
 _TOOL_SECTION_PREFIX = "## `"
 
 
@@ -799,20 +799,22 @@ def _deployment_dir_for_tool(tool_key: str) -> Path | None:
     return package_root.joinpath(*module.split(".")[1:-1])
 
 
-def _split_readme_sections(text: str) -> tuple[str, dict[str, str]]:
-    """Split a deployment README into its preamble and ``{tool_key: section}``.
+def _split_readme_sections(text: str) -> tuple[str, dict[tuple[str, ...], str]]:
+    """Split a benchmark README into its preamble and ``{heading names: section}``.
 
-    A section runs from its ``## `tool-key`` heading to the next one. Anything before the first
-    heading is preamble and is preserved untouched, so hand-written notes at the top of a README
-    survive a benchmark run.
+    A section runs from one ``## `name`` heading to the next, and its key is the backtick-quoted
+    names in that heading: ``(backend,)`` in a tool's own report, ``(tool_key, backend)`` in a
+    deployment README. Anything before the first heading is preamble and is preserved untouched,
+    so hand-written notes at the top of a README survive a benchmark run.
     """
     lines = text.splitlines(keepends=True)
     preamble: list[str] = []
-    sections: dict[str, list[str]] = {}
-    current: str | None = None
+    sections: dict[tuple[str, ...], list[str]] = {}
+    current: tuple[str, ...] | None = None
     for line in lines:
-        if line.startswith(_TOOL_SECTION_PREFIX) and line.rstrip().endswith("`"):
-            current = line.strip()[len(_TOOL_SECTION_PREFIX) : -1]
+        names = tuple(re.findall(r"`([^`]+)`", line)) if line.startswith(_TOOL_SECTION_PREFIX) else ()
+        if names:
+            current = names
             sections[current] = [line]
         elif current is None:
             preamble.append(line)
@@ -821,7 +823,7 @@ def _split_readme_sections(text: str) -> tuple[str, dict[str, str]]:
     return "".join(preamble), {k: "".join(v) for k, v in sections.items()}
 
 
-def _toolkit_readme_links(tool_keys: list[str], deployment_dir: Path) -> list[str]:
+def _toolkit_readme_links(tool_keys: Iterable[str], deployment_dir: Path) -> list[str]:
     """Return markdown links from a deployment folder to the toolkit READMEs it serves.
 
     The report says what a deployment costs, the toolkit README says what the tool does, and they
@@ -842,17 +844,26 @@ def _toolkit_readme_links(tool_keys: list[str], deployment_dir: Path) -> list[st
 
 
 def _merge_benchmark_readme(existing: str, results: list[BenchmarkResult], deployment_dir: Path) -> str:
-    """Merge fresh results into a deployment README, leaving untouched tools alone.
+    """Merge fresh results into a deployment README, leaving untouched tools and backends alone.
 
-    Sections are replaced by tool key, so re-running one tool of a multi-tool app keeps its
-    siblings' numbers, and ordered by key so the file does not churn. The header is regenerated
-    rather than preserved, so the toolkit links track the tools present.
+    Sections are replaced by ``(tool key, backend)``, so re-running one tool of a multi-tool app
+    keeps its siblings' numbers and re-running one backend keeps the others', and ordered by that
+    key so the file does not churn. A section from before deployments served more than one backend
+    is read as that tool's ``reference`` section and its heading rewritten, rather than left to
+    sit beside the new one. The header is regenerated rather than preserved, so the toolkit links
+    track the tools present.
     """
-    _, sections = _split_readme_sections(existing)
+    _, found = _split_readme_sections(existing)
+    sections = {
+        (key if len(key) > 1 else (key[0], REFERENCE)): (
+            body if len(key) > 1 else body.replace(f"## `{key[0]}`", f"## `{key[0]}` (`{REFERENCE}`)", 1)
+        )
+        for key, body in found.items()
+    }
     for result in results:
-        sections[result.tool_key] = _render_benchmark_section(result)
+        sections[result.tool_key, result.backend] = _render_benchmark_section(result)
 
-    links = _toolkit_readme_links(sorted(sections), deployment_dir)
+    links = _toolkit_readme_links((key[0] for key in sections), deployment_dir)
     header = ["# Benchmarks", ""]
     if links:
         header += ["Deployment tests for " + " · ".join(links), ""]
@@ -861,10 +872,10 @@ def _merge_benchmark_readme(existing: str, results: list[BenchmarkResult], deplo
 
 
 def _render_benchmark_section(result: BenchmarkResult) -> str:
-    """Render one tool's result as a README section, headed by its tool key."""
+    """Render one tool's result as a README section, headed by its tool key and backend."""
     body = _render_benchmark_markdown(result)
     # Demote the standalone renderer's headings one level so its H2s do not read as sibling tools.
-    body = body.replace(f"# `{result.tool_key}`", f"## `{result.tool_key}`", 1)
+    body = body.replace(f"# `{result.tool_key}`", f"## `{result.tool_key}` (`{result.backend}`)", 1)
     body = body.replace("\n## Parametrize values", "\n### Parametrize values")
     body = body.replace("\n## Error", "\n### Error")
     return body.rstrip() + "\n\n"
@@ -880,7 +891,8 @@ def _merge_tool_benchmarks(existing: str, results: list[BenchmarkResult]) -> str
     """
     from proto_tools.backends import backend_names
 
-    _, sections = _split_readme_sections(existing)
+    _, found = _split_readme_sections(existing)
+    sections = {key[0]: body for key, body in found.items()}
     for result in results:
         if result.status == "skipped" and result.backend in sections:
             continue

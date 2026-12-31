@@ -15,18 +15,30 @@ from proto_tools.modal.base_images import GPU_BASE, with_proto_tools
 from proto_tools.modal.gpu_profiles import GPU_DEFAULT
 from proto_tools.modal.manifest import SERVICE_MODAL_TIMEOUTS
 from proto_tools.modal.registry import register_tools
-from proto_tools.modal.utils import RUNTIME_ENV, ensure_gpu_ready, env_for, run_tool_call
+from proto_tools.modal.utils import (
+    RUNTIME_ENV,
+    container_backends,
+    ensure_gpu_ready,
+    env_for,
+    persist_backends,
+    run_tool_call,
+)
 
 
 def _warmup() -> None:
-    """Deploy-time: warm the default ``esmfold2-fast`` checkpoint."""
+    """Deploy-time: warm the default ``esmfold2-fast`` checkpoint.
+
+    Warms every backend this container can run, so each backend's environment is baked
+    into the image instead of being built inside a request.
+    """
     from proto_tools.tools.structure_prediction.esmfold2 import ESMFold2Config
     from proto_tools.tools.structure_prediction.esmfold2.esmfold2 import (
         example_input,
         run_esmfold2,
     )
 
-    run_esmfold2(example_input(), ESMFold2Config())
+    for backend in container_backends("ESMFold2Service", "esmfold2"):
+        run_esmfold2(example_input(), ESMFold2Config(backend=backend))
 
 
 image = (
@@ -66,17 +78,14 @@ class ESMFold2Service:
 
     @modal.enter()
     def setup(self) -> None:
-        """Start a persistent worker so the model stays loaded across requests."""
+        """Start one persistent worker per backend, so the models stay loaded across requests."""
         ensure_gpu_ready("esmfold2")
-        from proto_tools.utils.tool_instance import ToolInstance
-
-        self._persist_ctx = ToolInstance.persist_tool("esmfold2")
-        self.instance = self._persist_ctx.__enter__()
+        self._persist_ctx = persist_backends("ESMFold2Service", "esmfold2")
 
     @modal.exit()
     def teardown(self) -> None:
-        """Close the persistent worker context manager on container shutdown."""
-        self._persist_ctx.__exit__(None, None, None)
+        """Shut the persistent workers down on container shutdown."""
+        self._persist_ctx.close()
 
     @modal.method()
     def predict(self, input_dict: dict[str, Any], config_dict: dict[str, Any]) -> dict[str, Any]:
@@ -95,9 +104,7 @@ class ESMFold2Service:
         )
         from proto_tools.tools.structure_prediction.esmfold2.esmfold2 import run_esmfold2
 
-        return run_tool_call(
-            run_esmfold2, ESMFold2Input, ESMFold2Config, input_dict, config_dict, instance=self.instance
-        )
+        return run_tool_call(run_esmfold2, ESMFold2Input, ESMFold2Config, input_dict, config_dict)
 
     @modal.method()
     def inversion_gradient(self, input_dict: dict[str, Any], config_dict: dict[str, Any]) -> dict[str, Any]:
@@ -122,7 +129,6 @@ class ESMFold2Service:
             ESMFold2InversionGradientConfig,
             input_dict,
             config_dict,
-            instance=self.instance,
         )
 
     @modal.method()
@@ -148,5 +154,4 @@ class ESMFold2Service:
             ESMFold2BinderGradientConfig,
             input_dict,
             config_dict,
-            instance=self.instance,
         )
