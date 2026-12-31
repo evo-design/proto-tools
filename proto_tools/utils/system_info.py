@@ -11,6 +11,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from proto_tools.utils.git import git_branch, git_commit, git_dirty
+
 logger = logging.getLogger(__name__)
 
 
@@ -669,20 +671,16 @@ def get_platform_id(
     return "_".join(parts)
 
 
+def _proto_tools_checkout() -> Path:
+    """The proto_tools checkout these helpers report on, which is this package's own tree."""
+    return Path(__file__).parent.parent.parent
+
+
 def _get_git_commit_short(length: int = 7) -> str | None:
     """Get short git commit hash of HEAD, or package version as fallback."""
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", f"--short={length}", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            cwd=Path(__file__).parent.parent.parent,
-        )
-        if result.returncode == 0:
-            return result.stdout.strip()
-    except Exception:  # noqa: S110 -- best-effort git version detection
-        pass
+    commit = git_commit(_proto_tools_checkout(), length=length)
+    if commit is not None:
+        return commit
     # Not in a git repo (e.g., non-editable pip install); use package version
     try:
         from proto_tools import __version__
@@ -699,12 +697,12 @@ def get_git_info() -> dict[str, Any]:
         dict[str, Any]: commit (12-char short hash), branch name, dirty status,
             and package version (always present as fallback).
     """
-    repo_root = Path(__file__).parent.parent.parent
+    repo_root = _proto_tools_checkout()
 
     info: dict[str, Any] = {
-        "commit": None,
-        "branch": None,
-        "dirty": False,
+        "commit": git_commit(repo_root, length=12),
+        "branch": git_branch(repo_root),
+        "dirty": git_dirty(repo_root, untracked=True),
         "version": None,
     }
 
@@ -715,43 +713,6 @@ def get_git_info() -> dict[str, Any]:
         info["version"] = __version__
     except ImportError:
         pass
-
-    try:
-        # Get commit hash (12 chars)
-        result = subprocess.run(
-            ["git", "rev-parse", "--short=12", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            cwd=repo_root,
-        )
-        if result.returncode == 0:
-            info["commit"] = result.stdout.strip()
-
-        # Get branch name
-        result = subprocess.run(
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            cwd=repo_root,
-        )
-        if result.returncode == 0:
-            info["branch"] = result.stdout.strip()
-
-        # Check if dirty (staged or unstaged changes)
-        result = subprocess.run(
-            ["git", "status", "--porcelain"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            cwd=repo_root,
-        )
-        if result.returncode == 0:
-            info["dirty"] = bool(result.stdout.strip())
-
-    except Exception as e:
-        logger.debug(f"Failed to get git info: {e}")
 
     return info
 

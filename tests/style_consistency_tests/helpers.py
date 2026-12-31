@@ -356,8 +356,8 @@ _ALL_SECTION_NAMES = _NAMED_SECTIONS | _TYPED_SECTIONS | _RAISES_SECTIONS
 # Matches a section header like "    Args:" or "    Returns:"
 _SECTION_HEADER_RE = re.compile(r"^(\s*)(" + "|".join(_ALL_SECTION_NAMES) + r")\s*:\s*$")
 
-# Named entry: "name (type): desc" or "name: desc"
-_NAMED_ENTRY_RE = re.compile(r"^\w[\w\d_]*\s*(?:\(.*?\))?\s*:")
+# Named entry: "name (type): desc" or "name: desc", including varargs ("*args", "**kwargs")
+_NAMED_ENTRY_RE = re.compile(r"^\*{0,2}\w[\w\d_]*\s*(?:\(.*?\))?\s*:")
 
 # Typed entry (Returns/Yields): a type expression followed by ": desc"
 # Type can include brackets, pipes, commas, dots, spaces within brackets
