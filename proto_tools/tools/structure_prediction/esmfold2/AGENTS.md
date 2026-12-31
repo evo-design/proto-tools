@@ -15,6 +15,7 @@ These apply to every ESMFold2 tool in this toolkit (`esmfold2-prediction`, `esmf
 - **Seeded, but deliberately stochastic.** The seed scopes checkpoint loading, dropout and the pseudo-perplexity mask draws; the reference recipe keeps language-model dropout active, so repeated calls are close rather than bit-identical.
 - **Folding only.** This toolkit provides ESMFold2's structure prediction and its differentiable objectives; the broader ESM family's language-model, generation, and embedding capabilities are provided by the sibling ESM3 and ESM C toolkits.
 
+<!-- docs:ignore start -->
 ### Provenance
 
 The inversion structure objectives are reimplemented from the MIT-licensed ESMFold2

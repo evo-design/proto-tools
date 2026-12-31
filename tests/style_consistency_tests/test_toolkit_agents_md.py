@@ -119,3 +119,25 @@ def test_gated_weights_noted_in_toolkit_notes(toolkit_dir: Path) -> None:
         f"{toolkit_dir.name} declares weights.access='{_weights_access(toolkit_dir)}' but its AGENTS.md "
         f"'## Toolkit Notes' does not mention the gating"
     )
+
+
+@pytest.mark.parametrize("toolkit_dir", _TOOLKITS, ids=_IDS)
+def test_docs_ignore_markers_are_balanced(toolkit_dir: Path) -> None:
+    """Every ``docs:ignore`` region in a published Markdown file opens and closes, in that order.
+
+    The docs site strips these regions and treats an unmatched marker as a build failure, so a
+    stray one takes the whole site build down rather than that one page. Moving a section between
+    ``README.md`` and ``AGENTS.md`` is the way they come apart: the text travels and a marker is
+    left behind, which neither file renders visibly because the markers are HTML comments.
+    """
+    for name in ("README.md", "AGENTS.md"):
+        path = toolkit_dir / name
+        if not path.exists():
+            continue
+        markers = re.findall(r"<!--\s*docs:ignore\s+(start|end)\s*-->", path.read_text())
+        depth = 0
+        for marker in markers:
+            depth += 1 if marker == "start" else -1
+            assert depth >= 0, f"{toolkit_dir.name}/{name} has a 'docs:ignore end' with no matching start"
+            assert depth <= 1, f"{toolkit_dir.name}/{name} nests 'docs:ignore start' markers"
+        assert depth == 0, f"{toolkit_dir.name}/{name} has a 'docs:ignore start' with no matching end"
