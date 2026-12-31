@@ -176,8 +176,12 @@ def test_binder_tool_rejects_a_chain_selection_that_is_not_the_binder() -> None:
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend("reference")
 def test_objective_numerics_run_in_env() -> None:
     """Bin grids, per-chain isolation, gradients and the iPTM proxy, checked against real torch.
+
+    Pinned to the reference backend: ``objective`` and ``inference`` are its own modules and the
+    gradient tools have no other backend, so the colabfold env holds neither them nor torch.
 
     ``run_in_env`` runs the plain-assert suite ``_esmfold2_objective_env_checks.py`` inside the
     built esmfold2 env; a non-zero exit surfaces here as ``RuntimeError``. The checks live there

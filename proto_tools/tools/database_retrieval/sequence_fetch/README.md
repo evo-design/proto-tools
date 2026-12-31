@@ -31,6 +31,8 @@ This tool wraps three public databases rather than a single predictive model, so
 
 ## Tools
 
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+
 ### Multi-source Sequence Fetch (`sequence-fetch`)
 
 Resolves a list of `SequenceFetchRequest` objects across NCBI Entrez, UniProt, and RCSB PDB, returning per-request fetched sequences, fetched structures, resolved identifiers, warnings, and errors, with run-level counts of successful, warning, and failed requests.
@@ -39,19 +41,13 @@ Resolves a list of `SequenceFetchRequest` objects across NCBI Entrez, UniProt, a
 
 Use this to pull mixed protein, nucleotide, and structure data for many targets in a single call. Resolve a batch of gene symbols plus organisms to reference protein sequences for analysis or design, retrieve coding DNA and transcript RNA alongside the protein for a codon-optimization workflow, or fetch a protein and its linked PDB structures together to seed structure-aware downstream steps. Partial batches are normal. Each request reports its own status, sequences, structures, and errors independently, so one unresolved target does not fail the job.
 
-#### Usage Tips
+## Hardware Compatibility
 
-- **Provide accessions whenever possible.** Put UniProt, PDB, RefSeq or GenBank accessions or NCBI Gene IDs in `accessions` (e.g. `["P04637", "1TSR"]`); each one's kind is read from its format, and a prefix such as `pdb:1234` (an all-digit PDB ID, which would otherwise read as a Gene ID) names it outright. Accessions route by kind: a genomic RefSeq accession (`NC_`, `NG_`, `NZ_`, ...) to genomic DNA, an RNA one (`NM_`, `NR_`, `XM_`, `XR_`) to the transcript and its CDS, a protein one or a GenBank protein accession to the protein, and a GenBank nucleotide accession to whichever is asked for. A request takes one accession of each kind, so a genomic and a transcript accession can go together. Genomic DNA for a gene name or Gene ID comes from the gene's own locus. Accessions route directly and are far more reliable than a name-and-organism search, which selects a single top-ranked candidate that may be ambiguous. An accession alone is enough: `target_name` and `organism` are needed only for a molecule type that has no accession to route on and falls back to a search by name.
-- **The strand in `genomic_coordinates` changes the returned sequence.** Coordinates are interpreted as 1-indexed, inclusive intervals to match biological residue selection conventions, and an explicit `+` or `-` strand controls whether the forward or reverse-complement sequence is returned. Omitting the strand can yield the wrong-orientation sequence for genes on the minus strand.
-- **A protein hit does not guarantee a structure exists.** Structure retrieval requires a linked PDB entry. A UniProt or NCBI protein match with no PDB cross-reference produces a not-found error for the `structure` type while the protein sequence still returns.
-- **`type_check_mode` defaults to `"error"`, the right setting for production.** It rejects obvious molecule-type mismatches early, such as requesting `protein` for a name that looks like a non-coding RNA (ncRNA) gene or for an `NR_` or `XR_` RefSeq transcript. `"warn"` records the mismatch and continues, and `"off"` skips the check entirely.
-- **`rna_premrna` is inferred, not curated.** It is transcribed from the genomic DNA sequence and includes introns where present, so it is annotation-dependent and not a directly curated transcript.
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">✓</td><td></td></tr>
+</table>
 
-## Toolkit Notes
-
-<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
-
-These apply to every Sequence Fetch tool in this toolkit (`sequence-fetch`).
-
-- **Requires network access.** The tool federates the live NCBI, UniProt, and RCSB PDB endpoints. It does not run offline and keeps no local copy of any database.
-- **An NCBI API key raises the rate limit for NCBI-backed requests.** Requests routed to NCBI E-utilities are limited to 3 requests per second per IP without credentials. Setting credentials raises this to 10 requests per second. A key is obtained at no cost from the Settings page of a free NCBI account (https://www.ncbi.nlm.nih.gov/account/). NCBI also asks that a contact email be set. It uses the email for abuse handling and IP-block recovery. Provide credentials either via the `ncbi_api_key` / `ncbi_email` config attributes or via the `NCBI_API_KEY` / `NCBI_EMAIL` environment variables. An explicit config value overrides the env var. The UniProt and RCSB PDB backends are keyless and have no equivalent mechanism.
+– not yet tested on this platform. ✗ incompatible with this platform.

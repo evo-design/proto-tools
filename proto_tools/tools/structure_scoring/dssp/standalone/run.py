@@ -1,6 +1,7 @@
 """DSSP standalone runner for ToolInstance venv execution."""
 
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -70,6 +71,8 @@ def _secondary_structure_percentages(pdb_content: str, chain_id: str, dssp_binar
 def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
     """Entry point for persistent-worker execution."""
     dssp_binary = _find_dssp_binary()
+    # The dssp package sets this only on conda activation, and mkdssp cannot find its residue dictionary without it
+    os.environ["LIBCIFPP_DATA_DIR"] = str(Path(sys.prefix) / "share" / "libcifpp")
     pairs = list(zip(input_dict["pdb_contents"], input_dict["chain_ids"], strict=True))
     results = []
     for pdb_content, chain_id in StatusCounter(logger, "Assigning secondary structure %d/%d", pairs):

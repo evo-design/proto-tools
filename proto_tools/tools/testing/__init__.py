@@ -49,6 +49,15 @@ from proto_tools.tools.testing.mock_jax_tool import (
     MockJAXToolOutput,
     run_mock_jax_tool,
 )
+from proto_tools.tools.testing.mock_mps_tool import (
+    MockMPSToolConfig,
+    MockMPSToolInput,
+    MockMPSToolOutput,
+    MockMPSToolPairConfig,
+    MockMPSToolResult,
+    run_mock_mps_tool,
+    run_mock_mps_tool_pair,
+)
 from proto_tools.tools.testing.mock_pytorch_multi_gpu_tool import (
     MockPyTorchMultiGPUToolConfig,
     MockPyTorchMultiGPUToolInput,
@@ -97,6 +106,13 @@ __all__ = [
     "MockJAXToolInput",
     "MockJAXToolOutput",
     "run_mock_jax_tool",
+    "MockMPSToolConfig",
+    "MockMPSToolInput",
+    "MockMPSToolOutput",
+    "MockMPSToolPairConfig",
+    "MockMPSToolResult",
+    "run_mock_mps_tool",
+    "run_mock_mps_tool_pair",
     "MockPyTorchMultiGPUToolConfig",
     "MockPyTorchMultiGPUToolInput",
     "MockPyTorchMultiGPUToolOutput",

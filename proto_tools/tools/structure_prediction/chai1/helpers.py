@@ -6,6 +6,7 @@ sequence hashing, MSA Parquet file writing, FASTA generation, and glycan-aware t
 
 import hashlib
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from proto_tools.entities.ligands import Fragment, count_heavy_atoms_for_ccd
@@ -109,34 +110,67 @@ def count_chai1_tokens(chains: list[Chain | Fragment]) -> int:
 
 
 def _glycan_string_heavy_atom_count(glycan_string: str) -> int:
-    """Sum heavy atoms across sugars in a Chai-1 glycan string.
+    """Sum heavy atoms across sugars in a Chai-1 glycan string (e.g., ``"MAN(6-1 FUC)(4-1 MAN)"``)."""
+    sugars, _bonds = glycan_sugars_and_bonds(glycan_string)
+    return sum(count_heavy_atoms_for_ccd(sugar) for sugar in sugars)
 
-    Mirrors chai-lab's parser at ``chai_lab/data/parsing/glycans.py``.
+
+@dataclass(frozen=True)
+class GlycosidicBond:
+    """Glycosidic bond connecting a parent sugar's oxygen to a child sugar's carbon.
+
+    Attributes:
+        parent (int): 0-based index of the parent sugar in the glycan.
+        child (int): 0-based index of the child sugar in the glycan.
+        parent_atom (str): Parent oxygen atom name (``O<n>``).
+        child_atom (str): Child carbon atom name (``C<n>``).
+    """
+
+    parent: int
+    child: int
+    parent_atom: str
+    child_atom: str
+
+
+def glycan_sugars_and_bonds(glycan_string: str) -> tuple[list[str], list[GlycosidicBond]]:
+    """Parse a Chai-1 glycan string into ordered sugar CCD codes and glycosidic bonds.
+
+    Mirrors ``chai_lab/data/parsing/glycans.py``: parentheses open a branch on the preceding sugar,
+    and ``s-d`` links that sugar's ``O<s>`` to the next sugar's ``C<d>``.
 
     Args:
-        glycan_string (str): Chai-1 glycan string (e.g., ``"MAN(6-1 FUC)(4-1 MAN)"``).
+        glycan_string (str): Chai-1 glycan specification (e.g., ``"MAN(6-1 FUC)(4-1 MAN)"``).
 
     Returns:
-        int: Total heavy-atom count across all sugars.
+        tuple[list[str], list[GlycosidicBond]]: Sugar CCD codes and glycosidic bonds.
 
     Raises:
-        ValueError: If the glycan string cannot be parsed.
+        ValueError: If ``glycan_string`` is malformed.
     """
-    total = 0
+    sugars: list[str] = []
+    parents: list[int] = []
+    bonds: list[GlycosidicBond] = []
+    text = glycan_string.strip()
     i = 0
-    s = glycan_string.strip()
-    while i < len(s):
-        c = s[i]
-        if c in " ()":
+    while i < len(text):
+        if text[i] in " (":
             i += 1
             continue
-        chunk = s[i : i + 3]
-        if re.match(r"[1-6]-[1-6]", chunk):
-            i += 3
+        if text[i] == ")":
+            if not parents:
+                raise ValueError(f"Invalid glycan string: {glycan_string!r}")
+            parents.pop()
+            i += 1
             continue
-        if re.match(r"[0-9A-Z]{3}", chunk):
-            total += count_heavy_atoms_for_ccd(chunk)
-            i += 3
-            continue
+        chunk = text[i : i + 3]
+        if re.fullmatch(r"[1-6]-[1-6]", chunk) and parents:
+            bonds.append(GlycosidicBond(parents[-1], len(sugars), f"O{chunk[0]}", f"C{chunk[2]}"))
+        elif re.fullmatch(r"[0-9A-Z]{3}", chunk):
+            sugars.append(chunk)
+            parents.append(len(sugars) - 1)
+        else:
+            raise ValueError(f"Invalid glycan string: {glycan_string!r}")
+        i += 3
+    if not sugars or text.count("(") != text.count(")"):
         raise ValueError(f"Invalid glycan string: {glycan_string!r}")
-    return total
+    return sugars, bonds

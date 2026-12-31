@@ -13,6 +13,7 @@ the list stays exact (no stale entries, no entry that is now covered).
 
 import ast
 import pathlib
+from functools import cache
 
 from proto_tools.tools.tool_registry import ToolRegistry
 from tests.conftest import DEVICE_PINNED_BENCHMARKS
@@ -46,31 +47,33 @@ _KNOWN_MISSING: frozenset[str] = frozenset()
 _DEVICE_PINNED_BENCHMARKS = DEVICE_PINNED_BENCHMARKS
 
 
-def _benchmarked_tool_keys() -> set[str]:
-    """Tool keys carrying a ``@pytest.mark.benchmark("<key>")`` test.
+@cache
+def _benchmarks() -> dict[str, str | None]:
+    """Map each ``@pytest.mark.benchmark("<key>")`` tool to where its test passes ``device=``, or None.
 
     AST scan rather than pytest collection so the guard runs fast and CPU-only,
     without importing every tool's heavy test module.
     """
-    keys: set[str] = set()
+    found: dict[str, str | None] = {}
     for path in _TESTS_ROOT.rglob("test_*.py"):
-        tree = ast.parse(path.read_text(), str(path))
-        for node in ast.walk(tree):
+        for node in ast.walk(ast.parse(path.read_text(), str(path))):
             for dec in getattr(node, "decorator_list", []):
-                if not isinstance(dec, ast.Call):
-                    continue
-                func = dec.func
-                if (
-                    isinstance(func, ast.Attribute)
-                    and func.attr == "benchmark"
-                    and isinstance(func.value, ast.Attribute)
-                    and func.value.attr == "mark"
+                if not (
+                    isinstance(dec, ast.Call)
+                    and isinstance(dec.func, ast.Attribute)
+                    and dec.func.attr == "benchmark"
+                    and isinstance(dec.func.value, ast.Attribute)
+                    and dec.func.value.attr == "mark"
                     and dec.args
                     and isinstance(dec.args[0], ast.Constant)
                     and isinstance(dec.args[0].value, str)
                 ):
-                    keys.add(dec.args[0].value)
-    return keys
+                    continue
+                found.setdefault(dec.args[0].value, None)
+                for inner in ast.walk(node):
+                    if isinstance(inner, ast.Call) and any(kw.arg == "device" for kw in inner.keywords):
+                        found[dec.args[0].value] = f"{path.name}:{inner.lineno}"
+    return found
 
 
 def _registered_tool_keys() -> set[str]:
@@ -84,7 +87,7 @@ def _registered_tool_keys() -> set[str]:
 def test_consistency_all_tools_have_benchmark() -> None:
     """Every registered tool must have a benchmark, except the shrinking ratchet."""
     registered = _registered_tool_keys()
-    benchmarked = _benchmarked_tool_keys()
+    benchmarked = set(_benchmarks())
 
     new_gaps = sorted(registered - benchmarked - _KNOWN_MISSING)
     assert not new_gaps, (
@@ -97,7 +100,7 @@ def test_consistency_all_tools_have_benchmark() -> None:
 def test_known_missing_is_exact() -> None:
     """The ratchet may not drift: no stale entries, no already-covered entries."""
     registered = _registered_tool_keys()
-    benchmarked = _benchmarked_tool_keys()
+    benchmarked = set(_benchmarks())
 
     unregistered = sorted(_KNOWN_MISSING - registered)
     assert not unregistered, (
@@ -128,39 +131,13 @@ def test_known_missing_is_exact() -> None:
 def test_benchmark_keys_are_registered() -> None:
     """Every benchmark marker must name a real registered tool (catches typos)."""
     registered = _registered_tool_keys()
-    benchmarked = _benchmarked_tool_keys()
+    benchmarked = set(_benchmarks())
 
     unknown = sorted(benchmarked - registered)
     assert not unknown, (
         f"@pytest.mark.benchmark names that match no registered tool: {unknown}. "
         "Fix the marker argument to the tool's registry key."
     )
-
-
-def _benchmarks_pinning_device() -> dict[str, str]:
-    """Return ``{tool_key: file:line}`` for benchmarks passing an explicit ``device=``.
-
-    Walks the body of each ``@pytest.mark.benchmark`` function looking for a ``device=`` keyword on
-    any call, which is how a config gets one. An AST scan rather than a run, so the guard costs
-    nothing and does not need the tools installed.
-    """
-    found: dict[str, str] = {}
-    for path in _TESTS_ROOT.rglob("test_*.py"):
-        tree = ast.parse(path.read_text(), str(path))
-        for node in ast.walk(tree):
-            for dec in getattr(node, "decorator_list", []):
-                if not (
-                    isinstance(dec, ast.Call)
-                    and isinstance(dec.func, ast.Attribute)
-                    and dec.func.attr == "benchmark"
-                    and dec.args
-                    and isinstance(dec.args[0], ast.Constant)
-                ):
-                    continue
-                for inner in ast.walk(node):
-                    if isinstance(inner, ast.Call) and any(kw.arg == "device" for kw in inner.keywords):
-                        found[dec.args[0].value] = f"{path.name}:{inner.lineno}"
-    return found
 
 
 def test_benchmarks_do_not_pin_device() -> None:
@@ -171,7 +148,7 @@ def test_benchmarks_do_not_pin_device() -> None:
     runs here and reports local timings as though they came from the remote backend — a wrong
     answer that looks like a right one.
     """
-    pinned = _benchmarks_pinning_device()
+    pinned = {key: where for key, where in _benchmarks().items() if where}
     unexplained = sorted((key, where) for key, where in pinned.items() if key not in _DEVICE_PINNED_BENCHMARKS)
     assert not unexplained, (
         f"Benchmarks pin device=, which defeats --use-modal: {unexplained}. Drop the "
@@ -182,7 +159,7 @@ def test_benchmarks_do_not_pin_device() -> None:
 
 def test_device_pinned_exemptions_are_still_pinned() -> None:
     """The exemption list may not outlive the pins it excuses."""
-    pinned = _benchmarks_pinning_device()
+    pinned = {key: where for key, where in _benchmarks().items() if where}
     stale = sorted(set(_DEVICE_PINNED_BENCHMARKS) - set(pinned))
     assert not stale, (
         f"_DEVICE_PINNED_BENCHMARKS names benchmarks that no longer pin a device: {stale}. "

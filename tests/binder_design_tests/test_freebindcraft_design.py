@@ -23,7 +23,6 @@ from proto_tools.tools.binder_design.freebindcraft.freebindcraft_design import (
 )
 from proto_tools.tools.tool_registry import ToolRegistry
 from tests.conftest import make_persistent_fixture
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _FIXTURE_PDB = Path(__file__).parent.parent / "dummy_data" / "renin_af3.pdb"
@@ -282,4 +281,3 @@ def test_freebindcraft_one_off_sample_full_pipeline() -> None:
         assert design.metrics.primary_value is not None
         # PyRosetta-free run must never report Rosetta-only placeholder metrics as real.
         assert _PLACEHOLDER_METRICS.isdisjoint(dict(design.metrics.items()))
-    assert_metrics_in_spec(result)

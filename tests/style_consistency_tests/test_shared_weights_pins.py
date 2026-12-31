@@ -19,7 +19,7 @@ import pytest
 
 _REPO = Path(__file__).resolve().parent.parent.parent
 _TOOLS = _REPO / "proto_tools" / "tools"
-_HELPERS_SH = _REPO / "proto_tools" / "utils" / "standalone_helpers_source" / "standalone_helpers.sh"
+_HELPERS_SH = _REPO / "proto_tools" / "utils" / "standalone_helpers_source" / "shell" / "weights.sh"
 
 _AF2_TAR = r"alphafold_params_(\d{4}-\d{2}-\d{2})\.tar"
 

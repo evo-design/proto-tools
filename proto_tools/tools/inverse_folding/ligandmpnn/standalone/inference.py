@@ -17,6 +17,7 @@ from typing import Any, cast
 import numpy as np
 import torch
 from standalone_helpers import (
+    device_kind,
     get_logger,
     log_likelihood_metrics,
     move_model_to_device,
@@ -728,7 +729,8 @@ class LegacyCompatibleLigandMPNNModel:
         **_: Any,
     ) -> dict[str, Any]:
         """Sample fixed-backbone sequences and packed full-atom structures."""
-        set_current_cuda_device(device)  # upstream builds some tensors on the current CUDA device
+        if device_kind(device) == "cuda":  # upstream builds some tensors on the current CUDA device
+            set_current_cuda_device(device)
         self.load(device)
         self.load_packer(device)
         _set_legacy_seed(seed)
@@ -801,7 +803,8 @@ class LegacyCompatibleLigandMPNNModel:
     ) -> dict[str, Any]:
         """Score a sequence against a structure with original-compatible semantics."""
         # Load the upstream model on the target device and seed its RNGs
-        set_current_cuda_device(device)  # upstream builds some tensors on the current CUDA device
+        if device_kind(device) == "cuda":  # upstream builds some tensors on the current CUDA device
+            set_current_cuda_device(device)
         self.load(device)
         _set_legacy_seed(seed)
         # Build the upstream CLI arguments and featurize the structure with its ligand context

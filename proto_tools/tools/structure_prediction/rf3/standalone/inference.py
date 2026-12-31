@@ -74,7 +74,7 @@ class RF3Model:
         if seed is not None:
             cmd.append(f"seed={seed}")
 
-        from standalone_helpers import get_subprocess_device_env, is_cuda_oom, raise_oom, run_teed
+        from standalone_helpers import get_subprocess_device_env, is_gpu_oom, raise_oom, run_teed
 
         env = get_subprocess_device_env(device)
         logger.debug("Running RF3 command: %s", " ".join(cmd))
@@ -83,7 +83,7 @@ class RF3Model:
         returncode, stdout, stderr = run_teed(cmd, env=env, verbose=verbose, encoding="utf-8")
         if returncode != 0:
             stderr_tail = " | ".join(stderr.strip().splitlines()) or "<no stderr>"
-            if is_cuda_oom(stderr_tail):
+            if is_gpu_oom(stderr_tail):
                 raise_oom("rf3", hint="Reduce diffusion_batch_size or complex size, or use a GPU with more memory.")
             raise RuntimeError(f"rf3: rf3 fold failed (exit {returncode}): {stderr_tail}")
 

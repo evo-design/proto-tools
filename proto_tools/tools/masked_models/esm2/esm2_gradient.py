@@ -6,11 +6,13 @@ from typing import Any, ClassVar, Literal, cast
 from pydantic import Field, field_validator, model_validator
 from typing_extensions import Self
 
+from proto_tools.tools.masked_models.esm2.cpu_warning import esm2_cpu_warning
 from proto_tools.tools.masked_models.esm2.esm2_sample import ESM2_MODEL_CHECKPOINTS
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
     ConfigField,
     DifferentiableTerm,
+    GPUToolConfig,
     GradientInput,
     GradientOutput,
     InputField,
@@ -103,7 +105,7 @@ class ESM2GradientOutput(GradientOutput):
     """
 
 
-class ESM2GradientConfig(RelaxationConfig):
+class ESM2GradientConfig(GPUToolConfig, RelaxationConfig):
     """Configuration for the ESM2 masked PLL gradient tool.
 
     Attributes:
@@ -138,18 +140,16 @@ class ESM2GradientConfig(RelaxationConfig):
         description="AA positions per forward pass. Lower if OOM, higher for throughput",
         include_in_key=False,
     )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
-    )
 
     @classmethod
     def minimal(cls, **kwargs: Any) -> "ESM2GradientConfig":
         """Smallest checkpoint, so smoke and device tests load the model in seconds."""
         kwargs.setdefault("model_checkpoint", "esm2_t6_8M_UR50D")
         return cast("ESM2GradientConfig", super().minimal(**kwargs))
+
+    def cpu_warning(self) -> str | None:
+        """Return a CPU slowdown warning for large checkpoints, or None for small ones."""
+        return esm2_cpu_warning(self.model_checkpoint)
 
 
 def example_input() -> ESM2GradientInput:

@@ -340,7 +340,7 @@ class RFD4Model:
                 device=device,
             )
 
-        from standalone_helpers import is_cuda_oom, raise_oom
+        from standalone_helpers import is_gpu_oom, raise_oom
 
         cfg = self._compose(spec_path, output_dir, seed, cli_kwargs)
 
@@ -352,7 +352,7 @@ class RFD4Model:
             run_generation(cfg, job_id=0, model=self.model)
         except Exception as exc:
             detail = f"{type(exc).__name__}: {exc}"
-            if is_cuda_oom(detail):
+            if is_gpu_oom(detail):
                 raise_oom(
                     "rfd4",
                     hint="Lower batch_size, shorten the contig, or use a GPU with more memory.",

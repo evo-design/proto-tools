@@ -209,7 +209,7 @@ def _assert_gpu_memory(
 # ── Mixed-framework eviction ────────────────────────────────────────────
 
 
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 @pytest.mark.slow
 @pytest.mark.parametrize(
     "tool_a_factory,tool_b_factory",
@@ -288,7 +288,7 @@ def test_cross_framework_eviction_cpu(tool_a_factory, tool_b_factory):
         _teardown()
 
 
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 @pytest.mark.slow
 @pytest.mark.parametrize(
     "tool_a_factory,tool_b_factory",
@@ -348,7 +348,7 @@ def test_cross_framework_eviction_restart(tool_a_factory, tool_b_factory):
         _teardown()
 
 
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 @pytest.mark.slow
 def test_three_tool_eviction_chain():
     """Three different frameworks compete for 1 GPU: each evicts the previous.
@@ -407,7 +407,7 @@ def test_three_tool_eviction_chain():
 # ── Config-driven device movement ──────────────────────────────────────
 
 
-@pytest.mark.uses_gpu(2)
+@pytest.mark.uses_gpu(2, kind="cuda")
 @pytest.mark.slow
 @pytest.mark.parametrize("tool_factory", _PERSISTENT_GPU_TOOLS)
 def test_config_moves_between_gpus(tool_factory):
@@ -446,7 +446,7 @@ def test_config_moves_between_gpus(tool_factory):
         _teardown()
 
 
-@pytest.mark.uses_gpu(2)
+@pytest.mark.uses_gpu(2, kind="cuda")
 @pytest.mark.slow
 @pytest.mark.parametrize("tool_factory", _MULTI_GPU_PERSISTENT_TOOLS)
 def test_config_gpu_cpu_gpu_multi_gpu(tool_factory):
@@ -486,7 +486,7 @@ def test_config_gpu_cpu_gpu_multi_gpu(tool_factory):
 # ── Worker lifecycle ────────────────────────────────────────────────────
 
 
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 @pytest.mark.slow
 @pytest.mark.parametrize("tool_factory", _PERSISTENT_GPU_TOOLS)
 def test_shutdown_and_auto_restart(tool_factory):
@@ -521,7 +521,7 @@ def test_shutdown_and_auto_restart(tool_factory):
 # ── Multi-GPU stress ────────────────────────────────────────────────────
 
 
-@pytest.mark.uses_gpu(2)
+@pytest.mark.uses_gpu(2, kind="cuda")
 @pytest.mark.slow
 def test_multi_gpu_tool_evicts_two_single_gpu_tools():
     """A 2-GPU tool should evict two single-GPU tools occupying both GPUs."""
@@ -571,7 +571,7 @@ def test_multi_gpu_tool_evicts_two_single_gpu_tools():
         _teardown()
 
 
-@pytest.mark.uses_gpu(2)
+@pytest.mark.uses_gpu(2, kind="cuda")
 @pytest.mark.slow
 def test_single_gpu_tool_evicts_multi_gpu_tool():
     """A single-GPU request should evict a multi-GPU tool (freeing 2 GPUs)."""
@@ -620,7 +620,7 @@ def test_single_gpu_tool_evicts_multi_gpu_tool():
         _teardown()
 
 
-@pytest.mark.uses_gpu(2)
+@pytest.mark.uses_gpu(2, kind="cuda")
 @pytest.mark.slow
 def test_rapid_eviction_cycle():
     """Rapidly cycle tools on and off GPUs to stress eviction bookkeeping."""
@@ -695,7 +695,7 @@ def test_rapid_eviction_cycle():
 # ── Multiple tools per device ───────────────────────────────────────────
 
 
-@pytest.mark.uses_gpu(1)
+@pytest.mark.uses_gpu(1, kind="cuda")
 @pytest.mark.slow
 @pytest.mark.skipif(
     is_exclusive_process_mode(),
@@ -747,7 +747,7 @@ def test_two_tools_share_one_gpu():
 # Used by ``alphagenome-predict-variants``. See ``notes/tool-environments.md``.
 
 
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 @pytest.mark.slow
 def test_gpu_only_tool_rejects_cpu_dispatch(monkeypatch):
     """Direct ``device="cpu"`` on a gpu_only tool raises ValueError before any worker work."""
@@ -769,7 +769,7 @@ def test_gpu_only_tool_rejects_cpu_dispatch(monkeypatch):
         )
 
 
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 @pytest.mark.slow
 @pytest.mark.skipif(
     is_exclusive_process_mode(),

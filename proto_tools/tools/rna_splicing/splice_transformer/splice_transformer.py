@@ -13,10 +13,9 @@ from pydantic import Field, model_validator
 
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
-    ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -141,20 +140,13 @@ class SpliceTransformerInput(BaseToolInput):
         return self
 
 
-class SpliceTransformerConfig(BaseConfig):
+class SpliceTransformerConfig(GPUToolConfig):
     """Configuration for SpliceTransformer.
 
     Attributes:
         device (str): Device to run the model on. Override of ``BaseConfig.device``
             because SpliceTransformer is a GPU tool (default ``cuda``).
     """
-
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
-    )
 
 
 class SpliceTransformerOutput(BaseToolOutput):

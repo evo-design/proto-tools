@@ -17,8 +17,8 @@ The first key is the current version. All tools in a toolkit share it. The outpu
 
 `proto_tools/utils/tool_versions.py` computes a 12-hex SHA-256 over:
 
-- every file in the toolkit directory except `README.md`, `cite.bib`, `links.yaml`, `license.yaml`, `versions.yaml`, `examples/`, Markdown, notebooks, dotfiles, the root `__init__.py` (it only re-exports tools), and root `example_*` data files (read only by `example_input()`).
-- the shared environment named in `standalone/shared_env.txt`, if any.
+- every file in the toolkit directory except `README.md`, `cite.bib`, `links.yaml`, `license.yaml`, `versions.yaml`, `examples/`, Markdown, notebooks, dotfiles, any `platforms.yaml` (it records where a toolkit was verified, not what it computes), the root `__init__.py` (it only re-exports tools), and root `example_*` data files (read only by `example_input()`).
+- the shared environment named in `shared_env.txt` in each backend folder (`standalone/`, `standalone_<backend>/`), if any.
 - the category's top-level modules, such as `structure_prediction/dispatch.py` or `masked_models/shared_data_models.py`, except its `__init__.py`, which only re-exports toolkits.
 - the first-party modules defining the tools' input, config, and output models (their MRO), wherever they live.
 
@@ -55,6 +55,14 @@ Pick the level by what a caller sees:
 | Patch | Results are unchanged: refactors, logging, docstrings |
 
 While a branch is in progress, keep one new entry and update its hash as the source changes, rather than adding an entry per commit.
+
+### Bumping only at release
+
+A development copy of the repo can bump versions when it releases instead of on every change. With
+`PROTO_TOOLS_SKIP_VERSION_HASH_CHECK=1` set, `test_current_version_matches_source` is skipped; the file's format is still
+checked. The installed-wheel smoke test also accepts `+dirty` toolkit versions. CI reads it from the repository variable
+`SKIP_VERSION_HASH_CHECK`, so it holds only where that variable is set. The release smoke test never sets it. When the code is released, run `scripts/update_versions.py --bump <level>` once per changed toolkit, at the level
+of the largest change since the last release, and the released copy's CI checks the hashes again.
 
 Use `scripts/update_versions.py` to write the entries. You can update all
 toolkits with changed source hashes or name specific toolkits.

@@ -4,6 +4,7 @@ import gc
 import json
 import logging
 import sys
+import time
 from typing import Any
 
 import objective  # type: ignore[import-not-found]  # sibling module, resolved inside the tool env
@@ -11,11 +12,12 @@ import torch
 from standalone_helpers import (
     get_logger,
     get_random_int,
-    is_cuda_oom,
-    release_cuda_memory,
+    is_gpu_oom,
+    release_gpu_memory,
     report_msa_rows_loaded,
     serialize_output,
     set_torch_seed,
+    warm_weights,
 )
 
 logger = get_logger(__name__)
@@ -24,10 +26,8 @@ logger = get_logger(__name__)
 logging.getLogger("esm").setLevel(logging.ERROR)
 logging.getLogger("transformers").setLevel(logging.ERROR)
 
-# HF repos for the exposed checkpoints. Name an experimental head from the inversion configs
-# only: it loads through a different model class, and the folding tool's confidence outputs are
-# untested on it. The experimental heads load from byte-identical mirrors of Biohub's repos
-# (biohub/ESMFold2-Experimental*), which are published for reproducibility and may be withdrawn.
+# HF repos for exposed checkpoints; experimental heads (mirrored from Biohub) are only used by
+# inversion configs and load via a different model class.
 _CHECKPOINT_REPOS = {
     "esmfold2": "biohub/ESMFold2",
     "esmfold2-fast": "biohub/ESMFold2-Fast",
@@ -98,9 +98,8 @@ def _build_upstream_input(
                     FastaEntry(header=header_fmt.format(row=row_idx), sequence=seq)
                     for row_idx, seq in enumerate(chain_msa_rows)
                 ]
-                # Append the deep unpaired rows with non-`key=` headers: upstream reads
-                # taxonomy -1 for these and stacks them as unpaired depth after the
-                # paired rows, never key-paired (skip the query and any paired duplicate).
+                # Append unpaired depth with non-`key=` headers (taxonomy -1) after paired rows,
+                # skipping the query and paired duplicates.
                 if unpaired_rows:
                     seen = set(chain_msa_rows)
                     for u_seq in unpaired_rows[1:]:
@@ -145,37 +144,51 @@ class ESMFold2Model:
     def load(self, device: str, verbose: bool = False) -> None:
         """Load the ESMFold2 model and input builder onto ``device``."""
         from esm.models.esmfold2 import ESMFold2InputBuilder, EsmFold2Model
-        from standalone_helpers import set_current_cuda_device
+        from standalone_helpers import device_kind, set_current_cuda_device
 
         # ESMFold2's Triton kernels launch on the current device and cache their compiled form
         # under it, so it must be the GPU the model is on from the first call.
-        set_current_cuda_device(device)
+        if device_kind(device) == "cuda":
+            set_current_cuda_device(device)
         repo = _CHECKPOINT_REPOS[self.model_checkpoint]
         logger.update_status(f"Loading {repo.split('/')[-1]} weights")
         if verbose:
             logger.info(f"Loading ESMFold2 model: {repo} on {device}")
 
+        started = time.monotonic()
         try:
+            from esm.models.hub import resolve_model_dir
+
+            # Resolve snapshot first so warm_weights can sequentially pre-read mmap'd safetensors
+            # on slow filesystems (no-op when already cached).
+            local_dir = resolve_model_dir(repo)
+            warm_started = time.monotonic()
+            warmed = warm_weights(local_dir, name=repo)
+            warm_seconds = time.monotonic() - warm_started
             if self.model_checkpoint in EXPERIMENTAL_CHECKPOINTS:
                 from esm.models.esmfold2.experimental import EsmFold2ExperimentalModel
-                from esm.models.hub import resolve_model_dir
 
-                # These load their ESM C encoder from a separate repo, kept in the esmc toolkit's
-                # cache so the 6B backbone is stored once. They also carry a pair-representation
-                # dropout that can be held on during inference; 0.0 keeps a fold deterministic.
-                model = EsmFold2ExperimentalModel.from_pretrained(repo, load_esmc=False)
+                # Share the 6B ESM C encoder with the esmc cache; pair dropout 0.0 keeps folds deterministic.
+                model = EsmFold2ExperimentalModel.from_pretrained(local_dir, load_esmc=False)
                 if model.esmc is None:
-                    model.load_esmc(resolve_model_dir(model.config.esmc_id, cache_dir=self.esmc_cache_dir))
+                    esmc_dir = resolve_model_dir(model.config.esmc_id, cache_dir=self.esmc_cache_dir)
+                    warm_started = time.monotonic()
+                    warmed += warm_weights(esmc_dir, name=model.config.esmc_id)
+                    warm_seconds += time.monotonic() - warm_started
+                    model.load_esmc(esmc_dir)
                 model.configure_lm_dropout(self.lm_dropout, force_lm_dropout_during_inference=bool(self.lm_dropout))
                 self.model = model.to(device=device).eval().requires_grad_(False)
             else:
-                self.model = EsmFold2Model.from_pretrained(repo, device=device).eval()
+                self.model = EsmFold2Model.from_pretrained(local_dir, device=device).eval()
         except OSError as e:
             raise RuntimeError(f"esmfold2: HF weight load from {repo!r} failed: {e}") from e
+        logger.info(
+            f"Loaded {repo} in {time.monotonic() - started:.1f}s, "
+            f"{warm_seconds:.1f}s of it pre-reading {warmed / 2**30:.1f} GB into the page cache"
+        )
 
-        # The folding path's input builder is only exercised on the production heads; the
-        # experimental ones are reached solely through the inversion tools, which featurize
-        # with `prepare_esmfold2_input` directly.
+        # Folding input builder only supports production heads; inversion tools call
+        # prepare_esmfold2_input directly for experimental heads.
         self.builder = None if self.model_checkpoint in EXPERIMENTAL_CHECKPOINTS else ESMFold2InputBuilder()
         if self.builder is not None:
             self._log_loaded_msa_rows(self.builder)
@@ -290,7 +303,7 @@ class ESMFold2Model:
         if max_inference_sigma is not None:
             sampler_kwargs["max_inference_sigma"] = max_inference_sigma
 
-        # Auto-halve num_sampling_steps on CUDA OOM (floor = 1).
+        # Auto-halve num_sampling_steps on GPU OOM (floor = 1).
         steps = num_sampling_steps
         try:
             while True:
@@ -308,14 +321,14 @@ class ESMFold2Model:
                     )
                     break
                 except (torch.cuda.OutOfMemoryError, RuntimeError) as exc:
-                    if not is_cuda_oom(exc) or steps <= 1:
+                    if not is_gpu_oom(exc) or steps <= 1:
                         raise
-                    release_cuda_memory()
+                    release_gpu_memory()
                     new_steps = max(1, steps // 2)
-                    logger.warning(f"esmfold2: CUDA OOM at num_sampling_steps={steps}; retrying with {new_steps}")
+                    logger.warning(f"esmfold2: GPU OOM at num_sampling_steps={steps}; retrying with {new_steps}")
                     steps = new_steps
         finally:
-            release_cuda_memory()
+            release_gpu_memory()
 
         # fold() returns a single result for diffusion_samples=1, else a list.
         if isinstance(raw, list):
@@ -665,9 +678,8 @@ def complex_gradient(data: dict[str, Any]) -> dict[str, Any]:
     for position, (entry, value) in enumerate(values):
         gradient = None
         if data["compute_gradient"]:
-            # One backward per quantity over the shared forward graph, retained until the last.
-            # Chains a quantity does not touch get a zero block rather than being dropped, so
-            # every gradient covers the same rows and the terms stay composable.
+            # Run one backward per term over the shared graph, zero-filling untouched chains so
+            # gradients stay aligned and composable.
             parts = torch.autograd.grad(
                 value,
                 prepared.sources,
@@ -686,9 +698,8 @@ def complex_gradient(data: dict[str, Any]) -> dict[str, Any]:
 # ============================================================================
 # Dispatch
 # ============================================================================
-#: The folding checkpoint, shared by the prediction and the gradient operations so one set of
-#: weights serves both. reload_on_change on model_checkpoint restarts the worker when the
-#: caller asks for the other variant, but the swap here is defensive.
+#: Shared folding checkpoint across prediction and gradient ops (defensive swap alongside
+#: reload_on_change on model_checkpoint).
 _model: ESMFold2Model | None = None
 #: Loaded only when the pseudo-perplexity term is requested, with the device it sits on.
 _language_model: Any = None
@@ -748,8 +759,8 @@ def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
         try:
             return complex_gradient(input_dict)
         except RuntimeError as error:
-            if is_cuda_oom(error):
-                release_cuda_memory()
+            if is_gpu_oom(error):
+                release_gpu_memory()
             raise
     raise ValueError(f"esmfold2: unknown operation {operation!r}; valid: ['predict', 'complex_gradient']")
 

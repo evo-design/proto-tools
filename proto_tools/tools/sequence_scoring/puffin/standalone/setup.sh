@@ -11,7 +11,13 @@ proto_install_pytorch
 "$MAMBA_BIN" install -p "$VENV_PATH" -c conda-forge -y zlib
 
 echo "Installing remaining dependencies..."
-uv pip install -r requirements.txt
+if [ "$(uname -m)" = "aarch64" ]; then
+    # selene-sdk caps torch<=2.3.1, which has no aarch64 CUDA wheel. Puffin only uses
+    # selene_sdk.sequences, so keep the torch proto_install_pytorch installed.
+    uv pip install -r requirements.txt --override "$(proto_uv_override_file torch)"
+else
+    uv pip install -r requirements.txt
+fi
 
 # ============================================================================
 # Clone the upstream Puffin repo so the Puffin class can be imported and so

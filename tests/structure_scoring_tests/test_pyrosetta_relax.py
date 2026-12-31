@@ -15,7 +15,6 @@ from proto_tools.tools.structure_scoring.pyrosetta.pyrosetta_relax import (
 from proto_tools.tools.structure_scoring.pyrosetta.shared_data_models import ScoringStructureInput
 from tests._structure_fixtures import synthetic_cif
 from tests.conftest import benchmark_twice
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 TEST_PDB = str(Path(__file__).parent.parent / "dummy_data" / "renin_af3.pdb")
@@ -132,7 +131,6 @@ def test_relax_returns_relaxed_structure(relaxed_renin):
     """End-to-end FastRelax: dispatch, return, parse, verify atoms moved."""
     structure = Structure(structure=TEST_PDB)
     result = relaxed_renin
-    assert_metrics_in_spec(result)
     assert result.success
     assert result.tool_id == "pyrosetta-relax"
     assert len(result.results) == 1

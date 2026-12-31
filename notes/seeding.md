@@ -257,7 +257,7 @@ Keep the following limits in mind.
 
 Reproducibility and diversification tests parameterize across **`stochastic=True` tools only**. Unflagged tools are assumed reproducible by construction, and testing them would amount to testing GPU determinism, which is out of scope.
 
-Cross-tool parametrized tests are marked `@pytest.mark.extensive`. They run opt-in via `pytest --ext` / `--extensive` (not on every PR), and they are not enabled by `--all` or `--slow`. This matches the existing pattern for combinatorial tests that fan out across every registered tool.
+Cross-tool parametrized tests are marked `@pytest.mark.extensive`. They run opt-in via `pytest --with-ext` / `--with-extensive` (not on every PR), and they are not enabled by `--with-slow` or `--only-slow`. This matches the existing pattern for combinatorial tests that fan out across every registered tool.
 
 `tests/seed_tests/test_seed_diversification.py` parameterizes across all `stochastic=True` tools and asserts:
 

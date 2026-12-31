@@ -8,4 +8,4 @@ numpy
 peft
 torchmetrics
 tqdm
-xformers==0.0.28.post3
+xformers==0.0.28.post3; platform_machine != "aarch64"  # no aarch64 wheel; setup.sh installs a shim there

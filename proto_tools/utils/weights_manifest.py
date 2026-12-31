@@ -11,6 +11,9 @@ overrides), together with the settings that located them. ``weights_problem`` co
 record with the files on disk. If any are missing, ``ToolInstance`` rebuilds
 the environment, running ``setup.sh`` again to download them.
 
+If ``setup.sh`` does not resolve any weights folder, no manifest entry is recorded and setup is not
+re-run for missing weights; workers fetch their own weights dynamically using the active settings.
+
 Only setup's folders are recorded. Workers fetch runtime downloads
 again if needed, including Hugging Face and torch caches and files fetched by
 ``download_weights``. Losing those files does not require setup to run again.
@@ -100,6 +103,10 @@ def weights_problem(env_path: Path) -> str | None:
         return f"its weights record is unreadable ({e})"
     if manifest.get("version") != _MANIFEST_VERSION:
         return "its weights record has an old format"
+
+    # A setup that resolved no weights folder fetched nothing, so a new location gives it nothing to fetch.
+    if not manifest.get("files"):
+        return None
 
     # Compare storage settings before looking for missing files in the old locations.
     recorded_location = manifest.get("location", {})

@@ -489,7 +489,6 @@ def test_cherimoya_score_hs2_on_cpu() -> None:
     )
 
     validate_output(result)
-    assert_metrics_in_spec(result)
     values = [r.scores[0]["log_counts"] for r in result.results]
     assert values[0] == pytest.approx(_HS2_K562_FOLD0_LOG_COUNTS, abs=1e-3)
     assert values[0] > max(values[1:])
@@ -551,7 +550,6 @@ def test_cherimoya_score_hs2_with_batv1_on_cpu() -> None:
     )
 
     validate_output(result)
-    assert_metrics_in_spec(result)
     values = [r.scores[0]["log_counts"] for r in result.results]
     assert values[0] == pytest.approx(_HS2_K562_CTCF_FOLD0_LOG_COUNTS, abs=1e-3)
     assert values[0] > max(values[1:])
@@ -719,7 +717,6 @@ def test_cherimoya_score_benchmark(request: pytest.FixtureRequest) -> None:
 
     result = benchmark_twice(request, "cherimoya", lambda: run_cherimoya_score(inputs, config))
     validate_output(result)
-    assert_metrics_in_spec(result)
     assert len(result.results) == 10000
     assert all(math.isfinite(score["log_counts"]) for r in result.results for score in r.scores)
 

@@ -12,6 +12,7 @@ from proto_tools.tools import (
     ParadeStabilityGradientOutput,
     run_parade_stability_gradient,
 )
+from tests._gpu_mocks import fake_gpus
 from tests.conftest import benchmark_twice, make_persistent_fixture
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
@@ -44,6 +45,7 @@ def test_parade_stability_gradient_input_normalizes_a_single_candidate():
 # ── Dispatch contract ─────────────────────────────────────────────────────────
 
 
+@fake_gpus(1)
 def test_parade_stability_gradient_dispatch_contract(monkeypatch):
     """The payload targets the stability checkpoint and unbatches into per-candidate results."""
     captured: dict[str, Any] = {}

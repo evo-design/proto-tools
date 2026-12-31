@@ -10,6 +10,7 @@ GPUs cannot release the old GPU, so every GPU worker respawns on a device change
 from __future__ import annotations
 
 import contextlib
+import types
 from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -19,21 +20,33 @@ import pytest
 from proto_tools.utils.device_manager import DeviceManager
 from proto_tools.utils.standalone_helpers_source.standalone_helpers.device import set_current_cuda_device
 from proto_tools.utils.tool_instance import ToolInstance, _current_tool_invocation, _dispatch_pins_worker
+from tests._gpu_mocks import fake_gpus, install_fake_gpus
 from tests.tool_infra_tests.test_tool_instance import _make_fake_instance
 
 
 @contextlib.contextmanager
-def _host(exclusive: bool) -> Iterator[DeviceManager]:
-    """A fresh DeviceManager on a host whose GPUs are (or are not) in Exclusive_Process mode."""
-    with (
-        patch("proto_tools.utils.device_manager.is_exclusive_process_mode", return_value=exclusive),
-        patch("proto_tools.utils.device_manager.number_of_visible_gpus", return_value=2),
-    ):
+def _manager() -> Iterator[DeviceManager]:
+    """A fresh DeviceManager, reset again on exit."""
+    DeviceManager.reset_instance()
+    try:
+        yield DeviceManager.get_instance()
+    finally:
         DeviceManager.reset_instance()
-        try:
-            yield DeviceManager.get_instance()
-        finally:
-            DeviceManager.reset_instance()
+
+
+@contextlib.contextmanager
+def _host(monkeypatch: pytest.MonkeyPatch, exclusive: bool) -> Iterator[DeviceManager]:
+    """A fresh DeviceManager on a fake 2-GPU host whose GPUs are (or are not) in Exclusive_Process mode."""
+    install_fake_gpus(monkeypatch, 2, exclusive=exclusive)
+    with _manager() as dm:
+        yield dm
+
+
+@contextlib.contextmanager
+def _real_host_as_exclusive() -> Iterator[DeviceManager]:
+    """A fresh DeviceManager on this host's real GPUs, with Exclusive_Process mode forced on."""
+    with patch("proto_tools.utils.device.is_exclusive_process_mode", return_value=True), _manager() as dm:
+        yield dm
 
 
 @contextlib.contextmanager
@@ -58,37 +71,38 @@ def _invocation(**flags: bool) -> Iterator[None]:
     ],
     ids=["normal", "exclusive", "cpu_tool", "declared"],
 )
-def test_dispatch_pins_worker(exclusive: bool, flags: dict, pinned: bool) -> None:
-    with _host(exclusive), _invocation(**flags):
+def test_dispatch_pins_worker(monkeypatch, exclusive: bool, flags: dict, pinned: bool) -> None:
+    with _host(monkeypatch, exclusive), _invocation(**flags):
         assert _dispatch_pins_worker() is pinned
 
 
+@fake_gpus(2, exclusive=True)
 def test_tests_can_turn_auto_pin_off() -> None:
     """The internal knob lets a 2-GPU test exercise unpinned routing on an Exclusive_Process node."""
-    with _host(exclusive=True) as dm, _invocation(uses_gpu=True):
+    with _manager() as dm, _invocation(uses_gpu=True):
         dm._auto_pin_exclusive = False
         assert not dm.pins_gpu_workers
         assert not _dispatch_pins_worker()
 
 
+@fake_gpus(2, exclusive=True)
 def test_no_invocation_keeps_the_instance_setting() -> None:
     """Direct ToolInstance.run calls carry no tool flags, so nothing is auto-pinned."""
-    with _host(exclusive=True):
+    with _manager():
         assert not _dispatch_pins_worker()
 
 
+@fake_gpus(2, exclusive=True)
 def test_exclusive_mode_is_read_once() -> None:
     """nvidia-smi is queried when the DeviceManager is built, not on every dispatch."""
-    with patch("proto_tools.utils.device_manager.is_exclusive_process_mode", return_value=True) as query:
-        DeviceManager.reset_instance()
-        try:
-            dm = DeviceManager.get_instance()
-            calls = query.call_count
-            for _ in range(5):
-                assert dm.pins_gpu_workers
-            assert query.call_count == calls
-        finally:
-            DeviceManager.reset_instance()
+    from proto_tools.utils import device
+
+    query = device.is_exclusive_process_mode
+    with _manager() as dm:
+        calls = query.call_count
+        for _ in range(5):
+            assert dm.pins_gpu_workers
+        assert query.call_count == calls
 
 
 # ── One-shot runs ─────────────────────────────────────────────────────────────
@@ -129,9 +143,10 @@ def test_unpinned_oneshot_keeps_the_leased_index() -> None:
     assert '"device": "cuda:1"' in captured["input"]
 
 
+@fake_gpus(2, exclusive=True)
 def test_oneshot_dispatch_passes_the_pin_decision() -> None:
     """A plain call (no persistent worker) is pinned exactly when a persistent one would be."""
-    with _host(exclusive=True), _invocation(uses_gpu=True):
+    with _manager(), _invocation(uses_gpu=True):
         with (
             patch.object(ToolInstance, "__init__", return_value=None),
             patch.object(ToolInstance, "_run_oneshot", return_value={"ok": True}) as run,
@@ -147,6 +162,7 @@ def test_oneshot_dispatch_passes_the_pin_decision() -> None:
 # ── Persistent workers ────────────────────────────────────────────────────────
 
 
+@fake_gpus(2)
 def test_live_worker_with_other_visibility_is_respawned() -> None:
     """A worker spawned unpinned is replaced once the tool must be pinned (and the reverse)."""
     inst = _make_fake_instance(device="cuda:1")
@@ -156,7 +172,7 @@ def test_live_worker_with_other_visibility_is_respawned() -> None:
     new_worker = MagicMock()
     new_worker.send.return_value = {"ok": True}
     with (
-        _host(exclusive=False) as dm,
+        _manager() as dm,
         _invocation(pin_visible_devices=True, uses_gpu=True),
         patch("proto_tools.utils.tool_instance.PersistentWorker", return_value=new_worker) as spawn,
         patch.object(dm, "request_device", return_value="cuda:1"),
@@ -171,6 +187,7 @@ def test_live_worker_with_other_visibility_is_respawned() -> None:
 # ── ToolPool ──────────────────────────────────────────────────────────────────
 
 
+@fake_gpus(2)
 def test_pool_partitions_see_the_tool_flags() -> None:
     """ToolPool runs partitions in copies of the dispatching context, so they carry the tool's flags."""
     from proto_tools.tools.testing.mock_pytorch_tool import (
@@ -197,8 +214,7 @@ def test_pool_partitions_see_the_tool_flags() -> None:
 
 
 @pytest.mark.parametrize(
-    ("device", "expected"),
-    [("cuda:1", 1), ("cuda:2,3", 2), ("cuda:0,cuda:1", 0), ("cpu", None), ("cuda", None), ("cuda:x", None)],
+    ("device", "expected"), [("cuda:1", 1), ("cuda:2,3", 2), ("cuda:0,cuda:1", 0), ("cuda", None), ("cuda:x", None)]
 )
 def test_set_current_cuda_device(device: str, expected: int | None) -> None:
     fake_torch = MagicMock()
@@ -209,6 +225,32 @@ def test_set_current_cuda_device(device: str, expected: int | None) -> None:
         fake_torch.cuda.set_device.assert_not_called()
     else:
         fake_torch.cuda.set_device.assert_called_once_with(expected)
+
+
+def test_set_current_cuda_device_refuses_other_kinds() -> None:
+    """Callers check the device kind first, so a non-CUDA device reaching it is a bug."""
+    with pytest.raises(ValueError, match="CUDA device"):
+        set_current_cuda_device("mps")
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_move_model_off_cuda_skips_set_current_cuda_device(custom: bool) -> None:
+    """Moving off cuda never calls the CUDA-only helper."""
+    from proto_tools.utils.standalone_helpers_source.standalone_helpers import device as device_mod
+
+    fake_torch = types.SimpleNamespace(
+        nn=types.SimpleNamespace(Module=type("Module", (), {})), Tensor=type("T", (), {})
+    )
+    model = MagicMock()
+    custom_move_fn = (lambda m, old, new: m) if custom else None
+    with (
+        patch.dict("sys.modules", {"torch": fake_torch}),
+        patch.object(device_mod, "set_current_cuda_device") as spy,
+        patch.object(device_mod, "empty_cache"),
+    ):
+        device_mod.move_model_to_device(model, "cuda:0", "mps", custom_move_fn=custom_move_fn)
+        device_mod.move_model_to_device(model, "cpu", "cuda:1", custom_move_fn=custom_move_fn)
+    spy.assert_called_once_with("cuda:1")
 
 
 # ── Moving a model between GPUs in-process ────────────────────────────────────
@@ -246,7 +288,7 @@ print(json.dumps({**steps, "same_param": ref is model.norm_weight, "current": to
 
 
 @pytest.mark.uses_env
-@pytest.mark.uses_gpu(2)
+@pytest.mark.uses_gpu(2, kind="cuda")
 def test_move_model_to_device_takes_cached_tensors_along() -> None:
     """``.to()`` skips tensors held as plain attributes; the move helper must not leave them behind.
 
@@ -304,7 +346,7 @@ print(json.dumps({
 
 
 @pytest.mark.uses_env
-@pytest.mark.uses_gpu(3)
+@pytest.mark.uses_gpu(3, kind="cuda")
 def test_move_between_gpus_is_direct_and_opens_no_context_on_a_third_gpu() -> None:
     """A model moving from one GPU to another goes straight across, touching only those two GPUs.
 
@@ -345,7 +387,6 @@ def test_worker_makes_the_request_device_current(monkeypatch, torch_state, devic
     Exclusive_Process GPU it would lock out the subprocess doing the work.
     """
     import sys
-    import types
 
     from proto_tools.utils import _worker_bootstrap
 
@@ -366,7 +407,7 @@ def test_worker_makes_the_request_device_current(monkeypatch, torch_state, devic
 
 
 @pytest.mark.uses_env
-@pytest.mark.uses_gpu(2)
+@pytest.mark.uses_gpu(2, kind="cuda")
 def test_auto_pinned_worker_sees_only_its_gpu() -> None:
     """On an Exclusive_Process host a GPU worker lands on its lease alone, and a move respawns it."""
     from proto_tools.tools.testing.mock_pytorch_tool import (
@@ -383,7 +424,7 @@ def test_auto_pinned_worker_sees_only_its_gpu() -> None:
         assert result.success, result.errors
         return result.results[0].device_used
 
-    with _host(exclusive=True) as dm:
+    with _real_host_as_exclusive() as dm:
         dm.configure(managed_devices=["cuda:0", "cuda:1"])
         try:
             with ToolInstance.persist_tool("mock_pytorch_tool", instance_name="auto_pinned") as instance:

@@ -16,7 +16,6 @@ from proto_tools.tools.causal_models.progen2 import (
 )
 from proto_tools.utils import PROTEIN_AMINO_ACIDS
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_protein_sequences
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _persistent_tool = make_persistent_fixture("progen2")
@@ -219,7 +218,6 @@ def test_progen2_score_tool():
 
     result = run_progen2_score(inputs=inputs, config=config)
     validate_output(result)
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "progen2-score"
     assert len(result.vocab) == 30
@@ -318,7 +316,6 @@ def test_progen2_score_variable_length_sequences():
     config = ProGen2ScoringConfig(model_checkpoint="progen2-small", batch_size=2, verbose=False, return_logits=True)
 
     result = run_progen2_score(inputs=inputs, config=config)
-    assert_metrics_in_spec(result)
 
     for seq, score in zip(sequences, result.scores, strict=False):
         expected_len = len(seq) + 1  # +1 for start token
@@ -445,7 +442,6 @@ def test_progen2_score_benchmark(request: pytest.FixtureRequest) -> None:
     )
 
     result = benchmark_twice(request, "progen2", lambda: run_progen2_score(inputs=inputs, config=config))
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "progen2-score"
     assert len(result.scores) == 200

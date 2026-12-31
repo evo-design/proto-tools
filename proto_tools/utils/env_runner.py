@@ -13,6 +13,8 @@ from contextlib import ExitStack, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from proto_tools.backends import REFERENCE
+from proto_tools.utils.device import is_accelerator
 from proto_tools.utils.device_manager import DeviceManager
 from proto_tools.utils.download_progress import ProgressDeadline
 from proto_tools.utils.logging_config import verbose_level_from_env
@@ -34,6 +36,7 @@ logger = logging.getLogger(__name__)
 def run_in_env(
     toolkit: str,
     *,
+    backend: str = REFERENCE,
     code: str | None = None,
     script: Path | str | None = None,
     args: Sequence[str] = (),
@@ -41,42 +44,44 @@ def run_in_env(
     timeout: int = 600,
     verbose: int = 1,
 ) -> str:
-    """Run Python inside ``toolkit``'s isolated environment and return its stdout.
+    """Run Python inside the isolated environment for ``toolkit`` and ``backend``, returning its stdout.
 
     Exactly one of ``code`` or ``script`` must be provided. The environment is built if
-    it does not yet exist (build time is not counted against ``timeout``). In-env
-    proto-logging is streamed to the parent's ``proto_tools.worker.{toolkit}`` logger.
-    Only stdout is captured and returned.
+    it does not yet exist (build time is excluded from ``timeout``). In-env proto-logging
+    streams to the parent's ``proto_tools.worker.{toolkit}`` logger; only stdout is captured
+    and returned.
 
-    For ``cuda`` devices a transient :class:`DeviceManager` lease is held for the run — it
-    is never evicted and honors shared-GPU mode (``allow_multiple_per_device``). The program
-    sees only the leased GPU(s), renumbered ``cuda:0..N-1``, so bare ``"cuda"`` and JAX land on
-    the lease rather than on a GPU a tool worker holds. The device is exported as
-    ``RUN_IN_ENV_DEVICE``. A ``cpu`` run sees no GPU at all (``JAX_PLATFORMS=cpu``), so it
-    cannot claim one. ``timeout`` bounds the run, except for time spent while the toolkit's
-    weights download keeps progressing.
+    For accelerators (``cuda``, ``mps``), a transient :class:`DeviceManager` lease is held for
+    the run. Transient leases are never evicted and respect shared-GPU mode
+    (``allow_multiple_per_device``). CUDA runs see only their leased GPU(s), renumbered
+    ``cuda:0..N-1`` so bare ``"cuda"`` and JAX target the lease rather than a worker's GPU;
+    MPS runs keep ``mps:0``. The resolved device is exported as ``RUN_IN_ENV_DEVICE``. CPU runs
+    receive every accelerator kind's ``hide_env`` so they cannot claim a GPU. ``timeout`` bounds
+    execution time, excluding periods where a weights download is actively progressing.
 
     Args:
         toolkit (str): Toolkit whose environment to run in (for example ``"esm2"``).
-        code (str | None): A Python source string to execute.
+        backend (str): Backend whose environment to run in. Backends without their own directory
+            use the reference environment.
+        code (str | None): Python source string to execute.
         script (Path | str | None): Path to a Python script to execute.
-        args (Sequence[str]): Command-line arguments passed to the code/script as ``sys.argv[1:]``.
+        args (Sequence[str]): Command-line arguments passed to the code or script as ``sys.argv[1:]``.
         device (str): Device to lease. The resolved value is exported as ``RUN_IN_ENV_DEVICE``.
-        timeout (int): Maximum seconds to wait for the run, not counting weight downloads.
+        timeout (int): Maximum seconds to wait for the run, excluding weight downloads.
         verbose (int): Verbosity for re-emitted logs. Values ``>= 3`` also show raw stderr.
 
     Returns:
-        str: The captured standard output of the run.
+        str: Captured standard output of the run.
 
     Raises:
-        ValueError: If not exactly one of ``code`` / ``script`` is provided.
+        ValueError: If neither or both of ``code`` and ``script`` are provided.
         RuntimeError: If the subprocess exits with a non-zero status.
         TimeoutError: If the run exceeds ``timeout`` seconds of non-download time.
     """
     if (code is None) == (script is None):
         raise ValueError("run_in_env requires exactly one of code= or script=.")
 
-    instance = ToolInstance(toolkit)
+    instance = ToolInstance(toolkit, backend=backend)
     instance._ensure_env()
 
     standalone_dir = str(instance.script_path.parent)
@@ -89,10 +94,10 @@ def run_in_env(
     _apply_verbose_to_console_handlers(effective_verbose)
 
     with ExitStack() as stack:
-        # Lease GPUs through DeviceManager so run_in_env shares the same arbitration as tool
-        # workers. Transient leases are never evicted and honor allow_multiple_per_device
-        # (shared-GPU mode). Non-cuda devices need no lease.
-        if device.startswith("cuda"):
+        # Lease GPUs via DeviceManager (transient, non-evictable) to share arbitration with tool
+        # workers; CPU runs need no lease.
+        device = instance._resolve_device(device)
+        if is_accelerator(device):
             dm = DeviceManager.get_instance()
             run_device = stack.enter_context(dm.lease(toolkit, device=device, timeout=float(timeout + 60)))
         else:
@@ -100,7 +105,7 @@ def run_in_env(
 
         # Restrict visible GPUs to the lease (none for cpu). An unleased process that opens a GPU
         # a tool worker holds fails on an Exclusive_Process GPU, and JAX opens every visible GPU.
-        pinned = run_device == "cpu" or run_device.startswith("cuda")
+        pinned = run_device == "cpu" or is_accelerator(run_device)
         env = _build_subprocess_env(
             run_device,
             tool_env_path=instance.env_path,

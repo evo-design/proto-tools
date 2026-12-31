@@ -191,7 +191,7 @@ with ToolInstance.persist_tool("mytool-score"):          # reuse one warm worker
         mytool_score.run_mytool_score(batch, config)
 ```
 
-The environment lives under `PROTO_HOME/proto_tool_envs/` as `mytool__ext_{hash}_env`, where the hash is of the package path defining the toolkit (`mypkg.tools.scoring.mytool`). Every install of your package (any venv, editable or not) shares one env, and two packages with a same-named toolkit never share an env. `PROTO_MYTOOL_STANDALONE_DIR` overrides the env definition the same way it does for a packaged toolkit.
+The environment lives under the tool envs root (`PROTO_HOME/proto_tool_envs/`, or `PROTO_TOOL_ENVS` where set) as `mytool__ext_{hash}_env`, where the hash is of the package path defining the toolkit (`mypkg.tools.scoring.mytool`). Every install of your package (any venv, editable or not) shares one env, and two packages with a same-named toolkit never share an env. `PROTO_MYTOOL_STANDALONE_DIR` overrides the env definition the same way it does for a packaged toolkit.
 
 The `proto-tools` CLI and the hosted MCP server only import proto-tools, so they list packaged tools only.
 

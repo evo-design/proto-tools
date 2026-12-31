@@ -30,16 +30,27 @@ Do not manually create or activate tool-specific environments; proto-tools
 builds and manages standalone tool environments automatically.
 
 At the start of a session, and after switching branch or worktree, confirm the
-environment imports the checkout you are editing:
+environment imports the checkout you are editing. Run the check from outside
+the checkout:
 
 ```bash
-python -c "import proto_tools; print(proto_tools.__file__)"
+(cd /tmp && python -c "import proto_tools; print(proto_tools.__file__)")
 ```
 
-`pip install -e` records an absolute path, so an environment built for one
-worktree keeps importing that worktree from every other one, and several
-worktrees sharing one environment all import whichever was installed last. The
-symptoms do not point at the cause: expect an `ImportError` for a symbol
+Run from the checkout root, the check always answers with the checkout. The
+current directory is on `sys.path`, so it passes even when the environment
+points at another tree. Only the path printed from outside shows what
+`pip install -e` recorded.
+
+A test run started inside the checkout does import the checkout. Setuptools
+appends its editable finder to `sys.meta_path`, so the ordinary path finder
+resolves first. A wrong environment and a green test run can therefore coexist,
+and the green run proves nothing about the environment.
+
+`pip install -e` records an absolute path, so anything not started from inside
+a checkout, such as a script stored elsewhere, imports the worktree the
+environment was built for. Several worktrees sharing one environment all get
+whichever was installed last. The symptoms do not point at the cause: expect an `ImportError` for a symbol
 plainly present in the file you are reading, or a `pydantic` error about a
 model you never touched, both of which mean two trees are on one path.
 
@@ -131,6 +142,8 @@ proto_tools/tools/{category}/{toolkit}/
   __init__.py
   {tool_key_snake}.py
   README.md
+  AGENTS.md                # usage tips and toolkit notes for agents
+  CLAUDE.md                # symlink to AGENTS.md
   cite.bib
   license.yaml
   links.yaml
@@ -144,6 +157,8 @@ proto_tools/tools/{category}/{toolkit}/
     python_version.txt
     uv_version.txt         # optional uv pin override (default: UV_VERSION)
     env_vars.txt           # optional environment passthrough/blocklist
+    platforms.yaml         # optional verified platforms, build notes and incompatible platforms for this backend (default: linux-x86_64)
+  standalone_<backend>/    # optional, an alternative backend's worker and env; same contract as standalone/
 ```
 
 Treat the toolkit directory as the shared home for docs, citations, licenses,
@@ -175,6 +190,12 @@ Naming and file placement:
 
 Rules that affect behavior:
 
+- A `uses_gpu=True` tool's config inherits `GPUToolConfig` (default `device="gpu"`)
+  and a CPU tool's inherits `BaseConfig`; registration enforces both. Don't
+  redeclare `device` just to restate that default. Mark field values a
+  backend does not implement with `ConfigField(backend_incompatible_values=...)`, and
+  values it does not implement together with `backend_incompatible_combinations`,
+  rather than writing validation. See `notes/backends.md`.
 - Never catch exceptions inside tool functions; the decorator owns error
   policy. See `notes/error-handling.md`.
 - Declare `stochastic=True` only when outputs depend on `config.seed`, and
@@ -183,8 +204,9 @@ Rules that affect behavior:
   DataFrames, numpy arrays, or arbitrary objects as output fields.
 - Biological coordinates are 1-indexed and inclusive.
 - Any change to a toolkit's hashed source needs a new top entry in its
-  `versions.yaml`; the style tests print the line to add. See
-  `notes/versioning.md`.
+  `versions.yaml`; the style tests print the line to add. Where
+  `PROTO_TOOLS_SKIP_VERSION_HASH_CHECK=1` is set, add it when releasing
+  instead. See `notes/versioning.md`.
 - Use `logging.getLogger(__name__)`, never `print()`. See `notes/logging.md`.
 - Keep heavy ML and optional dependencies lazy unless a Pydantic field type
   requires a module-level import.
@@ -209,6 +231,16 @@ Rules that affect behavior:
 - A service URL override (`PAPERCLIP_BASE_URL`, `GI_BASE_URL`) is an
   environment variable read where the request is built. It is never a
   `ConfigField` and never a credential.
+- Never hardcode absolute paths in code, tests, or configuration, or rely on
+  dependencies that default to machine-specific paths.
+  - Use `resolve_weights_dir` or `require_weights_dir` and `PROTO_MODEL_CACHE`
+    to locate managed data.
+  - Use the `tmp_path` fixture for temporary files in tests.
+  - Explicitly configure data directories for third-party packages that
+    default to `$HOME`.
+  - When a test imports a reference package directly, replicate the worker's
+    environment and path configuration to prevent the package from silently
+    reading from an unintended location.
 
 ## Runtime API
 
@@ -227,6 +259,11 @@ patterns. Registry list methods return `ToolSpec` objects; use `spec.key` when c
 Generated reference pages come from Python docstrings, Pydantic field
 descriptions, toolkit READMEs, notebooks, and metadata files. Update those
 sources rather than generated docs.
+
+Never name specific hosts or clusters, host-specific paths, or single-run
+benchmark figures in docs or comments. General hardware, platform, and storage
+classes (`linux-aarch64`, unified-memory GPU, DGX Spark, parallel filesystem)
+are fine; concrete measurements belong in pull requests or findings notes.
 
 To keep a developer-only region of a published Markdown source (toolkit
 `README.md`, `notes/storage.md`) off the docs site, wrap it in

@@ -5,7 +5,6 @@ Tests for ToolInstance.
 
 import contextlib
 import errno
-import hashlib
 import logging
 import os
 import signal
@@ -22,6 +21,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from proto_tools.backends import REFERENCE
 from proto_tools.tools.structure_prediction.esmfold2.esmfold2 import ESMFold2Config
 from proto_tools.tools.structure_prediction.esmfold2.esmfold2_inversion_gradient import (
     ESMFold2InversionGradientConfig,
@@ -65,6 +65,8 @@ def _make_fake_instance(
     """
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = toolkit
+    inst.backend = REFERENCE
+    inst.qualified_name = toolkit
     inst.env_name = toolkit
     inst.device = device
     if _tmp_dir is not None:
@@ -249,6 +251,7 @@ def test_dispatch_runs_oneshot_when_no_cache(mock_init: MagicMock, mock_oneshot:
     mock_oneshot.assert_called_once_with(
         "esm2",
         {"op": "score", "device": "cuda"},
+        backend=REFERENCE,
         script_path=None,
         verbose=False,
         timeout=DEFAULT_TIMEOUT,
@@ -357,7 +360,10 @@ def test_oneshot_injects_tool_env_path():
     fake_proc.stderr.__iter__ = lambda self: iter([])
     fake_proc.wait.return_value = 0  # success; output.json read will fail and we suppress
 
-    with patch("proto_tools.utils.tool_instance.subprocess.Popen", return_value=fake_proc) as mock_popen:
+    with (
+        patch("proto_tools.utils.device._cuda_inventory", return_value=None),  # keep the GPU query off the mock
+        patch("proto_tools.utils.tool_instance.subprocess.Popen", return_value=fake_proc) as mock_popen,
+    ):
         # Will fail on output read, but we only care about the env arg
         with contextlib.suppress(Exception):
             inst._run_oneshot(
@@ -1110,6 +1116,28 @@ def test_reload_fields_excludes_non_reload():
     assert "leave_me" not in fields
 
 
+def test_reload_fields_follow_the_backend():
+    """A field marked for some backends restarts only their workers; one marked True restarts every backend's."""
+    from proto_tools.utils.base_config import BaseConfig, ConfigField
+
+    class MyConfig(BaseConfig):
+        everywhere: str = ConfigField(default="a", title="Everywhere", description="e", reload_on_change=True)
+        reference_only: int = ConfigField(
+            default=1, title="Reference", description="r", reload_on_change=("reference",)
+        )
+
+    assert MyConfig.reload_fields() == MyConfig.reload_fields("reference") == {"everywhere", "reference_only"}
+    assert MyConfig.reload_fields("colabfold") == {"everywhere"}
+
+
+def test_reload_on_change_refuses_a_tuple_missing_its_comma():
+    """``("reference")`` is a string, which would be stored as its letters and never match a backend."""
+    from proto_tools.utils.base_config import ConfigField
+
+    with pytest.raises(TypeError, match="trailing comma"):
+        ConfigField(default=1, title="Reference", description="r", reload_on_change=("reference"))
+
+
 # ── Timeout tests ──────────────────────────────────────────────────────────
 
 # One-shot script that appends to a file in its HF cache for 5s, then writes its output.
@@ -1145,6 +1173,7 @@ def test_oneshot_timeout_raises():
     fake_proc.wait.side_effect = _never_exits
 
     with (
+        patch("proto_tools.utils.device._cuda_inventory", return_value=None),  # keep the GPU query off the mock
         patch("proto_tools.utils.tool_instance.subprocess.Popen", return_value=fake_proc),
         patch("proto_tools.utils.tool_instance.os.killpg") as mock_killpg,
         pytest.raises(TimeoutError, match="timed out after 1s"),
@@ -1161,6 +1190,7 @@ def test_oneshot_timeout_raises():
     assert all(call.args[0] == 12345 for call in mock_killpg.call_args_list)
 
 
+@pytest.mark.skip_ci  # sleeps out a real stall window; the clock, not the runner, sets its duration
 def test_oneshot_download_progress_is_not_charged_to_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A one-shot run that keeps growing its HF cache past ``timeout`` still completes."""
     monkeypatch.setenv("PROTO_MODEL_CACHE", str(tmp_path / "cache"))
@@ -1188,6 +1218,7 @@ def test_dispatch_reads_timeout_from_config(mock_init: MagicMock, mock_oneshot: 
     mock_oneshot.assert_called_once_with(
         "esm2",
         {"op": "score"},
+        backend=REFERENCE,
         script_path=None,
         verbose=cfg.verbose,
         timeout=60,
@@ -1364,6 +1395,8 @@ def test_failure_writes_status_and_raises(tmp_path: Path):
     """_create_env() should write FAILED status and raise on setup.sh failure."""
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = "fake_tool"
+    inst.backend = REFERENCE
+    inst.qualified_name = "fake_tool"
     inst.device = "cpu"
     inst.env_path = tmp_path / "fake_env"
     inst.setup_script = tmp_path / "setup.sh"
@@ -1407,21 +1440,26 @@ def test_failure_writes_status_and_raises(tmp_path: Path):
     assert f"uv={UV_VERSION}" in commands[0], "every setup.sh relies on the env being created with pinned uv"
 
 
-def _rebuild_case(tmp_path: Path, setup_returncode: int, raises: BaseException | None = None) -> ToolInstance:
+def _rebuild_case(
+    tmp_path: Path, setup_returncode: int, raises: BaseException | None = None, no_passthrough: list[str] | None = None
+) -> ToolInstance:
     """Rebuild a working env whose setup files changed, with setup.sh exiting ``setup_returncode`` or raising."""
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = "fake_tool"
+    inst.backend = REFERENCE
+    inst.qualified_name = "fake_tool"
     inst.device = "cpu"
     inst.env_path = tmp_path / "fake_env"
     inst.setup_script = tmp_path / "setup.sh"
     inst.setup_script.write_text("#!/bin/bash\n")
     (tmp_path / "python_version.txt").write_text("default: 3.12\n")
-    inst._tool_env_vars = {"passthrough": [], "set": [], "no_passthrough": []}
+    inst._tool_env_vars = {"passthrough": [], "set": [], "no_passthrough": no_passthrough or []}
     inst.env_path.mkdir()
     (inst.env_path / "STATUS.txt").write_text("SUCCESS\nSetup hash: old\nLast failed setup hash: earlier\n")
     (inst.env_path / "marker").write_text("working env")
 
     def run_setup(*args, log_path: Path, **kwargs):
+        inst.setup_env = kwargs["env"]
         log_path.write_text("setup output\nthe real error\n")
         if raises is not None:
             raise raises
@@ -1460,6 +1498,20 @@ def test_failed_rebuild_restores_previous_env(tmp_path: Path):
     assert f"Last failed log: {inst.env_path / 'failed_setup.log'}\n" in status
     assert (inst.env_path / "failed_setup.log").read_text() == "setup output\nthe real error\n"
     assert not (tmp_path / "fake_env.previous").exists()
+
+
+def test_setup_script_shares_protos_micromamba_cache(tmp_path: Path, monkeypatch):
+    """setup.sh's own micromamba calls use proto's root, never the user's default one."""
+    monkeypatch.setenv("MAMBA_ROOT_PREFIX", str(tmp_path / "users_own_root"))
+    inst = _rebuild_case(tmp_path, setup_returncode=0)
+    assert inst.setup_env["MAMBA_ROOT_PREFIX"] == str(ToolInstance._get_micromamba_root())
+
+
+def test_setup_script_keeps_the_parent_library_path_a_toolkit_blocks_at_runtime(tmp_path: Path, monkeypatch):
+    """setup.sh runs host tools such as git, whose libraries may come only from the parent's LD_LIBRARY_PATH."""
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/modules/curl/lib")
+    inst = _rebuild_case(tmp_path, setup_returncode=0, no_passthrough=["LD_LIBRARY_PATH"])
+    assert "/modules/curl/lib" in inst.setup_env["LD_LIBRARY_PATH"].split(":")
 
 
 @pytest.mark.parametrize("raises", [KeyboardInterrupt(), OSError(errno.ETXTBSY, "Text file busy")])
@@ -1532,6 +1584,8 @@ def test_micromamba_create_failure_surfaces_detail_and_hint(tmp_path: Path):
     """
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = "esm2"
+    inst.backend = REFERENCE
+    inst.qualified_name = "esm2"
     inst.device = "cpu"
     inst.env_path = tmp_path / "fake_env"  # absent -> skip rmtree branch
     inst.setup_script = tmp_path / "setup.sh"
@@ -1593,7 +1647,7 @@ def test_stale_failure_warns_and_retries(tmp_path: Path, caplog):
     inst.setup_script = tmp_path / "setup.sh"
     inst.setup_script.write_text("#!/bin/bash\necho hi\n")
 
-    setup_hash = hashlib.sha256(inst.setup_script.read_bytes()).hexdigest()[:16]
+    setup_hash = inst._setup_hash()
     status_file = inst.env_path / "STATUS.txt"
     status_file.write_text(
         f"FAILED\n\n"
@@ -1705,19 +1759,48 @@ def test_success_status_with_stale_hash_rebuilds(tmp_path: Path, caplog, failed_
 # ── Setup hash tests ──────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("filename", ["setup.sh", "requirements.txt", "env_vars.txt"])
-def test_hash_changes_when_setup_file_changes(tmp_path: Path, filename: str):
-    """Editing setup.sh, requirements.txt, or env_vars.txt should change the setup hash."""
+_SETUP_FILES = ("setup.sh", "requirements.txt", "env_vars.txt", "release.json")
+
+
+def _setup_folder(tmp_path: Path) -> ToolInstance:
     inst = ToolInstance.__new__(ToolInstance)
     inst.setup_script = tmp_path / "setup.sh"
-    for name in ("setup.sh", "requirements.txt", "env_vars.txt"):
+    for name in _SETUP_FILES:
         (tmp_path / name).write_text("v1\n")
+    return inst
+
+
+@pytest.mark.parametrize("filename", _SETUP_FILES)
+def test_hash_changes_when_setup_file_changes(tmp_path: Path, filename: str):
+    """Editing any file beside setup.sh changes the setup hash, one setup.sh reads on its own included."""
+    inst = _setup_folder(tmp_path)
     hash_v1 = inst._setup_hash()
 
     (tmp_path / filename).write_text("v2\n")
-    hash_v2 = inst._setup_hash()
 
-    assert hash_v1 != hash_v2
+    assert inst._setup_hash() != hash_v1
+
+
+def test_hash_changes_when_a_setup_file_is_renamed(tmp_path: Path):
+    """The hash covers each file's name, so the same bytes under another name are a different setup."""
+    inst = _setup_folder(tmp_path)
+    hash_v1 = inst._setup_hash()
+
+    (tmp_path / "release.json").rename(tmp_path / "pins.json")
+
+    assert inst._setup_hash() != hash_v1
+
+
+@pytest.mark.parametrize("filename", ["inference.py", "platforms.yaml", ".DS_Store", "src/model.py"])
+def test_hash_ignores_what_setup_does_not_install(tmp_path: Path, filename: str):
+    """Worker code runs from source, and platforms.yaml and dotfiles are not setup inputs: none rebuilds the env."""
+    inst = _setup_folder(tmp_path)
+    hash_v1 = inst._setup_hash()
+
+    (tmp_path / filename).parent.mkdir(exist_ok=True)
+    (tmp_path / filename).write_text("new\n")
+
+    assert inst._setup_hash() == hash_v1
 
 
 # ── _is_env_ok() tests ───────────────────────────────────────────────────
@@ -1843,6 +1926,80 @@ def test_rebuilding_a_cpu_build_for_the_gpu_says_why_once(tmp_path: Path, monkey
     assert (inst.env_path / "STATUS.txt").read_text().startswith("SUCCESS")  # the failed rebuild restored the CPU env
 
 
+def _cuda_host(driver: str) -> dict[str, str]:
+    """What detect_compute_environment reports on a CUDA host with this driver major."""
+    return {"DETECTED_COMPUTE_PLATFORM": "cuda", "DETECTED_DRIVER_VERSION": driver}
+
+
+_CU130_BUILD = "Compute platform: cuda\nDriver: 580\nTorch CUDA build: cu130\nJAX CUDA build: cuda13\n"
+_CU128_BUILD = "Compute platform: cuda\nDriver: 570\nTorch CUDA build: cu128\nJAX CUDA build: cuda12\n"
+
+
+@pytest.mark.parametrize(
+    ("built", "now", "ok"),
+    [
+        (_CU130_BUILD, _cuda_host("570"), False),
+        (
+            "Compute platform: cuda\nDriver: 580\nTorch CUDA build: cu126\nJAX CUDA build: cuda13\n",
+            _cuda_host("570"),
+            False,
+        ),  # torch runs here, JAX cuda13 does not
+        (_CU130_BUILD, _cuda_host("580"), True),
+        (_CU130_BUILD, _cuda_host("0"), True),  # driver unknown
+        (_CU130_BUILD, {"DETECTED_COMPUTE_PLATFORM": "cpu"}, True),
+        ("Compute platform: cuda\n", _cuda_host("535"), True),  # built before the build was recorded
+        (
+            "Compute platform: cuda\nDriver: 580\nTorch index: cu130\n",
+            _cuda_host("570"),
+            True,
+        ),  # recommended, not installed
+    ],
+)
+def test_an_env_built_for_a_newer_driver_is_rebuilt_only_where_it_cannot_run(
+    tmp_path: Path, monkeypatch, built, now, ok
+):
+    """Only an older driver than the build's, too old for its CUDA build, makes the env stale."""
+    inst = _built_env(tmp_path, monkeypatch, platform_line=built)
+    monkeypatch.setattr("proto_tools.utils.compute_deps.detect_compute_environment", lambda: now)
+
+    with patch("proto_tools.utils.tool_instance.subprocess.run", return_value=MagicMock(returncode=0)):
+        assert inst._is_env_ok() is ok
+
+
+def test_a_raised_driver_minimum_never_rebuilds_an_env_on_its_own_build_driver(tmp_path: Path, monkeypatch):
+    """A proto-tools update that raises a build's minimum driver leaves envs on the driver they were built on."""
+    inst = _built_env(tmp_path, monkeypatch, platform_line=_CU128_BUILD)
+    monkeypatch.setattr("proto_tools.utils.compute_deps.detect_compute_environment", lambda: _cuda_host("570"))
+    monkeypatch.setattr("proto_tools.utils.compute_deps.min_driver_for", lambda _build: 575)
+
+    with patch("proto_tools.utils.tool_instance.subprocess.run", return_value=MagicMock(returncode=0)):
+        assert inst._is_env_ok() is True
+
+
+def test_a_cuda_build_records_the_cuda_builds_it_installed(tmp_path: Path):
+    """STATUS.txt records the torch and JAX CUDA builds in the env, not the ones the host recommended."""
+    from proto_tools.utils.tool_instance import _build_status_lines
+
+    site = tmp_path / "lib" / "python3.12" / "site-packages"
+    (site / "torch").mkdir(parents=True)
+    (site / "torch" / "version.py").write_text("__version__ = '2.7.1+cu126'\ncuda: Optional[str] = '12.6'\n")
+    (site / "jax_cuda13_plugin-0.7.0.dist-info").mkdir()
+    env = {
+        "DETECTED_COMPUTE_PLATFORM": "cuda",
+        "DETECTED_DRIVER_VERSION": "580",
+        "RECOMMENDED_TORCH_INDEX": "https://download.pytorch.org/whl/cu130",
+        "RECOMMENDED_JAX_VARIANT": "cuda12",
+    }
+    assert _build_status_lines(env, tmp_path) == (
+        "Compute platform: cuda\nDriver: 580\nTorch CUDA build: cu126\nJAX CUDA build: cuda13\n"
+    )
+
+    (site / "torch" / "version.py").write_text("__version__ = '2.7.1+cpu'\ncuda: Optional[str] = None\n")
+    (site / "jax_cuda13_plugin-0.7.0.dist-info").rmdir()
+    assert _build_status_lines(env, tmp_path) == "Compute platform: cuda\nDriver: 580\n"
+    assert _build_status_lines({"DETECTED_COMPUTE_PLATFORM": "cpu"}, tmp_path) == "Compute platform: cpu\n"
+
+
 # ── _run_oneshot() output tests ──────────────────────────────────────────
 
 
@@ -1863,6 +2020,8 @@ def test_run_oneshot_reads_output(tmp_path: Path):
 
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = "test"
+    inst.backend = REFERENCE
+    inst.qualified_name = "test"
     inst.device = "cpu"
     # Use current Python as the "venv" python
     python_dir = Path(sys.executable).parent
@@ -1882,6 +2041,8 @@ def _make_oneshot_instance(toolkit: str, script: Path) -> ToolInstance:
     """Build a real-execution ToolInstance pointed at the current Python."""
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = toolkit
+    inst.backend = REFERENCE
+    inst.qualified_name = toolkit
     inst.device = "cpu"
     inst.env_path = Path(sys.executable).parent.parent
     inst.script_path = script
@@ -2530,16 +2691,182 @@ def test_active_foundation_bin_matches_foundation_env_decision(
 
 
 def test_get_tool_envs_root_under_proto_home(monkeypatch, tmp_path):
-    """Tool envs stay strictly coupled to PROTO_HOME."""
+    """Tool envs stay strictly coupled to PROTO_HOME when PROTO_TOOL_ENVS does not move them."""
+    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
     monkeypatch.setenv("PROTO_HOME", str(tmp_path))
     assert ToolInstance._get_tool_envs_root() == tmp_path / "proto_tool_envs"
 
 
 def test_get_tool_envs_root_raises_when_proto_home_too_deep(monkeypatch):
     """A PROTO_HOME too long for conda binary relocation fails fast (no silent corruption)."""
+    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
     monkeypatch.setenv("PROTO_HOME", "/" + "d" * 250 + "/.proto")
     with pytest.raises(RuntimeError, match="Set PROTO_HOME to a shorter path"):
         ToolInstance._get_tool_envs_root()
+
+
+def test_tool_envs_override_splits_envs_and_locks_while_caches_stay_shared(monkeypatch, tmp_path):
+    """Why PROTO_TOOL_ENVS exists: two workers on one PROTO_HOME stop building over each other."""
+    monkeypatch.setenv("PROTO_HOME", str(tmp_path / "home"))
+    locks = {}
+    for worker in ("worker-1", "worker-2"):
+        monkeypatch.setenv("PROTO_TOOL_ENVS", str(tmp_path / worker))
+        instance = ToolInstance("mock_cpu_tool")
+        assert instance.env_path.parent == tmp_path / worker
+        with instance._env_build_process_lock():
+            locks[worker] = sorted(instance.env_path.parent.glob(".*.build.lock"))
+        # The caches each worker would otherwise duplicate stay in the one shared place.
+        assert ToolInstance._get_micromamba_root() == tmp_path / "home" / ".micromamba"
+
+    assert locks["worker-1"] and locks["worker-2"], locks
+    assert locks["worker-1"] != locks["worker-2"], "both workers took the same build lock"
+
+
+def test_tool_envs_override_rejects_a_relative_path(monkeypatch):
+    """A worker's cwd differs from its parent's, so a relative root would name two directories."""
+    monkeypatch.setenv("PROTO_TOOL_ENVS", "relative/envs")
+    with pytest.raises(ValueError, match="PROTO_TOOL_ENVS must be an absolute path"):
+        ToolInstance._get_tool_envs_root()
+
+
+def test_tool_envs_override_too_deep_blames_itself_not_proto_home(monkeypatch, tmp_path):
+    """The remedy has to name the variable actually in force, or it sends the user to the wrong one."""
+    monkeypatch.setenv("PROTO_HOME", str(tmp_path))
+    monkeypatch.setenv("PROTO_TOOL_ENVS", "/" + "d" * 250 + "/envs")
+    with pytest.raises(RuntimeError, match="Set PROTO_TOOL_ENVS to a shorter path"):
+        ToolInstance._get_tool_envs_root()
+
+
+# ── Conda registry hygiene (micromamba registers envs with no way to opt out) ──
+
+
+@pytest.fixture
+def conda_registry(monkeypatch, tmp_path):
+    """Point HOME at a scratch dir and return the conda registry path inside it."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    registry = tmp_path / "home" / ".conda" / "environments.txt"
+    registry.parent.mkdir(parents=True)
+    return registry
+
+
+def test_only_the_env_just_built_is_deregistered(conda_registry, tmp_path):
+    """Nothing this build did not create is at stake, so every other registration survives."""
+    built = tmp_path / "proto" / "proto_tool_envs" / "esm2_env"
+    mine = tmp_path / "miniforge" / "envs" / "research"
+    another_agent = tmp_path / "other_home" / "proto_tool_envs" / "esm2_env"
+    an_earlier_build = tmp_path / "proto" / "proto_tool_envs" / "mafft_env"
+    conda_registry.write_text(
+        f"# a comment\n{mine}\n\n{built}\n{built / 'cuda_env'}\n{another_agent}\n{an_earlier_build}\n"
+    )
+
+    ToolInstance._deregister_micromamba_envs(built)
+
+    kept = f"# a comment\n{mine}\n\n{another_agent}\n{an_earlier_build}\n"
+    assert conda_registry.read_text() == kept
+
+
+def test_a_broken_registry_does_not_mask_the_build_failure(monkeypatch, tmp_path):
+    """The prune runs in a finally beside a failing build, so it must not replace that error."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    registry = tmp_path / "home" / ".conda" / "environments.txt"
+    registry.parent.mkdir(parents=True)
+    registry.write_text(f"{tmp_path / 'env'}\n")
+    real_read_text = Path.read_text
+
+    def unreadable_registry(self, *args, **kwargs):
+        if self == registry:
+            raise PermissionError(13, "Operation not permitted")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", unreadable_registry)
+
+    def fake_run(cmd, *args, **kwargs):
+        raise subprocess.CalledProcessError(1, cmd, b"", b"create failed")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(subprocess.CalledProcessError):
+        ToolInstance._micromamba_create(Path("/bin/true"), tmp_path / "env", ["python=3.12"], {})
+
+
+def test_a_build_elsewhere_leaves_the_real_registry_alone(conda_registry, monkeypatch, tmp_path):
+    """A test that redirects only env_path must not reach the registrations under the real root."""
+    theirs = tmp_path / "their_home" / "proto_tool_envs" / "ccd_lookup_env"
+    conda_registry.write_text(f"{theirs}\n")
+
+    monkeypatch.setenv("PROTO_HOME", str(tmp_path / "their_home"))
+    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
+    instance = ToolInstance("mock_cpu_tool")
+    instance.env_path = tmp_path / "scratch" / "fake_env"
+    instance.env_path.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(ToolInstance, "_ensure_micromamba", lambda self: Path("/bin/true"))
+    monkeypatch.setattr(ToolInstance, "_micromamba_create", staticmethod(lambda *args, **kwargs: None))
+    monkeypatch.setattr(ToolInstance, "_ensure_foundation_env", lambda self: None)
+    monkeypatch.setattr(tool_instance, "_run_setup_script", lambda *args, **kwargs: (0, ""))
+    instance._build_env()
+
+    assert conda_registry.read_text() == f"{theirs}\n"
+
+
+def test_a_symlinked_registry_stays_a_symlink(conda_registry, monkeypatch, tmp_path):
+    """Some setups point ~/.conda/environments.txt elsewhere; pruning must not replace the link."""
+    monkeypatch.setenv("PROTO_HOME", str(tmp_path / "proto"))
+    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
+    mine = tmp_path / "miniforge" / "envs" / "research"
+    target = tmp_path / "dotfiles" / "environments.txt"
+    target.parent.mkdir(parents=True)
+    target.write_text(f"{mine}\n{tmp_path / 'proto' / 'proto_tool_envs' / 'esm2_env'}\n")
+    conda_registry.symlink_to(target)
+
+    ToolInstance._deregister_micromamba_envs(tmp_path / "proto" / "proto_tool_envs" / "esm2_env")
+
+    assert conda_registry.is_symlink(), "the rewrite replaced the symlink with a regular file"
+    assert target.read_text() == f"{mine}\n"
+
+
+def test_envs_the_setup_script_creates_are_deregistered_too(conda_registry, monkeypatch, tmp_path):
+    """setup.sh builds nested envs of its own with MAMBA_BIN, and micromamba registers those too."""
+    monkeypatch.setenv("PROTO_HOME", str(tmp_path / "proto"))
+    monkeypatch.delenv("PROTO_TOOL_ENVS", raising=False)
+    mine = tmp_path / "miniforge" / "envs" / "research"
+    conda_registry.write_text(f"{mine}\n")
+
+    instance = ToolInstance("mock_cpu_tool")
+    instance.env_path.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(ToolInstance, "_ensure_micromamba", lambda self: Path("/bin/true"))
+    monkeypatch.setattr(ToolInstance, "_micromamba_create", staticmethod(lambda *args, **kwargs: None))
+    monkeypatch.setattr(ToolInstance, "_ensure_foundation_env", lambda self: None)
+    nested = instance.env_path / "conda_deps"
+
+    def fake_setup(*args, **kwargs):
+        # What `"$MAMBA_BIN" create -p "$VENV_PATH/conda_deps"` leaves behind.
+        with conda_registry.open("a") as handle:
+            handle.write(f"{nested}\n")
+        return 0, ""
+
+    monkeypatch.setattr(tool_instance, "_run_setup_script", fake_setup)
+    instance._build_env()
+
+    assert conda_registry.read_text() == f"{mine}\n"
+
+
+def test_a_failed_create_is_still_deregistered(conda_registry, monkeypatch, tmp_path):
+    """A create that dies partway has already registered its prefix, so it needs removing too."""
+    mine = tmp_path / "miniforge" / "envs" / "research"
+    conda_registry.write_text(f"{mine}\n")
+    prefix = tmp_path / "proto" / "proto_tool_envs" / "half_built_env"
+
+    def fake_run(cmd, *args, **kwargs):
+        # micromamba registers the prefix before it fails, exactly as a real partial create does.
+        with conda_registry.open("a") as handle:
+            handle.write(f"{prefix}\n")
+        raise subprocess.CalledProcessError(1, cmd, b"", b"create failed")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(subprocess.CalledProcessError):
+        ToolInstance._micromamba_create(Path("/bin/true"), prefix, ["python=3.12"], {})
+
+    assert conda_registry.read_text() == f"{mine}\n"
 
 
 # ── Standalone env override (PROTO_<TOOLKIT>_STANDALONE_DIR + eject-standalone) ──
@@ -2615,6 +2942,13 @@ def test_eject_then_override_round_trip(tmp_path, monkeypatch):
     assert env_def_dir == dest
 
 
+def test_ejected_env_keeps_the_toolkits_verified_platforms(tmp_path):
+    """A shared env def holds no platforms.yaml, so ejecting a toolkit that uses one copies the toolkit's own."""
+    packaged = ToolInstance._find_tool_dir("esmc") / "standalone" / "platforms.yaml"
+    dest = ToolInstance.eject_standalone("esmc", tmp_path)
+    assert (dest / "platforms.yaml").read_text() == packaged.read_text()
+
+
 def test_eject_standalone_refuses_existing_dest(tmp_path):
     ToolInstance.eject_standalone(_OVERRIDE_TOOLKIT, tmp_path)
     with pytest.raises(FileExistsError):
@@ -2634,7 +2968,7 @@ def test_eject_standalone_excludes_tool_implementation(tmp_path):
 
 
 def test_eject_standalone_keeps_non_python_env_definition(tmp_path):
-    """Non-Python env-def files (Singularity.def, filter JSON) stay editable."""
+    """Non-Python env-def files, such as a filter JSON, stay editable."""
     src, _ = ToolInstance._packaged_env_def(_OVERRIDE_TOOLKIT)
     (src_extra := src / "extra_env_asset.json").write_text("{}\n")
     try:
@@ -2886,3 +3220,20 @@ def test_env_build_waits_for_another_process_and_reuses_its_env(tmp_path: Path, 
     mock_create.assert_not_called()
     assert inst._env_ready is True
     assert "Another process is building the esm2 environment" in caplog.text
+
+
+# ── Micromamba config ───────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("system", "copies"), [("Darwin", True), ("Linux", False)])
+def test_micromamba_config_copies_packages_only_on_macos(monkeypatch, tmp_path, system, copies):
+    """An existing config gains proto's settings once, keeps the user's own lines, and copies only on macOS."""
+    monkeypatch.setattr("proto_tools.utils.tool_instance.platform.system", lambda: system)
+    condarc = tmp_path / "condarc"
+    condarc.write_text("register_envs: true\nssl_verify: /corp/ca.pem\n")
+
+    ToolInstance._configure_micromamba_root(tmp_path)
+    ToolInstance._configure_micromamba_root(tmp_path)
+
+    expected = ["register_envs: false", "ssl_verify: /corp/ca.pem"] + ["always_copy: true"] * copies
+    assert sorted(condarc.read_text().splitlines()) == sorted(expected)

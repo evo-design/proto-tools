@@ -23,6 +23,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from proto_tools.backends import REFERENCE
 from proto_tools.mcp import tools as impl
 from proto_tools.mcp.device import DeviceUnavailableError, resolve_device
 from proto_tools.tools.tool_registry import ToolRegistry, ToolSpec
@@ -459,10 +460,11 @@ def _cmd_agent_context(_args: argparse.Namespace) -> int:
 
 def _cmd_eject_standalone(args: argparse.Namespace) -> int:
     """Copy a tool's standalone env-def dir into the working tree for overriding."""
-    dest = ToolInstance.eject_standalone(args.tool, Path(args.dir))
-    # dest.name is the normalized toolkit (folder name), which may differ from
-    # args.tool (e.g. a tool key); the override var is keyed on the folder name.
-    var = f"PROTO_{dest.name.upper().replace('-', '_')}_STANDALONE_DIR"
+    # The override var is keyed on the folder name, which may differ from args.tool (e.g. a tool key).
+    toolkit = ToolInstance._normalize_toolkit(args.tool)
+    backend = ToolInstance._resolve_backend_name(toolkit, args.backend)
+    dest = ToolInstance.eject_standalone(toolkit, Path(args.dir), backend)
+    var = ToolInstance._standalone_override_var(toolkit, backend)
     print(f"Copied {dest.name} standalone env definition to {dest}")
     print("Edit setup.sh (and the other files) there, then point proto-tools at it:")
     print(f"  export {var}={dest}")
@@ -523,23 +525,46 @@ def _modal_auth_check() -> tuple[str, str | None]:
     return f"OK via {mechanism}", None
 
 
-def _proto_home_check() -> tuple[str, str | None]:
-    """Return the PROTO_HOME line, and the remedy when it cannot be written to.
+def _writable_check(path: Path, var: str) -> tuple[str, str | None]:
+    """Return the writability line for a storage root, and the remedy when it is read-only.
 
     A directory that does not exist yet is not a fault: it is created on first use. What
     matters is whether the nearest existing ancestor can be written to.
     """
-    from proto_tools.utils.proto_home import get_proto_home
-
-    home = get_proto_home()
-    existing = next((p for p in (home, *home.parents) if p.exists()), home)
+    existing = next((p for p in (path, *path.parents) if p.exists()), path)
     if not os.access(existing, os.W_OK):
         return (
-            f"{home}   writable: no ({existing} is read-only)",
-            f"Grant write access to {existing}, or point PROTO_HOME at a writable directory.",
+            f"{path}   writable: no ({existing} is read-only)",
+            f"Grant write access to {existing}, or point {var} at a writable directory.",
         )
-    suffix = "writable: yes" if existing == home else "writable: yes (created on first use)"
-    return f"{home}   {suffix}", None
+    suffix = "writable: yes" if existing == path else "writable: yes (created on first use)"
+    return f"{path}   {suffix}", None
+
+
+def _proto_home_check() -> tuple[str, str | None]:
+    """Return the PROTO_HOME line, and the remedy when it cannot be written to."""
+    from proto_tools.utils.proto_home import get_proto_home
+
+    return _writable_check(get_proto_home(), "PROTO_HOME")
+
+
+def _tool_envs_check() -> tuple[str, str | None]:
+    """Return the tool envs line when ``PROTO_TOOL_ENVS`` moves them, and nothing when it does not.
+
+    By default the envs sit inside ``PROTO_HOME``, which the line above already covers. An
+    override is a second directory that has to be writable, and without this the first env
+    build is the only thing that would find out.
+    """
+    from proto_tools.utils.proto_home import TOOL_ENVS_DIR_VAR, get_tool_envs_dir
+
+    configured = os.environ.get(TOOL_ENVS_DIR_VAR)
+    if not configured:
+        return "", None
+    try:
+        tool_envs = get_tool_envs_dir()
+    except ValueError as error:
+        return f"{configured}   unusable", str(error)
+    return _writable_check(tool_envs, TOOL_ENVS_DIR_VAR)
 
 
 def _temp_space_check() -> tuple[str, str | None]:
@@ -580,6 +605,14 @@ def _workspace_lines() -> dict[str, str]:
     return lines
 
 
+def _gpus_line() -> str:
+    """Format a comma-separated summary of all detected accelerators across device kinds, or ``"none"``."""
+    from proto_tools.utils.system_info import get_accelerator_info
+
+    devices = [f"{gpu['device']} {gpu['name']} ({gpu['memory_gb']} GB)" for gpu in get_accelerator_info()]
+    return ", ".join(devices) or "none"
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     """Report whether this environment can run tools, and name the fix for whatever cannot."""
     lines: dict[str, str] = {}
@@ -588,9 +621,12 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     for label, check in (
         ("modal auth", _modal_auth_check),
         ("PROTO_HOME", _proto_home_check),
+        ("tool envs", _tool_envs_check),
         ("temp space", _temp_space_check),
     ):
-        lines[label], remedy = check()
+        line, remedy = check()
+        if line:
+            lines[label] = line
         if remedy:
             remedies.append(f"{label}: {remedy}")
 
@@ -598,12 +634,22 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     # report a workspace this machine cannot actually reach.
     if not any(r.startswith("modal auth:") for r in remedies):
         lines.update(_workspace_lines())
+    lines["GPUs"] = _gpus_line()
 
     if args.json:
         print(_dump_json({"checks": lines, "remedies": remedies}))
         return 1 if remedies else 0
 
-    order = ["modal auth", "workspace", "environment", "apps deployed", "PROTO_HOME", "temp space"]
+    order = [
+        "modal auth",
+        "workspace",
+        "environment",
+        "apps deployed",
+        "PROTO_HOME",
+        "tool envs",
+        "temp space",
+        "GPUs",
+    ]
     for label in order:
         if label in lines:
             print(f"{label:<16}: {lines[label]}")
@@ -720,6 +766,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--dir",
         default="./proto_standalone",
         help="Destination root; the copy lands in <dir>/<toolkit>/ (default: ./proto_standalone).",
+    )
+    p_eject.add_argument(
+        "--backend",
+        default=REFERENCE,
+        help="Backend whose folder to copy; a backend with its own folder lands in <dir>/<toolkit>__<backend>/.",
     )
     p_eject.set_defaults(func=_cmd_eject_standalone)
 

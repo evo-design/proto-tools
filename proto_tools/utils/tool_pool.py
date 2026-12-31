@@ -16,10 +16,15 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from proto_tools.backends import REFERENCE
 from proto_tools.utils.base_config import RANDOM_SEED_UPPER_BOUND
 from proto_tools.utils.device import (
-    determine_visible_devices,
-    number_of_visible_gpus,
+    ACCELERATOR_KINDS,
+    device_shortfall,
+    parse_device_string,
+    resolve_device,
+    visibility_note,
+    visible_gpus,
 )
 from proto_tools.utils.fanout import (
     DeviceCapability,
@@ -139,8 +144,14 @@ class WorkerSlot:
     env_overrides: dict[str, str] | None = None
 
 
+def _devices_of_kind(devices: list[str], device: str) -> list[str]:
+    """Filter pool devices to the accelerator kind of ``device``, or return all of them for non-accelerators."""
+    kind = parse_device_string(device).kind
+    return [d for d in devices if parse_device_string(d).kind == kind] if kind in ACCELERATOR_KINDS else list(devices)
+
+
 def _compute_worker_layout(
-    tool_key: str,
+    worker_prefix: str,
     config: Any,
     gpu_devices: list[str],
     cpus_budget: int,
@@ -167,7 +178,8 @@ def _compute_worker_layout(
       scheduler (the default for every CPU tool unless it explicitly opts in).
 
     Args:
-        tool_key (str): Tool registry key, used to derive worker names.
+        worker_prefix (str): Prefix for worker names (the tool registry key, plus
+            ``__<backend>`` for backends with their own directory).
         config (Any): Tool config — read for ``gpus_per_instance`` and
             ``cpus_per_instance``.
         gpu_devices (list[str]): Resolved GPU device strings from the pool.
@@ -188,7 +200,7 @@ def _compute_worker_layout(
                 slots.append(
                     WorkerSlot(
                         device_id=device_str,
-                        worker_name=f"{tool_key}-pool-{device_str.replace(':', '_').replace(',', '_')}",
+                        worker_name=f"{worker_prefix}-pool-{device_str.replace(':', '_').replace(',', '_')}",
                         device_override=device_str,
                     )
                 )
@@ -206,7 +218,7 @@ def _compute_worker_layout(
             slots.append(
                 WorkerSlot(
                     device_id=device_str,
-                    worker_name=f"{tool_key}-pool-{device_str.replace(':', '_').replace(',', '_')}",
+                    worker_name=f"{worker_prefix}-pool-{device_str.replace(':', '_').replace(',', '_')}",
                     device_override=device_str,
                 )
             )
@@ -228,7 +240,7 @@ def _compute_worker_layout(
     return [
         WorkerSlot(
             device_id=f"cpu#{i}",
-            worker_name=f"{tool_key}-pool-cpu-{i}",
+            worker_name=f"{worker_prefix}-pool-cpu-{i}",
             device_override="cpu",
             env_overrides=cpu_thread_env,
         )
@@ -309,11 +321,15 @@ class ToolPool:
         Args:
             gpus (GpuSpec): GPUs available to the pool. Accepts:
 
-                - ``"all"`` (default): every visible GPU.
-                - ``int N``: the first N visible GPUs (errors if N exceeds visible).
+                - ``"all"`` (default): every visible GPU, of every kind.
+                - ``int N``: the first N visible GPUs of each kind present (errors if no kind
+                  has N).
                 - ``list[str]``: explicit device strings (e.g.
-                  ``["cuda:0", "cuda:2"]``); validated against the visible set.
+                  ``["cuda:0", "cuda:2"]`` or ``["mps:0"]``); validated against the visible set.
                 - ``0``: explicit CPU-only mode; no GPU detection runs.
+
+                Each dispatch uses only devices matching the accelerator kind its config resolved
+                to (e.g. at most ``mps:0`` on Apple silicon).
             cpus (int | None): Total CPU budget for CPU fan-out. ``None`` (default)
                 resolves to ``min(_detect_cpus(), 4)`` — a conservative cap that
                 won't blow up memory on many-core nodes. Pass an explicit integer
@@ -327,29 +343,39 @@ class ToolPool:
         self._token: contextvars.Token[ToolPool | None] | None = None
 
     def _resolve_gpus(self) -> list[str]:
-        """Resolve ``gpus_arg`` to a concrete list of device strings."""
+        """Resolve ``self._gpus_arg`` into concrete device strings from the visible devices of each kind."""
         gpus = self._gpus_arg
         if isinstance(gpus, list):
-            devices = list(gpus)
-            if devices:
-                determine_visible_devices(devices)  # type: ignore[arg-type]
+            devices = [resolve_device(d, kinds=ACCELERATOR_KINDS) for d in gpus]
+            for entry in devices:
+                spec = parse_device_string(entry)
+                if spec.kind not in ACCELERATOR_KINDS:
+                    raise ValueError(f"ToolPool gpus lists {entry!r}, which is not a GPU")
+                visible = len(visible_gpus(spec.kind))
+                # An auto entry names no index, so only its count is checked
+                if spec.devices is None and spec.count > visible:
+                    raise RuntimeError(
+                        f"ToolPool gpus lists {entry!r} but only {visible} are visible "
+                        f"({visibility_note((spec.kind,)) or 'no visibility setting'})"
+                    )
+                if (shortfall := device_shortfall(entry, visible)) is not None:
+                    raise ValueError(f"ToolPool gpus lists {entry!r}: {shortfall}")
             return devices
         if gpus == "all":
-            n = number_of_visible_gpus()
-            return [f"cuda:{i}" for i in range(n)]
+            return [str(gpu) for gpu in visible_gpus()]
         if isinstance(gpus, int):
             if gpus < 0:
                 raise ValueError(f"gpus must be >= 0, got {gpus}")
             if gpus == 0:
                 return []
-            visible = number_of_visible_gpus()
+            by_kind = [ids for kind in ACCELERATOR_KINDS if (ids := [str(gpu) for gpu in visible_gpus(kind)])]
+            visible = max((len(ids) for ids in by_kind), default=0)
             if gpus > visible:
-                cuda_visible = os.environ.get("CUDA_VISIBLE_DEVICES", "(unset)")
                 raise RuntimeError(
                     f"ToolPool requested gpus={gpus} but only {visible} are visible "
-                    f"(CUDA_VISIBLE_DEVICES={cuda_visible})"
+                    f"({visibility_note(ACCELERATOR_KINDS) or 'no visibility setting'})"
                 )
-            return [f"cuda:{i}" for i in range(gpus)]
+            return [device for ids in by_kind for device in ids[:gpus]]
         raise TypeError(f"gpus must be 'all', a non-negative int, or a list of device strings; got {gpus!r}")
 
     def __enter__(self) -> "ToolPool":
@@ -439,9 +465,13 @@ class ToolPool:
             finally:
                 _pool_executing.reset(token)
 
-        # Build the worker layout. Empty list = tool didn't opt in to fan-out
-        # (gpus_per_instance==0 and cpus_per_instance is None) → single direct call.
-        slots = _compute_worker_layout(tool_key, config, list(self._gpu_devices), self.cpus)
+        # Build worker layout (empty list = no fan-out, single direct call); separate backend
+        # folders get distinct slot names.
+        backend = ToolInstance._env_backend(spec.toolkit_dir.name, config.backend or REFERENCE)
+        worker_prefix = tool_key if backend == REFERENCE else f"{tool_key}__{backend}"
+        slots = _compute_worker_layout(
+            worker_prefix, config, _devices_of_kind(self._gpu_devices, config.device), self.cpus
+        )
 
         if not slots:
             token = _pool_executing.set(True)
@@ -484,21 +514,17 @@ class ToolPool:
             def _run_local_partition(assignment: WorkerAssignment) -> tuple[list[tuple[int, Any]], Any]:
                 """Run a single partition on a local worker."""
                 pool_token = _pool_executing.set(True)
-                # A ToolPool is inherently a persist context: partition workers are
-                # named per-slot and must be reusable across dispatch calls. Force
-                # _persist_mode on for this partition's execution so the
-                # named-instance kwarg passed to ``func`` auto-creates under its
-                # key (idempotent if the caller already entered ``with pool:``).
+                # Force _persist_mode inside partitions so named per-slot workers auto-create and
+                # stay reusable across dispatches.
                 persist_token = _persist_mode.set(True)
                 try:
                     slot = slot_by_device_id[assignment.device.device_id]
-                    # Pre-create the ToolInstance with this slot's env_overrides so
-                    # the worker subprocess inherits OMP/MKL pinning before its
-                    # first request. Idempotent: if the slot already created it
-                    # earlier, the cached instance is returned and env stays put.
+                    # Pre-create the slot's ToolInstance with its env_overrides so thread pinning
+                    # applies before the first request (idempotent if already cached).
                     if slot.env_overrides is not None:
                         ToolInstance.get(
                             tool_key,
+                            backend=backend,
                             instance_name=slot.worker_name,
                             env_overrides=slot.env_overrides,
                         )
@@ -508,9 +534,7 @@ class ToolPool:
                         update={f: [getattr(inputs, f)[idx] for idx in partition_indices] for f in active_iter_fields}
                     )
 
-                    # A stochastic tool seeds once per execution, so partitions sharing one seed
-                    # would draw identically at matching positions. Rebase on the partition's
-                    # first item, which is unique across partitions since they are disjoint.
+                    # Rebase seed per disjoint partition so stochastic tools don't repeat draws.
                     updates: dict[str, Any] = {"device": slot.device_override}
                     if spec.stochastic and config.seed is not None:
                         updates["seed"] = derive_chunk_seed(config.seed, partition_indices[0], RANDOM_SEED_UPPER_BOUND)

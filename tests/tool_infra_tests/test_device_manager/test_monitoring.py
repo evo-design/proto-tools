@@ -43,7 +43,7 @@ def test_tool_instance_get_memory_stats_no_worker():
     ToolInstance.clear_all()
 
 
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 @pytest.mark.slow
 def test_memory_stats():
     """Test memory stats via both ToolInstance and DeviceManager access paths."""

@@ -15,6 +15,7 @@ from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
     ConfigField,
     DifferentiableTerm,
+    GPUToolConfig,
     GradientConfig,
     GradientInput,
     GradientMetadata,
@@ -262,7 +263,7 @@ class BorzoiGradientOutput(GradientOutput):
     )
 
 
-class BorzoiGradientConfig(GradientConfig):
+class BorzoiGradientConfig(GPUToolConfig, GradientConfig):
     """Configuration for the Borzoi regulatory-activity gradient tool.
 
     Attributes:
@@ -334,12 +335,6 @@ class BorzoiGradientConfig(GradientConfig):
         default=True,
         description="Run backward pass and return gradient; set False for forward-only scoring",
     )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
-    )
 
 
 def example_input() -> BorzoiGradientInput:
@@ -366,6 +361,7 @@ def example_input() -> BorzoiGradientInput:
     output_class=BorzoiGradientOutput,
     description="Compute Borzoi track-and-bin activity gradients for relaxed DNA positions",
     uses_gpu=True,
+    gpu_only=True,
     example_input=example_input,
     cacheable=False,
     iterable_input_fields=["inputs"],
@@ -380,8 +376,6 @@ def run_borzoi_gradient(
 ) -> BorzoiGradientOutput:
     """Compute Borzoi track-activity gradients with respect to relaxed DNA logits."""
     use_flash_attn = config.species == "human"
-    if use_flash_attn and not config.device.startswith("cuda"):
-        raise ValueError("Must run on GPU to use FlashAttention with Borzoi")
 
     logger.debug("Using local worker for Borzoi gradient (%d candidate(s))", len(inputs.inputs))
     result = ToolInstance.dispatch(

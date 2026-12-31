@@ -14,9 +14,9 @@ from proto_tools.tools.inverse_folding.shared_data_models import (
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -43,7 +43,7 @@ class LigandMPNNScoringInput(BaseToolInput):
 LigandMPNNScoringOutput = InverseFoldingScoringOutput
 
 
-class LigandMPNNScoringConfig(BaseConfig):
+class LigandMPNNScoringConfig(GPUToolConfig):
     """Configuration for LigandMPNN structure-conditioned scoring.
 
     Attributes:
@@ -63,13 +63,6 @@ class LigandMPNNScoringConfig(BaseConfig):
         cutoff_for_score (float): Ligand-residue distance cutoff (Å).
     """
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on.",
-        include_in_key=False,
-        examples=["cuda", "cpu"],
-    )
     return_logits: bool = ConfigField(
         title="Return Logits",
         default=False,

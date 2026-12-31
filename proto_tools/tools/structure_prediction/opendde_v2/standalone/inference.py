@@ -64,7 +64,8 @@ def _extract_structure_and_scores(output_dir: str, include_pae_matrix: bool = Fa
         raise FileNotFoundError(f"opendde_v2: structure CIF not found for best sample: {cif_path}")
 
     metrics: dict[str, Any] = {
-        "avg_plddt": float(best_summary["plddt"]),
+        # Upstream writes mean pLDDT on 0-100; proto-tools reports 0-1.
+        "avg_plddt": float(best_summary["plddt"]) / 100.0,
         "ptm": float(best_summary["ptm"]),
         "iptm": float(best_summary["iptm"]),
         "gpde": float(best_summary["gpde"]),
@@ -304,11 +305,11 @@ class OpenDDEV2Model:
 
     def close(self) -> None:
         """Release the held runner (its model and GPU memory)."""
-        from standalone_helpers import release_cuda_memory
+        from standalone_helpers import release_gpu_memory
 
         if self.runner is not None:
             self.runner = None
-            release_cuda_memory()
+            release_gpu_memory()
         self._cache_key = None
 
 

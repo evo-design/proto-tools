@@ -4,7 +4,6 @@
 
 ![ENCODE](https://proto-bio.github.io/proto-assets/images/tool/encode/hero.png)
 
-
 > [!NOTE]
 > **License:** ENCODE retrieves data from the ENCODE portal, distributed under the ENCODE Data Use Policy. Attribution to the ENCODE portal is required when the data is redistributed. The client wrapper code is MIT-licensed. Please refer to [the data terms](https://www.encodeproject.org/help/citing-encode/) for full terms.
 
@@ -29,6 +28,8 @@ The tool queries the portal's [REST API](https://www.encodeproject.org/help/rest
 
 ## Tools
 
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+
 ### ENCODE Search (`encode-search`)
 
 Runs one portal search per query. A query is a mapping of ENCODE facet filters, such as `assay_title`, `target.label`, `biosample_ontology.term_name`, `output_type`, `assembly` and `file_format`, with optional free text. It returns files (default) or experiments with accession, parent experiment, assay, target, biosample, organism, output type, assembly, file format and type, size, MD5 checksum, replicates, preferred-default flag, lab, portal page URL and, for files, the direct download URL. Each result also reports the total match count and the request URL.
@@ -37,22 +38,13 @@ Runs one portal search per query. A query is a mapping of ENCODE facet filters, 
 
 Searches locate specific processed ENCODE files, such as the default IDR thresholded peaks for a transcription factor in a cell line or the fold-change signal for a histone mark. The download URLs and MD5 checksums can be cited or used to fetch the files for analysis. Experiment searches list the assays available for a target or biosample before choosing files.
 
-#### Usage Tips
+## Hardware Compatibility
 
-- **Filter values must match portal terms exactly.** Facets match exact, case-sensitive strings, e.g. `"TF ChIP-seq"`, `"IDR thresholded peaks"`, `"HepG2"`. Copy terms from the facet lists on the [portal search page](https://www.encodeproject.org/search/?type=File).
-- **A list matches any of its values.** `{"target.label": ["CTCF", "RAD21"]}` returns files for either target in one search and one ranked result, and lists combine across filters, e.g. several cell lines for one target. A negated list such as `{"assembly!": ["hg19", "GRCh37"]}` excludes every value.
-- **Filters that match nothing are reported in `warnings`.** The portal accepts a misspelled value or unknown facet name without error and simply returns no hits. When a search returns nothing, the tool counts each filter on its own and warns about any that match no item, with suggestions such as `'k562'` → `'K562'` or `target.lable` → `target.label`. A search with no hits and no warning means the filters are valid but no item matches all of them. Negated filters and list values are always checked, since a misspelled `key!` silently excludes nothing and a misspelled list value silently adds nothing.
-- **Use `default_only` for the canonical file.** `default_only=True` adds `preferred_default=true`, which usually leaves one file per experiment, output type and assembly. Leave it off to see per-replicate and superseded outputs.
-- **`released_only` drops archived and revoked items.** It adds `status=released` unless the query sets its own `status` filter. A key ending in `!`, e.g. `"assembly!": "hg19"`, negates a filter.
-- **`organism` is exact for experiments and inferred for files.** Experiments report their biosamples' species. Files have no organism field, so it comes from the donor (human or mouse) or the assembly (`dm6`, `ce11`, ...), and is `None` when neither identifies the species. To restrict files to a species, filter on `assembly`. For experiments, filter on `replicates.library.biosample.donor.organism.scientific_name`.
-- **Free text is fuzzy.** `search_term` matches across descriptions and metadata, which helps when facet terms are unknown. Combine it with filters to narrow the hits.
-- **The tool returns metadata, not files.** Call `output.download(directory)` to fetch the file hits. It verifies each file's MD5, skips files already downloaded, and refuses before starting when the total exceeds `max_total_bytes` (1 GB by default). Peak and quantification files are a few MB. Signal tracks, alignments and reads are often hundreds of MB to several GB. Pass `accessions` to fetch only some hits. Results export as JSON (full output) or CSV (one row per hit).
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">✓</td><td></td></tr>
+</table>
 
-## Toolkit Notes
-
-<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
-
-These apply to every ENCODE tool in this toolkit (`encode-search`).
-
-- **Requires network access.** The tool calls the live ENCODE portal over HTTPS and runs in the current Python process.
-- **Results follow the live portal.** New releases and reprocessing can add, archive or change default files. Keep the accessions and MD5 checksums with exported results for provenance.
+– not yet tested on this platform. ✗ incompatible with this platform.

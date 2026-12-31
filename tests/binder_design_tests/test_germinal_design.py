@@ -17,9 +17,9 @@ from proto_tools.tools.binder_design import (
     GerminalOutput,
     run_germinal_design,
 )
+from proto_tools.tools.binder_design.germinal.germinal_design import _UPSTREAM_METRIC_NAMES
 from proto_tools.tools.tool_registry import ToolRegistry
 from tests.conftest import make_persistent_fixture
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _persistent_tool = make_persistent_fixture("germinal")
@@ -71,6 +71,8 @@ def test_germinal_metrics_match_upstream_csv_columns():
       - germinal/utils/io.py TRAJECTORY_METRICS_TO_SAVE
       - configs/filter/{initial,final}/{vhh,scfv}.yaml
 
+    Columns whose upstream name clashes with a proto-tools metric name go through
+    ``_UPSTREAM_METRIC_NAMES`` first, so a column renamed on either side fails here.
     If Germinal renames a column, this test fails and inference.py's
     _normalize_metrics() / metric_spec must be updated together.
     """
@@ -103,8 +105,10 @@ def test_germinal_metrics_match_upstream_csv_columns():
         "external_pae",
         "external_ptm",
     }
-    missing = upstream - spec
+    missing = {_UPSTREAM_METRIC_NAMES.get(column, column) for column in upstream} - spec
     assert not missing, f"metric_spec missing upstream columns: {sorted(missing)}"
+    stale = set(_UPSTREAM_METRIC_NAMES) - upstream
+    assert not stale, f"_UPSTREAM_METRIC_NAMES renames {sorted(stale)}, which upstream no longer writes"
     assert GerminalDesignMetrics.model_fields["primary_metric"].default == "i_ptm"
 
 
@@ -348,13 +352,14 @@ def test_germinal_design_e2e_vhh_pd_l1(tmp_path):
         _assert_design_invariants(d)
         # VHH-specific: no light chain
         assert d.sequence_light is None
-    assert_metrics_in_spec(result)
 
     # Export round-trip on real outputs (only meaningful if any designs returned)
     if result.designs:
         export_dir = tmp_path / "germinal_export"
         result.export(name="pdl1", export_path=str(export_dir), file_format="pdb")
-        assert sorted(p.name for p in export_dir.glob("*.pdb")) == sorted(f"{d.design_id}.pdb" for d in result.designs)
+        assert sorted(p.name for p in (export_dir / "pdl1").glob("*.pdb")) == sorted(
+            f"{d.design_id}.pdb" for d in result.designs
+        )
 
 
 @pytest.mark.uses_gpu
@@ -401,4 +406,3 @@ def test_germinal_design_e2e_scfv_pd_l1():
         # we get the full chain in sequence_heavy with sequence_light=None — both shapes pass.
         total_len = len(d.sequence_heavy) + len(d.sequence_light or "")
         assert total_len > 150, f"scFv design {d.design_id} too short: {total_len} residues"
-    assert_metrics_in_spec(result)

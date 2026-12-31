@@ -1,0 +1,3 @@
+linux-x86_64:
+linux-aarch64:
+  incompatible: DeepPBS bundles X3DNA and DSSR binaries that are built only for Linux x86_64.

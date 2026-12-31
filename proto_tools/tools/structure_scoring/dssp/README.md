@@ -24,6 +24,8 @@ This toolkit collapses the per-residue DSSP states into a coarse three-class sum
 
 ## Tools
 
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+
 ### DSSP Secondary Structure (`dssp-secondary-structure`)
 
 Assigns secondary structure with the `mkdssp` program for a selected chain in each input structure and returns the resulting helix, sheet, and loop percentages. Inputs are supplied as one or more `DSSPStructureInput` objects, each carrying a `Structure` (or a path / coordinate string accepted by `Structure`) plus the chain identifier to analyse. Multiple structures in one call are processed independently and the results are returned in input order.
@@ -32,18 +34,13 @@ Assigns secondary structure with the `mkdssp` program for a selected chain in ea
 
 This tool is appropriate for filtering designed proteins by their secondary-structure composition, for summarising the helical or beta-sheet content of a predicted structure ensemble, and for any analysis that requires a DSSP-backed secondary-structure assignment as an upstream step in a larger pipeline. The collapsed three-class summary is the right shape for ranking or filtering large structure batches by composition.
 
-#### Usage Tips
+## Hardware Compatibility
 
-- **Select the chain to analyze, or leave `chain` empty to analyze the first chain.** `chain` is a `SingleChainSelection` (e.g. `"A"`); each input structure yields one result row for its selected chain. The input validator hard-errors when the selected chain is not present and lists the available chains. Omitting `chain` analyzes the first chain in the structure.
-- **Structures with more than 62 chains are rejected.** The DSSP standalone runs on PDB-format text, which represents a chain identifier as a single character from `A-Z`, `a-z`, or `0-9`. Structures exceeding this limit cannot be dispatched through the wrapper.
-- **Helix percentage counts DSSP states `H`, `G`, and `I`.** Sheet percentage counts state `E`. Loop percentage counts every remaining state, including `B`, `T`, `S`, the unassigned state, and the `P` polyproline-II state introduced in DSSP 4. The three percentages sum to 100 for the counted residues of the selected chain.
-- **The first model is used for multi-model structures.** Only the first model parsed by Biopython contributes to the residue counts. To analyse a specific model in an NMR ensemble or a multi-state file, extract that model into its own `Structure` before passing it in.
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
 
-## Toolkit Notes
-
-<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
-
-These apply to every DSSP tool in this toolkit (`dssp-secondary-structure`).
-
-- **Structure inputs accept either typed `Structure` objects or a path / coordinate string.** A field validator normalises raw paths and `Structure`-coercible values into `Structure` instances at input time. The wrapper writes each parsed structure to a temporary PDB file for the DSSP program and removes it after the call.
-- **Outputs are returned as typed metric objects.** Each `DSSPSecondaryStructureMetrics` result carries the analysed chain identifier and the three secondary-structure percentages, with `helix_pct`, `sheet_pct`, and `loop_pct` constrained to the range 0 to 100. Results serialise to CSV or JSON through the standard export interface.
+– not yet tested on this platform. ✗ incompatible with this platform.

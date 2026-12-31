@@ -44,7 +44,6 @@ from proto_tools.tools.inverse_folding.shared_data_models import (
 )
 from proto_tools.utils import ToolInstance, one_hot_protein_logits
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_protein_sequences
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 TEST_PDB_FILE = Path(__file__).parent.parent / "dummy_data" / "renin_af3.pdb"
@@ -587,7 +586,6 @@ def test_proteinmpnn_score_fields(pdb_structure: Structure):
     assert output.success
 
     validate_output(output)
-    assert_metrics_in_spec(output)
 
     score = output.scores[0]
 
@@ -1028,7 +1026,6 @@ def test_proteinmpnn_score_benchmark(request: pytest.FixtureRequest, pdb_structu
     config = ProteinMPNNScoringConfig(seed=42, return_logits=False)
 
     result = benchmark_twice(request, "proteinmpnn", lambda: run_proteinmpnn_score(inputs, config))
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "proteinmpnn-score"
     assert len(result.scores) == 50

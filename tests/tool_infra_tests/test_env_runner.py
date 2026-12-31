@@ -92,7 +92,7 @@ def test_cpu_run_sees_no_gpu() -> None:
     assert backend == "cpu"
 
 
-@pytest.mark.uses_gpu
+@pytest.mark.uses_gpu(kind="cuda")
 def test_cuda_run_sees_only_its_leased_gpu() -> None:
     """A cuda run sees one GPU, renumbered cuda:0, so bare "cuda" lands on the lease."""
     code = _VISIBILITY + "import torch\nprint(torch.cuda.device_count())\n"
@@ -101,29 +101,31 @@ def test_cuda_run_sees_only_its_leased_gpu() -> None:
     assert count == "1"
 
 
-@pytest.mark.uses_gpu(2)
+@pytest.mark.uses_gpu(2, kind="cuda")
 def test_cuda_run_lands_on_the_free_gpu_when_another_is_leased() -> None:
     """With cuda:0 leased elsewhere, the run gets the other physical GPU, still seen as its cuda:0."""
-    from proto_tools.utils.device import determine_visible_devices
+    from proto_tools.utils.device import accelerator_probe
     from proto_tools.utils.device_manager import DeviceManager
 
     code = _VISIBILITY + "import torch\nprint(torch.cuda.device_count())\n"
     with DeviceManager.get_instance().lease("other_tool", device="cuda:0"):
         visibility, count = run_in_env("esm2", code=code, device="cuda").strip().splitlines()[-2:]
     env = json.loads(visibility)
-    assert env["CUDA_VISIBLE_DEVICES"] == determine_visible_devices("cuda:1")
+    assert env["CUDA_VISIBLE_DEVICES"] == accelerator_probe("cuda").pin_env([1])["CUDA_VISIBLE_DEVICES"]
     assert env["RUN_IN_ENV_DEVICE"] == "cuda:0" and count == "1"
 
 
-@pytest.mark.uses_gpu(2)
+@pytest.mark.uses_gpu(2, kind="cuda")
 @pytest.mark.parametrize("device", ["cudax2", "cuda:1,0"])
 def test_multi_gpu_run_sees_its_leased_gpus_renumbered(device: str) -> None:
     """A multi-GPU lease is visible as cuda:0..N-1, in the order it was leased."""
-    from proto_tools.utils.device import determine_visible_devices
+    from proto_tools.utils.device import accelerator_probe
 
     code = _VISIBILITY + "import torch\nprint(torch.cuda.device_count())\n"
     visibility, count = run_in_env("esm2", code=code, device=device).strip().splitlines()[-2:]
     env = json.loads(visibility)
     assert env["RUN_IN_ENV_DEVICE"] == "cuda:0,cuda:1" and count == "2"
     if device == "cuda:1,0":
-        assert env["CUDA_VISIBLE_DEVICES"] == determine_visible_devices("cuda:1,0")  # leased order kept
+        assert (
+            env["CUDA_VISIBLE_DEVICES"] == accelerator_probe("cuda").pin_env([1, 0])["CUDA_VISIBLE_DEVICES"]
+        )  # leased order kept

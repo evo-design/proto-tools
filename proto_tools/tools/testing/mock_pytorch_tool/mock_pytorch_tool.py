@@ -13,10 +13,10 @@ from pydantic import BaseModel, Field
 
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -40,7 +40,7 @@ class MockPyTorchToolInput(BaseToolInput):
     )
 
 
-class MockPyTorchToolConfig(BaseConfig):
+class MockPyTorchToolConfig(GPUToolConfig):
     """Config for mock PyTorch tool.
 
     Attributes:
@@ -49,12 +49,9 @@ class MockPyTorchToolConfig(BaseConfig):
         memory_mb (int): GPU memory to allocate via buffer.
     """
 
-    device: str = ConfigField(
-        default="cuda",
-        title="Device",
-        description="Device to run on",
-        include_in_key=False,
-    )
+    def cpu_warning(self) -> str | None:
+        """Return None to suppress CPU warnings in tests."""
+        return None
 
     hidden_size: int = ConfigField(
         default=128,

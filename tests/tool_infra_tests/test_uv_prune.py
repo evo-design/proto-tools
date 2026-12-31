@@ -6,7 +6,11 @@ The background uv cache prune a successful env build starts.
 from __future__ import annotations
 
 import fcntl
+import gc
 import subprocess
+import threading
+import time
+import warnings
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -64,6 +68,26 @@ def test_schedule_detaches_and_skips_a_cache_pruned_recently(monkeypatch, tmp_pa
     (uv_prune.state_dir(cache) / "last_prune").touch()
     uv_prune.schedule(fake_uv, cache)
     assert popen.call_count == 1
+
+
+def test_a_finished_prune_is_reaped_without_a_resource_warning(tmp_path: Path, fake_uv: Path) -> None:
+    """Python warns "subprocess N is still running" for a Popen dropped unwaited, even one that has exited."""
+    cache = tmp_path / "uv_cache"
+    gc.collect()  # so only what this test leaves behind is collected below
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        uv_prune.schedule(fake_uv, cache)
+        stamp = uv_prune.state_dir(cache) / "last_prune"
+        deadline = time.monotonic() + 30
+        while not stamp.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        for thread in threading.enumerate():
+            if thread.name == "uv-prune-reaper":
+                thread.join(timeout=10)
+        gc.collect()
+
+    assert stamp.exists()
+    assert [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)] == []
 
 
 @pytest.mark.parametrize(("uv_version", "scheduled"), [(UV_VERSION, True), ("0.4.0", False)])

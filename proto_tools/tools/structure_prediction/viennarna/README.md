@@ -25,6 +25,8 @@ The reference implementation is the ViennaRNA Package, maintained by [TBI Vienna
 
 ## Tools
 
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+
 ### ViennaRNA Secondary Structure Prediction (`viennarna-prediction`)
 
 Folds each input sequence to its minimum-free-energy secondary structure, returning the structure in dot-bracket notation and the minimum free energy in kcal/mol for every sequence.
@@ -33,20 +35,13 @@ Folds each input sequence to its minimum-free-energy secondary structure, return
 
 Use this to predict the base-pairing of mRNAs, non-coding RNAs, riboswitches, aptamers, or designed RNA constructs from sequence alone, for example to check whether a designed UTR or guide RNA folds as intended, or to rank candidate sequences by the stability of their predicted fold.
 
-#### Usage Tips
+## Hardware Compatibility
 
-- **`temperature` (default `37.0`, degrees Celsius) sets the folding temperature.** The energy model is temperature-dependent, so the predicted structure and free energy change with it. Keep the default for physiological predictions and change it to model other conditions.
-- **`use_dna_params` (default `False`) also changes how the input is read.** When `False`, any `T` in a sequence is converted to `U` and the sequence is folded as RNA with the Turner 2004 parameters. Set it `True` to fold the sequence as DNA with the Mathews 2004 DNA parameters and no `T`-to-`U` conversion.
-- **Set `circ` to `True` for circular molecules.** Plasmids, viroids, and circular RNAs fold differently from linear strands, and the default treats the sequence as linear.
-- **`no_lonely_pairs` (default `False`) forbids isolated base pairs.** Enabling it removes length-one helices, which often yields more physically realistic structures.
-- **`dangles` (default `2`) sets dangling-end energy treatment.** Choose `0` to ignore dangling ends, `1` for minimal, `2` for multibranch, or `3` for the most accurate model.
-- **`max_bp_span` (default `-1`, unlimited) caps the base-pair span.** Set a positive value to forbid long-range pairs, which is useful for very long sequences or local-structure analysis.
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
 
-## Toolkit Notes
-
-<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
-
-These apply to every ViennaRNA tool in this toolkit (`viennarna-prediction`).
-
-- **Runs on CPU.** ViennaRNA is a fast C package and does not use a GPU. Folding is near-instant for typical sequences, and runtime grows as the cube of sequence length, so very long inputs are slower.
-- **Predicts secondary structure only.** The output is a base-pairing pattern and a free energy, not three-dimensional atomic coordinates; use a tertiary-structure method when 3D is needed.
+– not yet tested on this platform. ✗ incompatible with this platform.

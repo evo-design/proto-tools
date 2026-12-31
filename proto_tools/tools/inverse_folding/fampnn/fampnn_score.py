@@ -17,10 +17,10 @@ from proto_tools.tools.inverse_folding.fampnn._readable import fampnn_readable_p
 from proto_tools.tools.inverse_folding.shared_data_models import flat_readable_positions, to_model_numbering
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -137,7 +137,7 @@ class FAMPNNScoreInput(BaseToolInput):
     )
 
 
-class FAMPNNScoreConfig(BaseConfig):
+class FAMPNNScoreConfig(GPUToolConfig):
     """Configuration for FAMPNN mutation scoring.
 
     Attributes:
@@ -178,12 +178,6 @@ class FAMPNNScoreConfig(BaseConfig):
         default=1.5,
         gt=0.0,
         description="Step scale (eta) for sidechain diffusion",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
 
 

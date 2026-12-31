@@ -17,10 +17,10 @@ from proto_tools.tools.sequence_scoring.shared_data_models import (
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -251,7 +251,7 @@ class EnformerOutput(BaseToolOutput):
 
 
 # Config:
-class EnformerConfig(BaseConfig):
+class EnformerConfig(GPUToolConfig):
     """Configuration for Enformer inference.
 
     Attributes:
@@ -261,12 +261,6 @@ class EnformerConfig(BaseConfig):
         device (str): Device used for inference.
     """
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
-    )
     output_tracks: list[int] = ConfigField(
         title="Output Tracks",
         default=[0],

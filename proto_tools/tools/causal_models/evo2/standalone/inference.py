@@ -57,7 +57,7 @@ class Evo2Model:
         """Load the engine on one GPU; keep checkpoint conversion in the model cache."""
         if device == "cpu":
             raise ValueError("Evo 2 Flash inference requires an NVIDIA GPU")
-        from standalone_helpers import get_subprocess_device_env
+        from standalone_helpers import get_subprocess_device_env, gpu_shares_system_memory
 
         os.environ["CUDA_VISIBLE_DEVICES"] = get_subprocess_device_env(device)["CUDA_VISIBLE_DEVICES"]
         os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
@@ -67,8 +67,14 @@ class Evo2Model:
         _drop_incomplete_conversions(Path(default_cache_dir()))
         logger.update_status("Loading Evo 2 weights")
 
+        # vLLM reserves a fraction of GPU memory; on a GPU that shares system RAM, evo2_flash's 0.85 starves the host.
+        engine_kwargs = {"gpu_memory_utilization": 0.4} if gpu_shares_system_memory() else {}
+        if torch.cuda.get_device_capability() == (12, 1):
+            # FlashInfer has no fp8_gemm tactic profiles for this architecture, so autotuning costs ~50 min per cold start.
+            os.environ.setdefault("VLLM_FLASHINFER_AUTOTUNE_SKIP_OPS", "fp8_gemm")
+
         def construct() -> None:
-            self.model = Evo2(self.model_checkpoint, local_path=self.local_path)
+            self.model = Evo2(self.model_checkpoint, local_path=self.local_path, **engine_kwargs)
 
         if self.local_path is None:
             from huggingface_hub import constants

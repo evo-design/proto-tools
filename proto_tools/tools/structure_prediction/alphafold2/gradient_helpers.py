@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 from pydantic import Field, PositiveFloat, PositiveInt, field_validator
 
+from proto_tools.backends import REFERENCE, BackendDevices
 from proto_tools.entities.structures import BFactorType, Structure
 from proto_tools.tools.structure_prediction.alphafold2.alphafold2 import AlphaFold2Metrics
 from proto_tools.utils import (
@@ -29,6 +30,7 @@ from proto_tools.utils import (
     AminoAcid,
     ConfigField,
     DifferentiableTerm,
+    GPUToolConfig,
     GradientConfig,
     GradientMetadata,
     GradientOutput,
@@ -498,7 +500,7 @@ class AlphaFold2StructureGradientOutput(GradientOutput):
         (base.parent / f"{base.name}.json").write_text(json.dumps(payload, indent=2))
 
 
-class AlphaFold2DesignGradientConfig(GradientConfig):
+class AlphaFold2DesignGradientConfig(GPUToolConfig, GradientConfig):
     """Settings shared by the three AlphaFold2 design-gradient protocols.
 
     Attributes:
@@ -516,6 +518,9 @@ class AlphaFold2DesignGradientConfig(GradientConfig):
             branch (``soft < 1``) still sees the logits as supplied.
         device (str): Device to run the model on.
     """
+
+    # The colabfold ports run inference only; no port ships a backward pass.
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}}
 
     if TYPE_CHECKING:
         # Declared by each leaf config, narrowed to that protocol's own terms.
@@ -544,9 +549,6 @@ class AlphaFold2DesignGradientConfig(GradientConfig):
         title="Excluded Amino Acids",
         default=None,
         description="Single-letter codes the softmax never picks at designed positions (e.g. ['C'] for no Cys)",
-    )
-    device: str = ConfigField(
-        title="Device", default="cuda", description="Device to run the model on", include_in_key=False
     )
 
     @field_validator("excluded_amino_acids", mode="before")

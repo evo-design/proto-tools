@@ -2,9 +2,10 @@
 
 import pytest
 
+from proto_tools.backends import REFERENCE
 from proto_tools.tools.tool_registry import ToolRegistry, ToolSpec
 from proto_tools.utils.base_config import BaseConfig
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
+from tests import _selection
 from tests.tool_infra_tests.pytest_helpers import (
     EXCLUDED_CATEGORIES,
     SKIP_CI_TOOLKITS,
@@ -218,6 +219,8 @@ def _build_seed_test_params() -> list:
 
         marks: list = []
 
+        if spec.has_standalone_env:
+            marks.append(pytest.mark.uses_env)
         if spec.uses_gpu:
             gpu_count = parse_min_gpu_count(spec.device_count)
             marks.append(pytest.mark.uses_gpu(gpu_count))
@@ -244,18 +247,16 @@ def test_all_tools_seed_reproducibility(spec: ToolSpec, tmp_path):
 
     r1 = spec.function(inputs, config)
     assert r1.success, f"First run of {spec.key} failed: {r1.errors}"
-    assert_metrics_in_spec(r1)
 
     r2 = spec.function(inputs, config)
     assert r2.success, f"Second run of {spec.key} failed: {r2.errors}"
-    assert_metrics_in_spec(r2)
 
     r1.approx_equal(r2, **seed_tolerance(spec.key))
 
 
 @pytest.mark.extensive
 @pytest.mark.parametrize("spec", _build_seed_test_params())
-def test_all_tools_seed_reproducibility_persistent(spec: ToolSpec, tmp_path):
+def test_all_tools_seed_reproducibility_persistent(spec: ToolSpec, tmp_path, request: pytest.FixtureRequest):
     """Same seed produces identical output across dispatches to a persistent worker."""
     from proto_tools.utils.tool_instance import ToolInstance
 
@@ -274,13 +275,11 @@ def test_all_tools_seed_reproducibility_persistent(spec: ToolSpec, tmp_path):
     inputs, config = build_inputs_and_config(spec, tmp_path, {"seed": 42})
     tool_dir = spec.source_file.parent.name
 
-    with ToolInstance.persist_tool(tool_dir):
+    with ToolInstance.persist_tool(tool_dir, backend=_selection.warm_backend(request.node) or REFERENCE):
         r1 = spec.function(inputs, config)
         assert r1.success, f"First run of {spec.key} failed: {r1.errors}"
-        assert_metrics_in_spec(r1)
 
         r2 = spec.function(inputs, config)
         assert r2.success, f"Second run of {spec.key} failed: {r2.errors}"
-        assert_metrics_in_spec(r2)
 
         r1.approx_equal(r2, **seed_tolerance(spec.key))

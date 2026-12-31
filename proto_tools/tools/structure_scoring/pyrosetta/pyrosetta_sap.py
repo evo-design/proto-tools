@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from proto_tools.backends import REFERENCE
 from proto_tools.entities.structures import Structure
 from proto_tools.tools.structure_scoring.pyrosetta.pyrosetta_relax import PyRosettaRelaxConfig
 from proto_tools.tools.structure_scoring.pyrosetta.shared_data_models import (
@@ -73,7 +74,7 @@ class PyRosettaSAPMetrics(Metrics):
         "sap_score": {
             "availability": "always",
             "type": "float",
-            "min": 0.0,
+            "min": None,
             "max": None,
             "better_values_are": "lower",
         },
@@ -143,7 +144,7 @@ class PyRosettaSAPConfig(BaseConfig):
         return inputs.model_copy(update={"inputs": relax_inputs_via_pyrosetta(inputs.inputs, self.relax_config)})
 
     @classmethod
-    def reload_fields(cls) -> set[str] | None:
+    def reload_fields(cls, backend: str = REFERENCE) -> set[str] | None:  # noqa: ARG003 -- config contract
         """Return ``None`` so SAP reuses the live worker whatever score function it was started for."""
         return None
 

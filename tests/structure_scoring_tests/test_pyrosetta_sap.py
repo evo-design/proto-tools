@@ -12,7 +12,6 @@ from proto_tools.tools.structure_scoring.pyrosetta.pyrosetta_sap import (
 )
 from proto_tools.tools.structure_scoring.pyrosetta.shared_data_models import ScoringStructureInput
 from tests.conftest import benchmark_twice
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 TEST_PDB = str(Path(__file__).parent.parent / "dummy_data" / "renin_af3.pdb")
@@ -52,7 +51,6 @@ def test_sap_input_rejects_invalid_chain():
 def test_run_pyrosetta_sap_on_pdb():
     structure = Structure(structure=TEST_PDB)
     result = run_pyrosetta_sap(PyRosettaSAPInput(inputs=[structure]))
-    assert_metrics_in_spec(result)
 
     assert result.success
     assert result.tool_id == "pyrosetta-sap"

@@ -25,6 +25,8 @@ The reference implementation is open-sourced at [bytedance/Protenix](https://git
 
 ## Tools
 
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+
 ### Protenix Structure Prediction (`protenix-prediction`)
 
 Predicts the 3D structure of a biomolecular complex. Each input complex can combine protein, DNA, RNA, and ligand chains, with optional post-translational and nucleotide modifications; the assembly is folded by Protenix and returned as a predicted `Structure` per complex with confidence metrics: average pLDDT, pTM, interface pTM, per-chain and pairwise-chain scores, a global predicted distance error, and predicted aligned error.
@@ -33,22 +35,13 @@ Predicts the 3D structure of a biomolecular complex. Each input complex can comb
 
 This tool predicts the structure of multi-component assemblies such as protein-DNA and protein-RNA complexes, protein-ligand binding poses, and chains carrying modified residues. For a multi-chain complex it also reports how confidently the chains are placed relative to one another: interface pTM (ipTM) gives a single 0-to-1 score for the overall inter-chain arrangement, per-chain-pair ipTM scores each individual interface, and the cross-chain blocks of the PAE matrix show which specific inter-chain regions are positioned confidently versus uncertainly. These let you rank or filter predicted complexes and judge whether a docking pose or binding interface is reliable before trusting it downstream.
 
-#### Usage Tips
+## Hardware Compatibility
 
-- **`model_name` selects the accuracy/speed trade-off.** The default `protenix_base_default_v1.0.0` is the most accurate (10 Pairformer cycles, 200 diffusion steps); the `mini` and `tiny` variants are far faster with fewer cycles and steps, and `protenix_mini_esm_v0.5.0` / `protenix_mini_ism_v0.5.0` use protein language-model embeddings for MSA-free prediction.
-- **`protenix-v2` weights are gated by ByteDance.** They are not currently distributed publicly; if you have a copy, drop it into the resolved weights directory before selecting `model_name="protenix-v2"`. See [`notes/storage.md`](../../../../notes/storage.md) for path resolution.
-- **`use_msa` defaults to `True`.** A ColabFold search generates an MSA for each protein chain. Set it `False` to fold single-sequence, or use an ESM/ISM mini variant to skip alignments entirely. Precomputed MSAs attached to the input are always used and override `use_msa=False`.
-- **Diffusion sampling is controlled by `seeds` and `num_diffusion_samples`.** Protenix draws `num_diffusion_samples` (default `5`) structures per seed and keeps the best by ranking score; the total number of candidates is `len(seeds)` times `num_diffusion_samples`. Setting `seed` overrides `seeds` with a single value for reproducibility.
-- **`num_pairformer_cycles` and `num_diffusion_steps` trade accuracy for time.** Defaults are checkpoint-aware: base and constraint variants use `10` cycles and `200` steps, while mini and tiny variants use `4` cycles and `5` steps, matching each checkpoint's native upstream schedule. Override either field to apply a custom schedule regardless of `model_name`.
-- **Confidence is reported as pLDDT, pTM, ipTM, gPDE, and PAE.** `confidence_score`, the ranking score and primary metric, selects the best sample; `avg_plddt` is on a 0 to 1 scale and PAE and gPDE are in angstroms. `has_clash` flags steric clashes. Set `include_pae_matrix` to attach the full per-token PAE matrix.
-- **Modified residues are supported.** Protein PTMs and DNA/RNA modifications are passed through as CCD codes, as in AlphaFold3.
+<table>
+<tr><th align="left">Platform</th><th><code>protenix-prediction</code></th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center" nowrap>✓ reference, colabfold</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center" nowrap>✓ reference, colabfold</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center" nowrap>✓ colabfold</td><td></td></tr>
+</table>
 
-## Toolkit Notes
-
-<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
-
-These apply to every Protenix tool in this toolkit (`protenix-prediction`).
-
-- **Requires a GPU.** Protenix runs through a PyTorch backend and needs an NVIDIA GPU; base models are memory-intensive and slower, while mini and tiny variants run on more modest hardware. CPU execution is not practical.
-- **Predictions are stochastic.** Structures come from a diffusion process, so repeated runs vary unless sampling is seeded.
-- **First-use model downloads can be flaky.** Checkpoints (base/mini/tiny variants and the ESM weights used by the `esm`/`ism` models) are fetched on first use from a ByteDance-hosted CDN (`*.tos-cn-beijing.volces.com`). That host is often slow or unreliable from outside China: a first download may stall or drop mid-transfer with an SSL/EOF error. It is transient. Re-run the tool to resume/retry the download (each variant is cached after the first successful fetch). For large base checkpoints on a slow link, allow extra time or pre-fetch the file before running.
+– not yet tested on this platform. ✗ incompatible with this platform.

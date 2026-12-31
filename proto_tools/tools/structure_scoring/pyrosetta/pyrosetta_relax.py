@@ -15,6 +15,7 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from proto_tools.backends import REFERENCE
 from proto_tools.entities.structures import Structure
 from proto_tools.tools.structure_scoring.pyrosetta.shared_data_models import (
     BETA_NOV16_CORRECTIONS,
@@ -196,7 +197,7 @@ class PyRosettaRelaxConfig(BaseConfig):
     )
 
     @classmethod
-    def reload_fields(cls) -> set[str] | None:
+    def reload_fields(cls, backend: str = REFERENCE) -> set[str] | None:  # noqa: ARG003 -- config contract
         """Restart the worker only when the beta_nov16 corrections switch, since PyRosetta inits once per process."""
         return {BETA_NOV16_CORRECTIONS}
 

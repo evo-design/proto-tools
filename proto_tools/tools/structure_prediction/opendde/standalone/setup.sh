@@ -26,10 +26,16 @@ echo "Setting up OpenDDE standalone environment..."
 # requirement) does not swap in a non-CUDA wheel. The [gpu] extra's cuequivariance /
 # triton target CUDA 12.6; if the detected platform differs, override RECOMMENDED_*
 # or adjust the pin.
-proto_install_pytorch "torch==2.7.1"
+OPENDDE_TORCH_SPEC=$(proto_torch_spec "torch==2.7.1")
+OVERRIDE_ARGS=()
+# Where the index serves no torch 2.7 (cu130), override opendde[gpu]'s own torch==2.7.1 too.
+if [ "$OPENDDE_TORCH_SPEC" != "torch==2.7.1" ]; then
+    OVERRIDE_ARGS=(--override "$(proto_uv_override_file "$OPENDDE_TORCH_SPEC")")
+fi
+proto_install_pytorch "$OPENDDE_TORCH_SPEC"
 
 echo "Installing dependencies from requirements.txt..."
-uv pip install -r requirements.txt
+uv pip install -r requirements.txt ${OVERRIDE_ARGS[@]+"${OVERRIDE_ARGS[@]}"}
 
 # ─── Weights + runtime assets ───────────────────────────────────────────────
 # OpenDDE reads checkpoints and common assets from OPENDDE_ROOT_DIR. Resolve the

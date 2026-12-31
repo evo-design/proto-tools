@@ -6,6 +6,8 @@ import os
 import tempfile
 from typing import Any, ClassVar, cast
 
+import numpy as np
+
 from proto_tools.utils.progress import progress_bar
 
 logger = logging.getLogger(__name__)
@@ -13,28 +15,36 @@ logger = logging.getLogger(__name__)
 # MSA rows the Evoformer keeps after shuffling the featurized MSA (its Config.num_msa).
 ALPHAFOLD3_NUM_MSA = 1024
 
-from proto_tools.entities.ligands import Fragment
+# Set this to keep AlphaFold3's own run folder; unset, each run goes to a temp dir and is discarded.
+OUTPUT_DIR_ENV_VAR = "PROTO_ALPHAFOLD3_OUTPUT_DIR"
+
+from proto_tools.backends import REFERENCE, BackendDevices
+from proto_tools.backends.colabfold import COLABFOLD
 from proto_tools.entities.msa import MSA
 from proto_tools.entities.structures.msa_conditioning import MSASubsampling
 from proto_tools.entities.structures.structure import BFactorType, Structure
-from proto_tools.tools.structure_prediction.msa_plan import SentMSA, af3_style_pairing, short_chain_reason
+from proto_tools.tools.structure_prediction.msa_plan import SentMSA
+from proto_tools.tools.structure_prediction.prediction_job import (
+    AF3JobJSON,
+    InlineMSA,
+    af3_msa_slots,
+    colabfold_metrics,
+    complex_to_af3_json,
+    inline_msa,
+    set_inline_msa,
+)
 from proto_tools.tools.structure_prediction.shared_data_models import (
-    Chain,
     Complex,
+    ComplexMSAs,
     MSAStructurePredictionConfig,
     StructurePredictionInput,
     StructurePredictionOutput,
     align_with_input,
-    resolve_chain_ids,
     write_paired_a3m_with_uniprot_headers,
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import ConfigField, ToolInstance
-from proto_tools.utils.device import RemoteDevice
 from proto_tools.utils.tool_io import Metrics, MetricSpec
-
-# Type alias for AlphaFold3 JSON format
-AlphaFold3JSON = dict[str, Any]
 
 
 # ============================================================================
@@ -68,7 +78,7 @@ class AlphaFold3Metrics(Metrics):
     """Per-structure metrics emitted by AlphaFold3 prediction.
 
     Metrics documented in ``metric_spec``:
-        avg_plddt (float): Average predicted LDDT score (0-100). Always present.
+        avg_plddt (float): Average predicted LDDT score (0-1). Always present.
         avg_pae (float): Average predicted aligned error. Always present.
         pae (list[list[float]]): Full per-residue PAE matrix in Å. Present when include_pae_matrix=True.
         ptm (float): Predicted TM-score (0-1). Depends on model output.
@@ -78,19 +88,21 @@ class AlphaFold3Metrics(Metrics):
     """
 
     metric_spec: ClassVar[dict[str, MetricSpec]] = {
-        "avg_plddt": {
+        "avg_plddt": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
+        "avg_pae": {
             "availability": "always",
             "type": "float",
             "min": 0.0,
-            "max": 100.0,
-            "better_values_are": "higher",
+            "max": 32.0,
+            "unit": "Å",
+            "better_values_are": "lower",
         },
-        "avg_pae": {"availability": "always", "type": "float", "min": 0.0, "max": None, "better_values_are": "lower"},
         "pae": {
             "availability": "when include_pae_matrix=True",
             "type": "list[list[float]]",
             "min": 0.0,
-            "max": None,
+            "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
         "ptm": {
@@ -156,20 +168,6 @@ class AlphaFold3Config(MSAStructurePredictionConfig):
             seeds are required for complex docking tasks, such as
             antibody-antigen docking.
 
-        output_dir (str | None): Path prefix for the AlphaFold3 output directory.
-            Appends ``_af3_results`` to the provided string. If ``None`` (default),
-            uses a temporary directory that is automatically cleaned up after inference.
-            If specified, creates a persistent directory at the given path that will
-            NOT be automatically deleted. Default: ``None``.
-
-        sif_path (str | None): Optional path to a pre-built AlphaFold3 Apptainer
-            image (``.sif``). When set, the tool runs ``apptainer exec`` or
-            ``singularity exec`` against this image instead of
-            the in-env Python install. When ``None`` (default), inference.py looks
-            for ``$VENV_PATH/alphafold3.sif`` (provisioned by setup.sh) and falls
-            back to the env-based install if absent.
-            Default: ``None``.
-
         num_recycles (int): Recycling iterations.
         num_diffusion_samples (int): Diffusion samples per seed;
             total candidates = len(seeds) * num_diffusion_samples.
@@ -197,6 +195,8 @@ class AlphaFold3Config(MSAStructurePredictionConfig):
 
     """
 
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}, COLABFOLD: {"cuda", "mps"}}
+
     name: str = ConfigField(
         title="AlphaFold3 Job Name",
         default="af3_job",
@@ -207,18 +207,6 @@ class AlphaFold3Config(MSAStructurePredictionConfig):
         title="AlphaFold3 Seeds",
         default=[0],
         description="Number of random seeds AlphaFold3 runs when the common seed field is unset.",
-    )
-
-    output_dir: str | None = ConfigField(
-        title="Output Directory Prefix",
-        default=None,
-        description="Prefix for the AlphaFold3 output directory. If None, uses temp directory with auto-cleanup.",
-    )
-
-    sif_path: str | None = ConfigField(
-        title="AlphaFold3 Apptainer Image",
-        default=None,
-        description="Pre-built AlphaFold3 .sif image. If unset, prefers provisioned sif then env.",
     )
 
     num_recycles: int = ConfigField(
@@ -233,14 +221,6 @@ class AlphaFold3Config(MSAStructurePredictionConfig):
         ge=1,
         description="Diffusion samples per seed; best by ranking score is kept. Total = len(seeds) x samples.",
     )
-
-    def remote_unsupported_reason(self, device: RemoteDevice) -> str | None:
-        """Local paths (``sif_path``, ``output_dir``) don't exist on a remote worker."""
-        if self.sif_path:
-            return f"sif_path points to a local Apptainer image not available on device='{device}'. Unset it, or run locally with device='cuda'."
-        if self.output_dir:
-            return f"output_dir writes to a local directory the caller cannot reach on device='{device}'. Unset it, or run locally with device='cuda'."
-        return None
 
     @classmethod
     def minimal(cls, **kwargs: Any) -> "AlphaFold3Config":
@@ -292,6 +272,11 @@ def run_alphafold3(
 ) -> AlphaFold3Output:
     """Predict protein 3D structures using AlphaFold3."""
     output_structures: list[Structure] = []
+    # Resolved here, so a tilde or a relative root never resolves against the worker's cwd.
+    raw_output_root = (os.environ.get(OUTPUT_DIR_ENV_VAR) or "").strip()
+    kept_output_root = os.path.abspath(os.path.expanduser(raw_output_root)) if raw_output_root else None
+    if kept_output_root and config.backend == COLABFOLD:
+        logger.warning("%s is ignored on backend 'colabfold', which runs no AlphaFold 3 install", OUTPUT_DIR_ENV_VAR)
 
     # Seeded: single seed; unseeded: fresh random seeds, count taken from config.seeds for AF3 seed-averaging.
     if config.seed is not None:
@@ -312,23 +297,20 @@ def run_alphafold3(
         step = len(base_seeds)
         model_seeds = [s + dispatch_idx * step for s in base_seeds]
 
-        input_json = _create_input_json_from_complex(
-            comp,
-            f"{config.name}_{dispatch_idx}",
-            model_seeds,
-        )
+        input_json = complex_to_af3_json(comp, f"{config.name}_{dispatch_idx}", model_seeds)
+
+        if config.backend == COLABFOLD:
+            complex_msas = inputs.msas[dispatch_idx] if inputs.msas else None
+            output_structures.append(_run_on_colabfold(config, comp, complex_msas, input_json, model_seeds, instance))
+            continue
 
         with tempfile.TemporaryDirectory() as temp_dir:
-            # Determine output directory
-            if config.output_dir is None:
-                # Create inside temp directory for auto-cleanup
-                output_dir = os.path.join(temp_dir, f"{config.name}_{dispatch_idx}_af3_results")
-            else:
-                # Create at specified path (persists after execution)
-                output_dir = f"{config.output_dir}_af3_results"
+            # A kept root survives the call; the temp dir is cleaned up with everything under it.
+            output_dir = os.path.join(kept_output_root or temp_dir, f"{config.name}_{dispatch_idx}_af3_results")
 
-            # Create input directory for MSAs
-            input_dir = os.path.join(output_dir, "af3_inputs")
+            # The worker bumps its output dir to .1 if it already exists, so the inputs sit
+            # beside the run folder in the temp dir rather than inside it.
+            input_dir = os.path.join(temp_dir, "af3_inputs")
             os.makedirs(input_dir, exist_ok=True)
 
             # Write pre-computed MSAs to A3M files (per-complex slice).
@@ -346,14 +328,10 @@ def run_alphafold3(
             with open(input_json_path, "w") as f:
                 json.dump(input_json, f, indent=2)
 
-            # Prepare dispatch input. The inference.py side picks the sif path
-            # when either config.sif_path is set or setup.sh provisioned one at
-            # $VENV_PATH/alphafold3.sif; otherwise it uses the env-based install.
             input_data = {
                 "input_json_path": input_json_path,
                 "output_dir": output_dir,
                 "device": config.device,
-                "sif_path": config.sif_path,
                 "verbose": config.verbose,
                 "include_pae_matrix": config.include_pae_matrix,
                 "num_recycles": config.num_recycles,
@@ -401,15 +379,80 @@ def run_alphafold3(
 # ============================================================================
 # Helper Functions
 # ============================================================================
+def _inline_msas(job: AF3JobJSON, sp_complex: Complex, complex_msas: ComplexMSAs | None) -> dict[int, SentMSA]:
+    """Embed per-chain MSAs inline into a ``cf-af3`` job and return rows sent per chain index."""
+    if complex_msas is None:
+        return {}
+    slots = af3_msa_slots(
+        job, sp_complex, complex_msas.per_chain, complex_msas.unpaired_per_chain, complex_msas.paired, "AlphaFold3"
+    )
+    for slot in slots:
+        # AlphaFold 3 featurises no MSA for a chain this short, where cf-af3 would: send its query alone.
+        short = InlineMSA(unpaired=[slot.entry["sequence"]]) if slot.sent.ignored_reason else None
+        set_inline_msa(slot.entry, short or inline_msa(slot.unpaired, slot.paired))
+    return {slot.chain_index: slot.sent for slot in slots}
+
+
+def _run_on_colabfold(
+    config: AlphaFold3Config,
+    sp_complex: Complex,
+    complex_msas: ComplexMSAs | None,
+    job: AF3JobJSON,
+    seeds: list[int],
+    instance: Any,
+) -> Structure:
+    """Fold one complex via ``cf-af3 --model=af3`` and return the top-ranked :class:`Structure`."""
+    msa_sent = _inline_msas(job, sp_complex, complex_msas)
+    result = ToolInstance.dispatch(
+        "alphafold3",
+        {
+            "job": job,
+            "device": config.device,
+            "seeds": seeds,
+            "num_recycles": config.num_recycles,
+            "num_diffusion_samples": config.num_diffusion_samples,
+        },
+        instance=instance,
+        config=config,
+    )
+    # The best of every seed's samples by AlphaFold 3's ranking score, which is the one cf-af3 computes for it.
+    sample = max(result["samples"], key=lambda sample: sample["ranking_score"])
+    fold = colabfold_metrics(sample["confidences"], sample["summary"], sample["ranking_score"])
+    metrics: dict[str, Any] = {
+        "avg_plddt": float(np.mean(sample["confidences"]["atom_plddts"])) / 100.0,
+        "avg_pae": fold["avg_pae"],
+        "ptm": fold["ptm"],
+        "iptm": fold["iptm"],
+        "chain_pair_iptm": fold["chain_pair_iptm"],
+        "ranking_score": fold["ranking_score"],
+    }
+    if config.include_pae_matrix:
+        metrics["pae"] = fold["pae"]
+    structure = Structure(
+        structure=sample["structure"],
+        b_factor_type=BFactorType.PLDDT,
+        metrics=AlphaFold3Metrics(**metrics),
+        source="alphafold3-prediction",
+    )
+    return align_with_input(
+        structure,
+        sp_complex.chains,
+        complex_msas=complex_msas,
+        report_msa=True,
+        msa_sent=msa_sent,
+        msa_subsampling=MSASubsampling(mode="stochastic", max_rows=ALPHAFOLD3_NUM_MSA),
+    )
+
+
 def _assign_msas_to_input_json(
-    input_json_data: AlphaFold3JSON,
+    input_json_data: AF3JobJSON,
     per_chain_msas: dict[int, MSA],
     unpaired_per_chain: dict[int, MSA] | None,
     is_paired: bool,
     sp_complex: Complex,
     input_dir: str,
     verbose: int = 0,
-) -> tuple[AlphaFold3JSON, dict[int, SentMSA]]:
+) -> tuple[AF3JobJSON, dict[int, SentMSA]]:
     """Write pre-computed MSAs to A3M files and assign paths to input JSON.
 
     AF3 takes a separate ``unpairedMsaPath`` and ``pairedMsaPath`` per protein chain
@@ -422,7 +465,7 @@ def _assign_msas_to_input_json(
     only unpaired rows gets just ``unpairedMsaPath``, so it never pairs.
 
     Args:
-        input_json_data (AlphaFold3JSON): AlphaFold3 input JSON dictionary to
+        input_json_data (AF3JobJSON): AlphaFold3 input JSON dictionary to
             update with MSA paths.
         per_chain_msas (dict[int, MSA]): Paired (row-aligned) MSAs when
             ``is_paired``, else the unpaired MSAs, keyed by chain index.
@@ -436,162 +479,26 @@ def _assign_msas_to_input_json(
         verbose (int): Verbosity level (truthy = log progress).
 
     Returns:
-        tuple[AlphaFold3JSON, dict[int, SentMSA]]: The input JSON with MSA paths populated, and
+        tuple[AF3JobJSON, dict[int, SentMSA]]: The input JSON with MSA paths populated, and
             the rows written per protein chain index.
     """
     msa_dir = os.path.join(input_dir, "msas")
     os.makedirs(msa_dir, exist_ok=True)
-
-    # Map protein-only seq_entry positions back to chain indices in sp_complex.chains.
-    protein_chains = {
-        i: ch for i, ch in enumerate(sp_complex.chains) if isinstance(ch, Chain) and ch.entity_type == "protein"
-    }
-    protein_chains_idx = list(protein_chains)
-    n_protein_chains = len(protein_chains_idx)
-    pairs = af3_style_pairing(
-        (chain.sequence for chain in protein_chains.values()),
-        sum(index in per_chain_msas for index in protein_chains),
-        is_paired,
-    )
     sent: dict[int, SentMSA] = {}
-
-    protein_seq_entry_iter = (s for s in input_json_data["sequences"] if "protein" in s)
-    for proto_pos, seq_entry in enumerate(protein_seq_entry_iter):
-        if proto_pos >= n_protein_chains:
-            break
-        chain_idx = protein_chains_idx[proto_pos]
-        msa = per_chain_msas.get(chain_idx)
-        # unpairedMsaPath gets each chain's deep unpaired MSA when available, else the
-        # primary MSA; AF3 stacks every chain's unpaired rows into the complex MSA itself.
-        unpaired_msa = (unpaired_per_chain or {}).get(chain_idx, msa)
-        if unpaired_msa is None:
-            continue
-        paired_msa = msa if pairs else None
-
-        chain_id = seq_entry["protein"]["id"]
-        if isinstance(chain_id, list):
-            chain_id = chain_id[0]
-
-        a3m_path = os.path.join(msa_dir, f"chain_{chain_id}_{chain_idx}.a3m")
-        unpaired_msa.to_a3m_file(a3m_path, query_index=0)
-        seq_entry["protein"]["unpairedMsaPath"] = os.path.relpath(a3m_path, input_dir)
-
-        if paired_msa is not None:
-            paired_a3m_path = os.path.join(msa_dir, f"chain_{chain_id}_{chain_idx}.paired.a3m")
-            write_paired_a3m_with_uniprot_headers(paired_msa, paired_a3m_path)
-            seq_entry["protein"]["pairedMsaPath"] = os.path.relpath(paired_a3m_path, input_dir)
-
-        sent[chain_idx] = SentMSA(
-            rows=len(paired_msa) if paired_msa is not None else len(unpaired_msa),
-            # Without a deep unpaired MSA the unpaired file repeats the paired rows: no extra depth.
-            unpaired_rows=len(unpaired_msa) - 1 if paired_msa is not None and unpaired_msa is not msa else 0,
-            paired=paired_msa is not None,
-            ignored_reason=short_chain_reason(protein_chains[chain_idx], "AlphaFold3"),
-        )
+    slots = af3_msa_slots(input_json_data, sp_complex, per_chain_msas, unpaired_per_chain, is_paired, "AlphaFold3")
+    for slot in slots:
+        chain_id = slot.entry["id"]
+        a3m_path = os.path.join(msa_dir, f"chain_{chain_id}_{slot.chain_index}.a3m")
+        slot.unpaired.to_a3m_file(a3m_path, query_index=0)
+        slot.entry["unpairedMsaPath"] = os.path.relpath(a3m_path, input_dir)
+        if slot.paired is not None:
+            paired_a3m_path = os.path.join(msa_dir, f"chain_{chain_id}_{slot.chain_index}.paired.a3m")
+            write_paired_a3m_with_uniprot_headers(slot.paired, paired_a3m_path)
+            slot.entry["pairedMsaPath"] = os.path.relpath(paired_a3m_path, input_dir)
+        sent[slot.chain_index] = slot.sent
         if verbose:
             logger.info(
-                f"Assigned MSA to chain {chain_id} (unpaired {len(unpaired_msa)} / paired {len(paired_msa or [])} sequences)"
+                f"Assigned MSA to chain {chain_id} "
+                f"(unpaired {len(slot.unpaired)} / paired {len(slot.paired or [])} sequences)"
             )
-
     return input_json_data, sent
-
-
-def _create_input_json_from_complex(
-    sp_complex: Complex,
-    name: str,
-    seed: int | list[int],
-) -> AlphaFold3JSON:
-    """Create input JSON data for AlphaFold3 inference from a Complex.
-
-    The "alphafold3" JSON dialect is documented here:
-    https://github.com/google-deepmind/alphafold3/blob/main/docs/input.md
-
-    Ligand chains use ``chain.ccd_code``, which the Fragment entity resolves from
-    SMILES via the CCD database:
-    https://files.wwpdb.org/pub/pdb/data/monomers/Components-smiles-stereo-oe.smi
-
-    Args:
-        sp_complex (Complex): Complex to predict.
-        name (str): Name identifier for this prediction job.
-        seed (int | list[int]): Random seed(s) for structure prediction.
-
-    Returns:
-        AlphaFold3JSON: Dictionary formatted for AlphaFold3 input JSON.
-    """
-    if isinstance(seed, int):
-        seed = [seed]
-
-    input_json_data = {
-        "name": name,
-        "modelSeeds": seed,
-        "dialect": "alphafold3",
-        "version": 2,
-        "sequences": [],
-    }
-
-    chain_ids = resolve_chain_ids(sp_complex.chains)
-    for idx, chain in enumerate(sp_complex.chains):
-        mol_type = chain.entity_type  # Currently, we use the same conventions as AlphaFold3.
-
-        if isinstance(chain, Fragment):
-            assert chain.smiles is not None  # noqa: S101 -- Fragment validator guarantees non-None
-            ccd_code = chain.ccd_code
-            if ccd_code is None:
-                raise ValueError(
-                    f"Unable to map SMILES to CCD code: {chain.smiles}. "
-                    "AlphaFold3 requires CCD codes for ligands. "
-                    "Provide a known CCD code or a SMILES string that matches the CCD database."
-                )
-            sequence_entry = {
-                "ligand": {
-                    "id": chain_ids[idx],
-                    "ccdCodes": [ccd_code],
-                }
-            }
-            input_json_data["sequences"].append(sequence_entry)  # type: ignore[attr-defined]
-            continue
-
-        sequence = chain.sequence
-
-        if mol_type == "dna" or mol_type == "rna":
-            # Ignore MSA fields for DNA and RNA. RNA still needs unpairedMsa="" (MSA-free) with
-            # --norun_data_pipeline, or AF3 featurisation rejects the chain.
-            sequence_entry = {
-                mol_type: {
-                    "id": chain_ids[idx],
-                    "sequence": sequence,
-                }
-            }
-            if mol_type == "rna":
-                sequence_entry[mol_type]["unpairedMsa"] = ""
-
-        else:
-            # templates=[] is required with --norun_data_pipeline: AF3 featurisation requires every
-            # protein chain to have templates explicitly set (even to []) when the pipeline didn't run.
-            sequence_entry = {
-                mol_type: {  # type: ignore[dict-item]
-                    "id": chain_ids[idx],
-                    "sequence": sequence,
-                    "pairedMsa": "",
-                    "unpairedMsa": "",
-                    "templates": [],
-                }
-            }
-
-        if chain.modifications:
-            alphafold3_modifications = []
-            for mod in chain.modifications:
-                if mol_type == "protein":
-                    alphafold3_modifications.append({"ptmType": mod.modification_code, "ptmPosition": mod.position})
-                elif mol_type in ("dna", "rna"):
-                    alphafold3_modifications.append(
-                        {
-                            "modificationType": mod.modification_code,
-                            "basePosition": mod.position,
-                        }
-                    )
-            sequence_entry[mol_type]["modifications"] = alphafold3_modifications  # type: ignore[assignment, index]
-
-        input_json_data["sequences"].append(sequence_entry)  # type: ignore[attr-defined]
-
-    return input_json_data

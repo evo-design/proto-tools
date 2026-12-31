@@ -29,6 +29,8 @@ miRanda ([Enright et al., 2003](https://doi.org/10.1186/gb-2003-5-1-r1)) address
 
 ## Tools
 
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+
 ### miRanda Target Scan (`miranda-scan`)
 
 Scans one or more microRNA queries against one or more RNA/DNA target sequences and returns, per target, the predicted target sites, each with its complementarity score, ViennaRNA duplex free energy, 1-indexed inclusive coordinates on both strands, percent identity and similarity, and the aligned strings.
@@ -37,19 +39,13 @@ Scans one or more microRNA queries against one or more RNA/DNA target sequences 
 
 Use this to nominate candidate microRNA target sites in a transcript before committing to experimental validation. Typical workflows scan a small panel of microRNAs (from [miRBase](https://www.mirbase.org/)) against a gene's 3'UTR to rank putative binding sites, or screen one microRNA across a set of candidate target transcripts to shortlist which are most likely regulated.
 
-#### Usage Tips
+## Hardware Compatibility
 
-- **`score_threshold` and `energy_threshold` set the sensitivity-versus-specificity trade-off.** Lowering **score_threshold** below the default of 50 and raising **energy_threshold** toward 0 from the default of -20 kcal/mol both admit weaker sites and recover more candidates at the cost of more false positives. Tighten them in the other direction for high-confidence calls.
-- **Enable `strict` for higher confidence.** **strict** defaults to off. Turning it on passes `-strict` for stringent miRNA:target 5'-seed duplex heuristics that drop noisier, lower-confidence hits.
-- **Disable `compute_energy` for a much faster score-only scan.** **compute_energy** runs the ViennaRNA free-energy phase by default. Turning it off skips that phase entirely (the reported energy is then 0.0), which is useful for quick large-scale complementarity sweeps where ΔG ranking is not yet needed.
-- **All reported positions are 1-indexed and inclusive** on both the target and the microRNA, matching biological coordinate conventions.
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
 
-## Toolkit Notes
-
-<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
-
-These apply to every miRanda tool in this toolkit (`miranda-scan`).
-
-- **microRNA queries are user-supplied.** miRanda does not ship a microRNA database; obtain query sequences from [miRBase](https://www.mirbase.org/) (or your own designs) and pass them as `mirna_queries`.
-- **Target sequences should be mRNAs or 3'UTRs, not whole genomes.** The aligner builds a query-by-target dynamic-programming matrix, so memory scales with target length. Scan transcript-scale sequences, and use `trim` to cap very long targets rather than feeding whole chromosomes.
-- **Statistical shuffling and Z-scores are not supported.** The randomization-based Z-score significance machinery is non-functional upstream and is not exposed by the wrapper. Rank candidates by score and free energy instead.
+– not yet tested on this platform. ✗ incompatible with this platform.

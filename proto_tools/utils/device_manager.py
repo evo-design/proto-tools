@@ -25,20 +25,16 @@ Configure DeviceManager through environment variables or its Python API.
 
 **Environment Variables:**
 
-- ``BIO_TOOLS_MANAGED_DEVICES``: Comma-separated list of devices for DeviceManager to allocate.
-  Accepts two formats for consistency with CUDA_VISIBLE_DEVICES:
-
-  - Numbers only: ``"0,1,2"`` (same format as CUDA_VISIBLE_DEVICES)
-  - With cuda prefix: ``"cuda:0,cuda:1,cuda:2"``
-
-  Both specify **logical** device IDs (after CUDA_VISIBLE_DEVICES filtering).
-  Default: auto-detect all visible GPUs.
+- ``BIO_TOOLS_MANAGED_DEVICES``: Comma-separated list of ``kind:N`` devices
+  (``"cuda:0,cuda:1"``, ``"mps:0"``) for DeviceManager to allocate from. Bare numbers
+  default to CUDA (``"0,1"`` means ``"cuda:0,cuda:1"``). Indices are **logical** (after
+  ``CUDA_VISIBLE_DEVICES`` filtering). Default: all visible accelerators.
 
 - ``BIO_TOOLS_OFFLOAD_STRATEGY``: Eviction strategy when GPUs are full (``"cpu"`` or ``"restart"``).
-  The default is ``"restart"``, which frees GPU memory and reloads the evicted worker on its next call.
+  Default is ``"restart"``, which shuts down the evicted worker and reloads it on its next call.
 
 - ``BIO_TOOLS_ALLOW_MULTI_DEVICE``: Allow multiple tool instances per GPU (``"true"`` or ``"false"``).
-  Default: ``"false"`` (one model per GPU).
+  Default is ``"false"`` (one model per GPU, including ``mps:0``).
 
 **CUDA_VISIBLE_DEVICES vs BIO_TOOLS_MANAGED_DEVICES:**
 
@@ -77,17 +73,23 @@ from typing import Any
 from uuid import uuid4
 
 from proto_tools.utils.device import (
-    is_exclusive_process_mode,
-    number_of_visible_gpus,
-    nvidia_smi_present,
+    _GPU_DETECT_INTERVAL_S,
+    _GPU_DETECT_RETRIES,
+    ACCELERATOR_KINDS,
+    accelerator_probe,
+    forget_libcuda_inventory,
+    gpu_detection_may_recover,
+    is_accelerator,
+    parse_device_string,
+    resolve_device,
+    visibility_note,
+    visible_gpus,
 )
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_DEVICE_PREFIXES = ("cuda", "cpu")
+SUPPORTED_DEVICE_PREFIXES = ("cpu", *ACCELERATOR_KINDS)
 
-_GPU_DETECT_RETRIES = 5
-_GPU_DETECT_INTERVAL_S = 0.5
 
 # ============================================================================
 # Configuration
@@ -153,10 +155,9 @@ class DeviceManager:
         self._allow_multiple_per_device: bool = False
         self._offload_strategy: OffloadStrategy = OffloadStrategy.RESTART
 
-        # Exclusive_Process hosts: an in-process GPU->GPU move cannot release the old GPU's
-        # CUDA context, so every GPU worker is pinned to its lease (see ``pins_gpu_workers``).
-        # Read once; nvidia-smi is too slow to ask per dispatch.
-        self._exclusive_process: bool = is_exclusive_process_mode()
+        # On Exclusive_Process hosts, pin every GPU worker to its lease since in-process moves
+        # cannot release the old CUDA context (read once; nvidia-smi is slow per dispatch).
+        self._exclusive_process: bool = _any_exclusive_mode()
         # Tests turn this off to exercise unpinned, in-process routing on an Exclusive_Process
         # node. Internal only: not a configure() option, env var, or tool config field.
         self._auto_pin_exclusive: bool = True
@@ -196,38 +197,26 @@ class DeviceManager:
 
     @staticmethod
     def _normalize_device_id(device_str: str) -> str:
-        """Normalize device string to cuda:N format.
+        """Normalize a managed device ID to ``kind:N`` form.
 
-        Accepts both formats:
-        - "0" or "1" (same as CUDA_VISIBLE_DEVICES) -> "cuda:0", "cuda:1"
-        - "cuda:0" or "cuda:1" (our format) -> "cuda:0", "cuda:1"
+        Bare integers are treated as CUDA indices (``"1"`` -> ``"cuda:1"``); all other strings are
+        returned stripped and validated later by ``_get_available_devices``.
 
         Args:
-            device_str (str): Device string in either format
+            device_str (str): Device ID (e.g., ``"1"``, ``"cuda:1"``, or ``"mps:0"``).
 
         Returns:
-            str: Normalized device string in "cuda:N" format
+            str: Normalized ``kind:N`` device ID.
         """
         device_str = device_str.strip()
-
-        # Already in cuda:N format
-        if device_str.startswith("cuda:"):
-            return device_str
-
-        # Plain number format (same as CUDA_VISIBLE_DEVICES) - interpret as logical index
-        try:
-            idx = int(device_str)
-            return f"cuda:{idx}"
-        except ValueError:
-            # Invalid format - return as-is and let validation catch it
-            return device_str
+        return f"cuda:{int(device_str)}" if device_str.isdigit() else device_str
 
     def _apply_env_overrides(self) -> None:
         """Apply environment variable overrides to configuration."""
         # BIO_TOOLS_MANAGED_DEVICES
         if "BIO_TOOLS_MANAGED_DEVICES" in os.environ:
             devices_str = os.environ["BIO_TOOLS_MANAGED_DEVICES"]
-            # Parse and normalize device IDs (supports both "0,1" and "cuda:0,cuda:1" formats)
+            # Parse and normalize device IDs ("0,1", "cuda:0,cuda:1" or "mps:0")
             raw_devices = [d.strip() for d in devices_str.split(",")]
             self._managed_devices = [self._normalize_device_id(d) for d in raw_devices]
             logger.debug(
@@ -275,7 +264,7 @@ class DeviceManager:
           auto-switch off so ``_resolve_device_conflicts`` evicts the prior worker
           via RESTART before the next one starts.
         """
-        if not is_exclusive_process_mode():
+        if not _any_exclusive_mode():
             return
         if self._offload_strategy == OffloadStrategy.CPU:
             logger.warning(
@@ -318,7 +307,7 @@ class DeviceManager:
                 orphaned = [
                     alloc
                     for alloc in list(self._allocations.values())
-                    if any(self._is_gpu(d) and d not in new_pool for d in alloc.device_ids)
+                    if any(is_accelerator(d) and d not in new_pool for d in alloc.device_ids)
                 ]
                 for alloc in orphaned:
                     logger.debug(
@@ -356,107 +345,76 @@ class DeviceManager:
     # Device Discovery
     # ------------------------------------------------------------------
 
-    def _get_available_devices(self) -> list[str]:
-        """Return list of available device IDs for DeviceManager allocation.
+    def _get_available_devices(self, kind: str | None = None) -> list[str]:
+        """Return logical device IDs available for allocation, optionally filtered by ``kind``.
 
-        Resolution order:
-        1. If managed_devices is explicitly configured (via configure() or
-           BIO_TOOLS_MANAGED_DEVICES env var), use those logical device IDs.
-        2. Otherwise, auto-detect all GPUs visible to CUDA.
-        3. If CUDA_VISIBLE_DEVICES is set, the auto-detected devices reflect
-           the logical GPU numbering after CUDA's physical-to-logical mapping.
+        Uses ``managed_devices`` when configured (via ``configure`` or
+        ``BIO_TOOLS_MANAGED_DEVICES``), otherwise all visible devices from :func:`visible_gpus`
+        (respecting ``CUDA_VISIBLE_DEVICES`` and ``PROTO_HIDDEN_ACCELERATORS``).
+
+        Args:
+            kind (str | None): Accelerator kind to filter by, or None for all kinds.
 
         Returns:
-        -------
-        list[str]
-            List of logical device IDs (e.g., ["cuda:0", "cuda:1"]) that
-            DeviceManager will allocate from.
+            list[str]: Logical device IDs (e.g., ``["cuda:0", "cuda:1"]`` or ``["mps:0"]``).
 
         Raises:
-        ------
-        ValueError
-            If managed_devices specifies device IDs that don't exist in the system.
+            ValueError: If any configured managed device is unknown or not visible.
         """
-        # If explicitly configured, validate and use that
-        if self._managed_devices is not None:
-            # Validate that managed devices actually exist
-            num_gpus = number_of_visible_gpus()
-            if num_gpus == 0 and self._managed_devices:
-                raise ValueError(
-                    f"BIO_TOOLS_MANAGED_DEVICES specifies {len(self._managed_devices)} devices "
-                    f"({', '.join(self._managed_devices)}), but no GPUs are available"
-                )
+        if self._managed_devices is None:
+            return [str(gpu) for gpu in visible_gpus(kind)]
 
-            # Extract device indices from managed_devices (e.g., "cuda:2" -> 2)
-            invalid_devices = []
-            for device_id in self._managed_devices:
-                if device_id.startswith("cuda:"):
-                    try:
-                        idx = int(device_id.split(":")[1])
-                        if idx >= num_gpus:
-                            invalid_devices.append(device_id)
-                    except (IndexError, ValueError):
-                        invalid_devices.append(device_id)
-
-            if invalid_devices:
-                raise ValueError(
-                    f"BIO_TOOLS_MANAGED_DEVICES has invalid device(s): {', '.join(invalid_devices)} "
-                    f"(only {num_gpus} GPU(s) available: cuda:0..cuda:{num_gpus - 1}); "
-                    f"format: comma-separated like 'cuda:0,cuda:1'"
-                )
-
-            return list(self._managed_devices)
-
-        # Auto-detect GPUs
-        num_gpus = number_of_visible_gpus()
-        if num_gpus == 0:
-            return []
-
-        # Return sequential logical indices based on detected GPU count
-        return [f"cuda:{i}" for i in range(num_gpus)]
+        visible = {str(gpu) for gpu in visible_gpus()}
+        if not visible and self._managed_devices:
+            raise ValueError(
+                f"BIO_TOOLS_MANAGED_DEVICES specifies {len(self._managed_devices)} devices "
+                f"({', '.join(self._managed_devices)}), but no GPUs are available"
+            )
+        invalid = [device_id for device_id in self._managed_devices if device_id not in visible]
+        if invalid:
+            raise ValueError(
+                f"BIO_TOOLS_MANAGED_DEVICES has invalid device(s): {', '.join(invalid)} "
+                f"(visible: {', '.join(sorted(visible))}); format: comma-separated like 'cuda:0,cuda:1' or 'mps:0'"
+            )
+        return [device_id for device_id in self._managed_devices if kind is None or _kind_of(device_id) == kind]
 
     # ------------------------------------------------------------------
     # Internal Helpers (deduplication)
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _is_gpu(device_id: str) -> bool:
-        """Return True if device_id refers to a CUDA GPU."""
-        return device_id.startswith("cuda")
+    def _resolve_gpu_devices(self, toolkit: str, kind: str) -> list[str]:
+        """Return allocatable devices of ``kind``, retrying briefly on cold-start misses.
 
-    def _resolve_gpu_devices(self, toolkit: str) -> list[str]:
-        """Return visible GPU device IDs, retrying a transient nvidia-smi miss.
-
-        On a GPU container cold start, nvidia-smi can briefly report 0 GPUs
-        before the driver initializes. When a GPU was requested but none are
-        visible *and* nvidia-smi exists (a GPU host, not a real CPU host),
-        re-poll ``_get_available_devices`` a few times before giving up. The
-        device pool is not cached, so each poll re-queries nvidia-smi. Returns a
-        possibly-empty list; callers raise when it stays empty.
+        Fresh GPU containers can transiently report zero GPUs while the driver initializes. When
+        none are visible and the driver is present, re-polls ``_get_available_devices`` a few
+        times before returning ``[]``.
 
         Args:
-            toolkit (str): Tool name, for the recovery log line.
+            toolkit (str): Tool name, used in the recovery log message.
+            kind (str): Requested accelerator kind.
 
         Returns:
-            list[str]: Visible GPU device IDs (e.g. ``["cuda:0"]``), or ``[]``.
+            list[str]: Logical device IDs of ``kind`` (e.g., ``["cuda:0"]``), or ``[]``.
         """
-        gpu_devices = [d for d in self._get_available_devices() if self._is_gpu(d)]
-        # No retry on a real CPU host (nvidia-smi absent → 0 is correct).
-        if gpu_devices or not nvidia_smi_present():
-            return gpu_devices
+        devices = self._get_available_devices(kind)
+        # No retry for GPUs absent by configuration or a kind with no driver; managed devices fail fast
+        if devices or self._managed_devices is not None or not gpu_detection_may_recover(kind):
+            return devices
         for attempt in range(1, _GPU_DETECT_RETRIES + 1):
             time.sleep(_GPU_DETECT_INTERVAL_S)
-            gpu_devices = [d for d in self._get_available_devices() if self._is_gpu(d)]
-            if gpu_devices:
+            forget_libcuda_inventory()
+            devices = self._get_available_devices(kind)
+            if devices:
                 logger.warning(
-                    "%s: GPU detection recovered on retry %d (~%.1fs); nvidia-smi "
-                    "transiently reported 0 GPUs (cold-start race)",
+                    "%s: %s detection recovered on retry %d (~%.1fs); the driver transiently "
+                    "reported no device (cold-start race)",
                     toolkit,
+                    kind,
                     attempt,
                     attempt * _GPU_DETECT_INTERVAL_S,
                 )
-                return gpu_devices
-        return gpu_devices
+                return devices
+        return devices
 
     @staticmethod
     def _validate_device(device: str) -> None:
@@ -490,8 +448,8 @@ class DeviceManager:
         Compatibility rules:
 
         - ``"cpu"`` — existing must be ``cpu``.
-        - ``"cuda"`` (auto single) — any single CUDA device.
-        - ``"cudaxN"`` (auto multi) — any N CUDA devices.
+        - ``"cuda"`` / ``"mps"`` (auto single) — any single device of that kind.
+        - ``"cudaxN"`` (auto multi) — any N devices of that kind.
         - ``"cuda:0"`` (specific) — exact device match.
         - ``"cuda:0,1"`` / ``"cuda:0,cuda:1"`` (specific multi) — exact
           device list match.
@@ -502,17 +460,16 @@ class DeviceManager:
         existing = self._allocations[instance_name]
         existing_str = self._device_str(existing.device_ids)
 
-        from proto_tools.utils.device import parse_device_string
-
         spec = parse_device_string(device)
 
         if spec.devices is not None:
             # Specific device(s) requested — must match exactly.
             compatible = existing.device_ids == spec.devices
         else:
-            # General CUDA requested — any GPU allocation with the
-            # right device count is compatible.
-            compatible = existing_str != "cpu" and len(existing.device_ids) == spec.count
+            # A general request: any allocation of the same kind and count is compatible.
+            compatible = len(existing.device_ids) == spec.count and all(
+                _kind_of(d) == spec.kind for d in existing.device_ids
+            )
 
         if not compatible:
             logger.info(
@@ -605,27 +562,28 @@ class DeviceManager:
             allocated.update(alloc.device_ids)
         return allocated
 
-    def _find_n_free_devices(self, n: int) -> list[str]:
-        """Find N free GPU devices.
+    def _find_n_free_devices(self, n: int, kind: str) -> list[str]:
+        """Find up to ``n`` free devices of ``kind``.
 
-        When allow_multiple_per_device=True, prefers free devices but allows
-        reusing allocated devices if needed. When False, only returns unallocated devices.
+        When ``allow_multiple_per_device`` is True, prefers unallocated devices first and falls
+        back to reusing the least-loaded allocated devices.
 
         Args:
             n (int): Number of devices needed.
+            kind (str): Accelerator kind.
 
         Returns:
-            list[str]: List of free device IDs (up to N), sorted by device index.
+            list[str]: Up to ``n`` device IDs, sorted when all are free.
         """
-        available = self._get_available_devices()
+        available = self._get_available_devices(kind)
         all_allocated = self._get_all_allocated_devices()
 
         # Find free devices first
-        free_devices = [dev for dev in available if self._is_gpu(dev) and dev not in all_allocated]
+        free_devices = [dev for dev in available if dev not in all_allocated]
 
         if self._allow_multiple_per_device and len(free_devices) < n:
             # Reuse allocated devices, prioritizing fewest allocations first
-            allocated_devices = [dev for dev in available if self._is_gpu(dev) and dev in all_allocated]
+            allocated_devices = [dev for dev in available if dev in all_allocated]
             allocated_devices.sort(key=lambda dev: len(self._get_device_allocations(dev)))
             result = free_devices + allocated_devices
             return result[:n]
@@ -637,26 +595,21 @@ class DeviceManager:
     # Device Eviction (LRU)
     # ------------------------------------------------------------------
 
-    def _ensure_n_free_devices(self, n: int, exclude_instance: str | None = None) -> list[str]:
-        """Evict LRU allocations to free N devices.
-
-        Strategy:
-        1. Start with currently free devices
-        2. Sort all allocations by last_used (LRU first)
-        3. Evict allocations until we have N free GPU slots
-        4. Raise if impossible to free N devices
+    def _ensure_n_free_devices(self, n: int, kind: str, exclude_instance: str | None = None) -> list[str]:
+        """Evict LRU persistent allocations as needed to free ``n`` devices of ``kind``.
 
         Args:
             n (int): Number of devices needed.
-            exclude_instance (str | None): Instance to exclude from eviction (for moves).
+            kind (str): Accelerator kind.
+            exclude_instance (str | None): Instance to exclude from eviction (used during moves).
 
         Returns:
-            list[str]: List of N device IDs (sorted).
+            list[str]: ``n`` sorted device IDs.
 
         Raises:
-            RuntimeError: If cannot free N devices after eviction.
+            RuntimeError: If fewer than ``n`` devices are available even after LRU eviction.
         """
-        freed_devices = set(self._find_n_free_devices(n))
+        freed_devices = set(self._find_n_free_devices(n, kind))
 
         if len(freed_devices) >= n:
             return sorted(freed_devices)[:n]
@@ -667,7 +620,7 @@ class DeviceManager:
             alloc
             for alloc in self._allocations.values()
             if alloc.allocation_type == AllocationType.PERSISTENT
-            and any(self._is_gpu(d) for d in alloc.device_ids)
+            and any(_kind_of(d) == kind for d in alloc.device_ids)
             and (exclude_instance is None or alloc.instance_name != exclude_instance)
         ]
 
@@ -677,10 +630,8 @@ class DeviceManager:
             if len(freed_devices) >= n:
                 break
 
-            # Add GPU devices from this allocation to freed pool
-            for dev_id in alloc.device_ids:
-                if self._is_gpu(dev_id):
-                    freed_devices.add(dev_id)
+            # Add this allocation's devices of the kind to the freed pool
+            freed_devices.update(d for d in alloc.device_ids if _kind_of(d) == kind)
 
             self._evict_allocation(alloc)
 
@@ -788,8 +739,8 @@ class DeviceManager:
             raise RuntimeError(f"Devices {unevictable} held by transient allocations")
 
         # Warn if free alternatives exist
-        available = self._get_available_devices()
-        free_alternatives = [d for d in available if self._is_gpu(d) and d not in all_allocated]
+        available = self._get_available_devices(_kind_of(requested_devices[0]))
+        free_alternatives = [d for d in available if d not in all_allocated]
         if free_alternatives:
             names = [a.instance_name for a in evictable_conflicts]
             logger.warning(
@@ -813,28 +764,30 @@ class DeviceManager:
         toolkit: str,
         instance_name: str,
         n: int,
+        kind: str,
         eviction_callback: Callable[[str], None],
         allocation_type: AllocationType = AllocationType.PERSISTENT,
     ) -> str:
-        """Allocate N GPU devices with LRU eviction if needed.
+        """Allocate ``n`` devices of ``kind``, evicting LRU persistent allocations if needed.
 
         Args:
             toolkit (str): Tool requesting devices.
             instance_name (str): Unique instance identifier.
             n (int): Number of devices to allocate.
-            eviction_callback (Callable[[str], None]): Callback for eviction
-                (receives ``"cpu"`` or ``"shutdown"``).
-            allocation_type (AllocationType): Type of allocation (PERSISTENT or TRANSIENT).
+            kind (str): Accelerator kind.
+            eviction_callback (Callable[[str], None]): Eviction callback receiving ``"cpu"`` or
+                ``"shutdown"``.
+            allocation_type (AllocationType): Allocation lifetime (PERSISTENT or TRANSIENT).
 
         Returns:
-            str: Device string (e.g., ``"cuda:0,cuda:1"``).
+            str: Comma-separated device string (e.g., ``"cuda:0,cuda:1"``).
         """
         # Try to find N free devices
-        available = self._find_n_free_devices(n)
+        available = self._find_n_free_devices(n, kind)
 
         if len(available) < n:
             logger.info("Insufficient free GPUs (%d available, %d needed). Evicting LRU...", len(available), n)
-            available = self._ensure_n_free_devices(n)
+            available = self._ensure_n_free_devices(n, kind)
 
         return self._create_allocation(
             toolkit,
@@ -869,7 +822,7 @@ class DeviceManager:
             RuntimeError: If devices unavailable and multiple-per-device not allowed.
         """
         # Validate devices are in managed pool
-        available = self._get_available_devices()
+        available = self._get_available_devices(_kind_of(requested_devices[0]))
         invalid = [dev for dev in requested_devices if dev not in available]
         if invalid:
             raise RuntimeError(
@@ -908,7 +861,7 @@ class DeviceManager:
         Args:
             toolkit (str): Tool name (e.g., ``"esmfold"``, ``"boltz2"``).
             instance_name (str): Unique instance identifier (cache key).
-            device (str): Device string (e.g., ``"cpu"``, ``"cuda"``, ``"cudax2"``, ``"cuda:0,1"``).
+            device (str): Device string (e.g., ``"cpu"``, ``"cuda"``, ``"cudax2"``, ``"cuda:0,1"``, ``"mps"``).
             eviction_callback (Callable[[str], None] | None): Callback invoked when this
                 allocation is evicted. Receives ``"cpu"`` or ``"shutdown"``. Required for
                 GPU allocations.
@@ -917,8 +870,11 @@ class DeviceManager:
             str: Allocated device string (e.g., ``"cuda:0"``).
 
         Raises:
-            ValueError: If eviction_callback is None for a GPU allocation.
+            ValueError: If eviction_callback is None for a GPU allocation, or ``gpu`` is requested
+                and no accelerator is visible.
+            RuntimeError: If no device of the requested concrete kind is visible.
         """
+        device = resolve_device(device, kinds=ACCELERATOR_KINDS)
         with self._instance_lock:
             existing = self._check_existing_allocation(
                 instance_name,
@@ -927,10 +883,6 @@ class DeviceManager:
             if existing is not None:
                 return existing
             self._validate_device(device)
-
-            # Parse device string
-            from proto_tools.utils.device import parse_device_string
-
             spec = parse_device_string(device)
 
             # Validate callback — always required since a CPU allocation
@@ -950,22 +902,16 @@ class DeviceManager:
                     eviction_callback,
                 )
 
-            # Check the system for visible GPUs, retrying a transient cold-start
-            # nvidia-smi miss (GPU container readiness race) before giving up.
-            gpu_devices = self._resolve_gpu_devices(toolkit)
-            if not gpu_devices:
-                cvd = os.environ.get("CUDA_VISIBLE_DEVICES", "(unset)")
-                raise RuntimeError(
-                    f"{toolkit}: requested {device!r} but no GPUs visible "
-                    f"(CUDA_VISIBLE_DEVICES={cvd}; check nvidia-smi); set device='cpu' to run on CPU"
-                )
+            # Check the kind's visible devices, retrying a transient cold-start miss first
+            if not self._resolve_gpu_devices(toolkit, spec.kind):
+                raise _no_device_error(toolkit, device, spec.kind)
 
             # Explicit device(s) requested
             if spec.devices:
                 return self._allocate_specific_devices(toolkit, instance_name, spec.devices, eviction_callback)
 
-            # Auto-allocate N GPUs
-            return self._allocate_n_devices(toolkit, instance_name, spec.count, eviction_callback)
+            # Auto-allocate N devices of the kind
+            return self._allocate_n_devices(toolkit, instance_name, spec.count, spec.kind, eviction_callback)
 
     def release_device(self, instance_name: str) -> None:
         """Release device(s) allocated to a tool instance.
@@ -1005,11 +951,12 @@ class DeviceManager:
         - They **wait** when all GPUs are held by other transient leases
         - They are **auto-released** on context exit
 
-        Non-GPU devices (cpu, etc.) yield immediately with no tracking.
+        Non-accelerator devices (cpu) yield immediately with no tracking. ``mps`` is leased like
+        a cuda device, so it is exclusive unless ``allow_multiple_per_device`` is set.
 
         Args:
             toolkit (str): Tool name (for logging and allocation tracking).
-            device (str): Device string (e.g., ``"cpu"``, ``"cuda"``, ``"cuda:0"``).
+            device (str): Device string (e.g., ``"cpu"``, ``"cuda"``, ``"cuda:0"``, ``"mps"``).
             timeout (float): Maximum seconds to wait for a GPU to become available.
 
         Yields:
@@ -1021,13 +968,16 @@ class DeviceManager:
         ------
         TimeoutError
             If no GPU becomes available within timeout.
+        ValueError
+            If ``gpu`` is requested and no accelerator is visible.
         RuntimeError
-            If no GPUs exist in the system.
+            If no device of the requested concrete kind is visible.
         """
+        device = resolve_device(device, kinds=ACCELERATOR_KINDS)
         self._validate_device(device)
 
-        # Non-GPU devices: passthrough, no tracking
-        if not self._is_gpu(device):
+        # Non-accelerator devices: passthrough, no tracking
+        if not is_accelerator(device):
             yield device
             return
 
@@ -1055,24 +1005,17 @@ class DeviceManager:
         Args:
             toolkit (str): Tool name for allocation record.
             lease_id (str): Unique lease identifier.
-            device (str): Device string (e.g., ``"cuda"``, ``"cuda:0"``).
+            device (str): Device string (e.g., ``"cuda"``, ``"cuda:0"``, ``"mps"``).
             timeout (float): Maximum seconds to wait.
 
         Returns:
             str: Resolved device string (e.g., ``"cuda:0"``).
         """
-        from proto_tools.utils.device import parse_device_string
-
         spec = parse_device_string(device)
 
-        # Fail fast if no GPUs exist at all (retry a transient cold-start miss).
-        gpu_devices = self._resolve_gpu_devices(toolkit)
-        if not gpu_devices:
-            cvd = os.environ.get("CUDA_VISIBLE_DEVICES", "(unset)")
-            raise RuntimeError(
-                f"{toolkit}: requested {device!r} but no GPUs visible "
-                f"(CUDA_VISIBLE_DEVICES={cvd}; check nvidia-smi); set device='cpu' to run on CPU"
-            )
+        # Fail fast if the kind has no visible device (retry a transient cold-start miss)
+        if not self._resolve_gpu_devices(toolkit, spec.kind):
+            raise _no_device_error(toolkit, device, spec.kind)
 
         def noop_callback(action: Any) -> None:  # noqa: ARG001 — required by tool interface
             return None
@@ -1095,6 +1038,7 @@ class DeviceManager:
                             toolkit,
                             lease_id,
                             spec.count,
+                            spec.kind,
                             noop_callback,
                             AllocationType.TRANSIENT,
                         )
@@ -1129,11 +1073,11 @@ class DeviceManager:
                 allocation.last_used = time.time()
 
     def get_device_status(self) -> dict[str, Any]:
-        """Return current device allocation status with GPU memory information.
+        """Return a snapshot of current allocations and DeviceManager settings.
 
         Returns:
-            dict[str, Any]: Status dictionary with available_devices, allocations,
-                offload_strategy, allow_multiple_per_device, and gpu_memory.
+            dict[str, Any]: Dict with ``available_devices``, ``allocations``,
+                ``offload_strategy``, and ``allow_multiple_per_device``.
         """
         with self._instance_lock:
             allocations_info = {}
@@ -1148,33 +1092,11 @@ class DeviceManager:
                     "allocation_type": alloc.allocation_type.value,
                 }
 
-            # Get GPU memory information
-            from proto_tools.utils.device import get_gpu_memory_info
-
-            raw_gpu_info = get_gpu_memory_info()
-
-            # Convert to GB and add device_id
-            gpu_memory = [
-                {
-                    "device_id": f"cuda:{gpu['index']}",
-                    "name": gpu["name"],
-                    "total_gb": round(gpu["total_bytes"] / 1e9, 1),  # type: ignore[operator]
-                    "used_gb": round(gpu["used_bytes"] / 1e9, 1),  # type: ignore[operator]
-                    "free_gb": round(gpu["free_bytes"] / 1e9, 1),  # type: ignore[operator]
-                    "utilization_percent": round(
-                        (gpu["used_bytes"] / gpu["total_bytes"] * 100) if gpu["total_bytes"] > 0 else 0,  # type: ignore[operator]
-                        1,
-                    ),
-                }
-                for gpu in raw_gpu_info
-            ]
-
             return {
                 "available_devices": self._get_available_devices(),
                 "allocations": allocations_info,
                 "offload_strategy": self._offload_strategy.value,
                 "allow_multiple_per_device": self._allow_multiple_per_device,
-                "gpu_memory": gpu_memory,
             }
 
     def get_gpu_memory_used(self, device: str) -> int:
@@ -1183,15 +1105,15 @@ class DeviceManager:
         Include every process and CUDA context on that GPU. Multiple tool
         instances or external processes may contribute to the total.
 
-        This method handles logical device IDs (e.g., "cuda:0") and maps them to
-        physical GPU indices, respecting CUDA_VISIBLE_DEVICES settings.
+        This method takes logical device IDs (e.g., "cuda:0", "mps:0"), and the
+        kind's probe maps them to physical indices, respecting CUDA_VISIBLE_DEVICES.
 
         Args:
-            device (str): Logical device ID (e.g., ``"cuda:0"``). Only CUDA devices supported.
+            device (str): Logical device ID (e.g., ``"cuda:0"`` or ``"mps:0"``).
 
         Returns:
             int: Total memory used in bytes across all processes on this GPU, or 0 if
-                device is not a CUDA device or query fails.
+                device is not an accelerator or the query fails.
 
         Examples:
         >>> # With CUDA_VISIBLE_DEVICES="3,5,7"
@@ -1211,38 +1133,14 @@ class DeviceManager:
         - Returns TOTAL GPU memory, not per-instance
         - Cannot differentiate memory between processes without tracking PIDs
         - Returns 0 for CPU devices
-        - Uses nvidia-smi via get_gpu_memory_used_physical() from device.py
-        - Automatically handles CUDA_VISIBLE_DEVICES mapping
+        - Reads the kind's functional ``memory_used``, never a display helper
         """
-        from proto_tools.utils.device import get_gpu_memory_used_physical
-
-        # Only support CUDA devices
-        if not self._is_gpu(device):
+        if not is_accelerator(device):
             return 0
-
-        # Extract logical device index
-        try:
-            logical_idx = int(device.split(":")[1])
-        except (IndexError, ValueError):
+        spec = parse_device_string(device)
+        if spec.devices is None or spec.count != 1:
             return 0
-
-        # Map logical to physical device ID
-        cuda_visible = os.environ.get("CUDA_VISIBLE_DEVICES")
-        if cuda_visible and cuda_visible.strip():
-            # CUDA_VISIBLE_DEVICES is set - map logical to physical
-            visible_devices = [d.strip() for d in cuda_visible.split(",")]
-            if logical_idx >= len(visible_devices):
-                return 0
-            try:
-                physical_idx = int(visible_devices[logical_idx])
-            except ValueError:
-                # CUDA_VISIBLE_DEVICES might contain UUIDs
-                return 0
-        else:
-            # No CUDA_VISIBLE_DEVICES - logical == physical
-            physical_idx = logical_idx
-
-        return get_gpu_memory_used_physical(physical_idx)
+        return accelerator_probe(spec.kind).memory_used(int(spec.devices[0].partition(":")[2]))
 
     def get_instance_memory_stats(self, instance_name: str) -> dict[str, Any]:
         """Get per-instance memory statistics from a tool's worker process.
@@ -1318,13 +1216,14 @@ class DeviceManager:
         Args:
             instance_name (str): Unique instance identifier (cache key).
             target_device (str): Target device ID (e.g., ``"cuda:1"``, ``"cpu"``) or
-                generic (``"cuda"``).
+                generic (``"cuda"``, ``"mps"``, ``"cudax2"``).
 
             worker_callback (Any): Callback invoked when a worker needs to be moved to a different device.
 
         Returns:
             str | None: The resolved device string, or None if the instance is not allocated.
         """
+        target_device = resolve_device(target_device, kinds=ACCELERATOR_KINDS)
         self._validate_device(target_device)
 
         with self._instance_lock:
@@ -1337,21 +1236,16 @@ class DeviceManager:
                 )
                 return None
 
-            # Resolve generic device requests (e.g., "cuda" → "cuda:0")
-            if target_device == "cuda":
+            spec = parse_device_string(target_device)
+            if target_device == "cpu":
+                resolved_devices = ["cpu"]
+            elif spec.devices is None and spec.count == 1:
+                # A generic single device (e.g. "cuda" → "cuda:0", "mps" → "mps:0")
                 try:
-                    resolved_devices = self._ensure_n_free_devices(
-                        1,
-                        exclude_instance=instance_name,
-                    )
+                    resolved_devices = self._ensure_n_free_devices(1, spec.kind, exclude_instance=instance_name)
                 except RuntimeError:
                     resolved_devices = ["cpu"]
-            elif target_device == "cpu":
-                resolved_devices = ["cpu"]
             else:
-                from proto_tools.utils.device import parse_device_string
-
-                spec = parse_device_string(target_device)
                 if spec.devices:
                     # Explicit devices (e.g., "cuda:2,3" → ["cuda:2", "cuda:3"])
                     resolved_devices = spec.devices
@@ -1360,12 +1254,10 @@ class DeviceManager:
                         exclude_instance=instance_name,
                     )
                 else:
-                    # Auto-allocate N devices (e.g., "cudax2" → ["cuda:0", "cuda:1"]).
-                    # Release current allocation first so those devices are
-                    # available for reallocation.
+                    # Auto-allocate N devices; release current allocation first so those GPUs can be reused.
                     allocation.device_ids = ["cpu"]
                     try:
-                        resolved_devices = self._ensure_n_free_devices(spec.count)
+                        resolved_devices = self._ensure_n_free_devices(spec.count, spec.kind)
                     except RuntimeError:
                         resolved_devices = ["cpu"]
 
@@ -1397,3 +1289,22 @@ class DeviceManager:
                 worker_callback(resolved_device)
 
             return resolved_device
+
+
+def _kind_of(device_id: str) -> str:
+    """Return the accelerator kind prefix of a device ID (e.g., ``"mps"`` for ``"mps:0"``)."""
+    return device_id.partition(":")[0]
+
+
+def _any_exclusive_mode() -> bool:
+    """Return True if any accelerator kind is in exclusive-process mode."""
+    return any(accelerator_probe(kind).exclusive_mode() for kind in ACCELERATOR_KINDS)
+
+
+def _no_device_error(toolkit: str, device: str, kind: str) -> RuntimeError:
+    """Build a ``RuntimeError`` explaining that no device of ``kind`` is visible."""
+    hint = "; check nvidia-smi" if kind == "cuda" else ""
+    note = visibility_note((kind,)) or f"this machine has no {kind} device"
+    return RuntimeError(
+        f"{toolkit}: requested {device!r} but no GPUs visible ({note}{hint}); set device='cpu' to run on CPU"
+    )

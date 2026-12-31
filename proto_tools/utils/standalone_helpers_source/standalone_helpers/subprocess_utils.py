@@ -1,7 +1,7 @@
 """Run subprocesses for standalone tools while always capturing their output.
 
 The common ``subprocess.run(..., stderr=sys.stderr if verbose else PIPE)`` pattern discards
-the output in verbose mode, so a caller cannot inspect it (e.g. to translate a CUDA OOM into
+the output in verbose mode, so a caller cannot inspect it (e.g. to translate a GPU OOM into
 an actionable error). :func:`run_teed` always captures stdout and stderr and, when ``verbose``,
 also tees them to this process's streams in real time.
 """
@@ -27,7 +27,7 @@ def run_teed(
     """Run ``cmd``, capturing stdout/stderr and teeing them to the terminal when ``verbose``.
 
     Unlike piping straight to ``sys.stderr`` in verbose mode, the output is *always* captured,
-    so callers can inspect it (e.g. detect a CUDA OOM) regardless of verbosity.
+    so callers can inspect it (e.g. detect a GPU OOM) regardless of verbosity.
 
     Args:
         cmd (Sequence[str]): Command argv.

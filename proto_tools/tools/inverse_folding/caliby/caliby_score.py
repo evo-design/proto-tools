@@ -21,10 +21,10 @@ from proto_tools.tools.inverse_folding.caliby.caliby_sample import (
 from proto_tools.tools.inverse_folding.structure_staging import staged_ensemble
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -83,7 +83,7 @@ class CalibyScoreInput(BaseToolInput):
     )
 
 
-class CalibyScoreConfig(BaseConfig):
+class CalibyScoreConfig(GPUToolConfig):
     """Configuration for Caliby Potts-energy scoring.
 
     Attributes:
@@ -115,13 +115,6 @@ class CalibyScoreConfig(BaseConfig):
         default=False,
         description="Include the per-position local conditional energy matrix in the output.",
     )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on, e.g. 'cuda', 'cuda:0' or 'cpu'.",
-        include_in_key=False,
-        examples=["cuda", "cpu"],
-    )
 
     @field_validator("model_checkpoint")
     @classmethod
@@ -134,7 +127,7 @@ class CalibyScoreConfig(BaseConfig):
         if self.model_checkpoint.endswith(".ckpt"):
             return (
                 f"model_checkpoint points to a local .ckpt file not available on device='{device}'. "
-                "Use a bundled checkpoint name, or run locally with device='cuda'."
+                "Use a bundled checkpoint name, or run locally with device='gpu'."
             )
         return None
 

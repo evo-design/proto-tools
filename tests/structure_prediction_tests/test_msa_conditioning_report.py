@@ -317,7 +317,7 @@ def test_chai1_writes_unpaired_only_rows_with_no_pairing_key(monkeypatch, caplog
         for seq in ("AAAAA", "GGGGG"):
             pqt = f"{input_data['msa_directory']}/{_hash_sequence(seq)}.aligned.pqt"
             pairing_keys[seq] = pd.read_parquet(pqt)["pairing_key"].tolist()
-        metrics = {"avg_plddt": 0.8, "ptm": 0.7, "iptm": 0.0, "avg_pae": 1.0, "pae": None, "confidence_score": 0.7}
+        metrics = {"avg_plddt": 0.8, "ptm": 0.7, "iptm": 0.0, "avg_pae": 1.0, "pae": None, "ranking_score": 0.7}
         return {"cif_output": synthetic_cif(["A", "B", "C"]), "metrics": metrics}
 
     monkeypatch.setattr("proto_tools.tools.structure_prediction.chai1.chai1.ToolInstance.dispatch", fake_dispatch)
@@ -337,11 +337,11 @@ def test_chai1_writes_unpaired_only_rows_with_no_pairing_key(monkeypatch, caplog
 def test_alphafold3_sends_unpaired_only_rows_without_a_paired_msa(tmp_path):
     from proto_tools.tools.structure_prediction.alphafold3.alphafold3 import (
         _assign_msas_to_input_json,
-        _create_input_json_from_complex,
     )
+    from proto_tools.tools.structure_prediction.prediction_job import complex_to_af3_json
 
     input_json, sent = _assign_msas_to_input_json(
-        _create_input_json_from_complex(_UNPAIRED_ONLY_COMPLEX, "cx", 1),
+        complex_to_af3_json(_UNPAIRED_ONLY_COMPLEX, "cx", [1]),
         _UNPAIRED_ONLY_MSAS.per_chain,
         _UNPAIRED_ONLY_MSAS.unpaired_per_chain,
         _UNPAIRED_ONLY_MSAS.paired,
@@ -362,14 +362,14 @@ def test_alphafold3_sends_no_paired_msa_for_a_homomer(tmp_path):
     """AF3 pairs MSAs only across two or more distinct protein sequences."""
     from proto_tools.tools.structure_prediction.alphafold3.alphafold3 import (
         _assign_msas_to_input_json,
-        _create_input_json_from_complex,
     )
+    from proto_tools.tools.structure_prediction.prediction_job import complex_to_af3_json
 
     homodimer = Complex(chains=[Chain(sequence="AAAAA", entity_type="protein")] * 2)
     alignment = _msa("AAAAA", "AAAAG")
     msas = ComplexMSAs(per_chain={0: alignment, 1: alignment}, paired=True)
     input_json, sent = _assign_msas_to_input_json(
-        _create_input_json_from_complex(homodimer, "cx", 1), msas.per_chain, None, True, homodimer, str(tmp_path)
+        complex_to_af3_json(homodimer, "cx", [1]), msas.per_chain, None, True, homodimer, str(tmp_path)
     )
 
     assert not any("pairedMsaPath" in entry["protein"] for entry in input_json["sequences"])

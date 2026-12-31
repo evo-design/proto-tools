@@ -6,86 +6,96 @@ declaring "no GPUs visible" — but only when nvidia-smi exists, so a real CPU h
 still fails fast.
 """
 
-from unittest.mock import patch
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from unittest.mock import MagicMock
 
 import pytest
 
 from proto_tools.utils.device_manager import _GPU_DETECT_RETRIES, DeviceManager
+from tests._gpu_mocks import install_fake_gpus
 
 
-@pytest.fixture
-def fresh_manager():
-    """A fresh singleton DeviceManager per test (no GPU mock baked in)."""
+@contextmanager
+def _manager_on(
+    monkeypatch: pytest.MonkeyPatch, cuda: int | Callable[[], int], nvidia_smi: bool | None = None
+) -> Iterator[tuple[DeviceManager, MagicMock]]:
+    """A fresh DeviceManager built on a fake machine, with the retry's sleep mocked out."""
+    install_fake_gpus(monkeypatch, cuda, nvidia_smi=nvidia_smi)
+    sleep = MagicMock()
+    monkeypatch.setattr("proto_tools.utils.device_manager.time.sleep", sleep)
     DeviceManager.reset_instance()
-    yield DeviceManager.get_instance()
-    DeviceManager.reset_instance()
+    try:
+        yield DeviceManager.get_instance(), sleep
+    finally:
+        DeviceManager.reset_instance()
+
+
+def _ready_after_one_miss() -> Callable[[], int]:
+    """A driver whose first query reports no GPU and every later one reports 2."""
+    calls = {"n": 0}
+
+    def count_gpus() -> int:
+        calls["n"] += 1
+        return 0 if calls["n"] == 1 else 2
+
+    return count_gpus
 
 
 def _noop_callback(action):  # eviction-callback interface
     return None
 
 
-def test_transient_nvidia_smi_miss_recovers(fresh_manager):
+@pytest.mark.parametrize("device", ["cuda", "gpu"])
+def test_transient_nvidia_smi_miss_recovers(monkeypatch, device):
     """GPU host: first detection returns 0, retry sees the GPU → allocation succeeds."""
-    calls = {"n": 0}
-
-    def count_gpus():
-        calls["n"] += 1
-        return 0 if calls["n"] == 1 else 2  # first poll races the driver, then 2 GPUs
-
-    with (
-        patch("proto_tools.utils.device_manager.nvidia_smi_present", return_value=True),
-        patch("proto_tools.utils.device_manager.number_of_visible_gpus", side_effect=count_gpus),
-        patch("proto_tools.utils.device_manager.is_exclusive_process_mode", return_value=False),
-        patch("proto_tools.utils.device_manager.time.sleep") as mock_sleep,
-    ):
-        device = fresh_manager.request_device("esmfold", "inst1", device="cuda", eviction_callback=_noop_callback)
-
-    assert device.startswith("cuda:")
-    mock_sleep.assert_called()  # it retried rather than raising on the first 0
+    with _manager_on(monkeypatch, _ready_after_one_miss()) as (dm, sleep):
+        allocated = dm.request_device("esmfold", "inst1", device=device, eviction_callback=_noop_callback)
+    assert allocated.startswith("cuda:")
+    sleep.assert_called()  # it retried rather than raising on the first 0
 
 
-def test_cpu_host_raises_immediately_without_retry(fresh_manager):
+@pytest.mark.parametrize(
+    ("device", "error", "match"),
+    [("cuda", RuntimeError, "no GPUs visible"), ("gpu", ValueError, "needs a GPU, but none is visible")],
+)
+def test_cpu_host_raises_immediately_without_retry(monkeypatch, device, error, match):
     """Real CPU host (nvidia-smi absent): raise at once, never sleep/retry."""
-    with (
-        patch("proto_tools.utils.device_manager.nvidia_smi_present", return_value=False),
-        patch("proto_tools.utils.device_manager.number_of_visible_gpus", return_value=0),
-        patch("proto_tools.utils.device_manager.time.sleep") as mock_sleep,
-    ):
-        with pytest.raises(RuntimeError, match="no GPUs visible"):
-            fresh_manager.request_device("esmfold", "inst1", device="cuda", eviction_callback=_noop_callback)
-
-    mock_sleep.assert_not_called()  # no cold-start retry on a host with no nvidia-smi
+    with _manager_on(monkeypatch, 0, nvidia_smi=False) as (dm, sleep), pytest.raises(error, match=match):
+        dm.request_device("esmfold", "inst1", device=device, eviction_callback=_noop_callback)
+    sleep.assert_not_called()  # no cold-start retry on a host with no nvidia-smi
 
 
-def test_persistent_gpu_host_miss_raises_after_exhausting_retries(fresh_manager):
+def test_persistent_gpu_host_miss_raises_after_exhausting_retries(monkeypatch):
     """GPU host where GPUs never appear: retry the full budget, then raise."""
-    with (
-        patch("proto_tools.utils.device_manager.nvidia_smi_present", return_value=True),
-        patch("proto_tools.utils.device_manager.number_of_visible_gpus", return_value=0),
-        patch("proto_tools.utils.device_manager.time.sleep") as mock_sleep,
-    ):
+    with _manager_on(monkeypatch, 0, nvidia_smi=True) as (dm, sleep):
         with pytest.raises(RuntimeError, match="no GPUs visible"):
-            fresh_manager.request_device("esmfold", "inst1", device="cuda", eviction_callback=_noop_callback)
+            dm.request_device("esmfold", "inst1", device="cuda", eviction_callback=_noop_callback)
+        assert sleep.call_count == _GPU_DETECT_RETRIES
 
-    assert mock_sleep.call_count == _GPU_DETECT_RETRIES
 
-
-def test_lease_api_retries_transient_miss(fresh_manager):
+def test_lease_api_retries_transient_miss(monkeypatch):
     """The lease API (second raise site) also retries a transient cold-start miss."""
-    calls = {"n": 0}
-
-    def count_gpus():
-        calls["n"] += 1
-        return 0 if calls["n"] == 1 else 2
-
-    with (
-        patch("proto_tools.utils.device_manager.nvidia_smi_present", return_value=True),
-        patch("proto_tools.utils.device_manager.number_of_visible_gpus", side_effect=count_gpus),
-        patch("proto_tools.utils.device_manager.is_exclusive_process_mode", return_value=False),
-        patch("proto_tools.utils.device_manager.time.sleep") as mock_sleep,
-    ):
-        with fresh_manager.lease("esmfold", device="cuda") as device:
+    with _manager_on(monkeypatch, _ready_after_one_miss()) as (dm, sleep):
+        with dm.lease("esmfold", device="cuda") as device:
             assert device.startswith("cuda:")
+    sleep.assert_called()  # retried rather than raising on the first 0
 
-    mock_sleep.assert_called()  # retried rather than raising on the first 0
+
+@pytest.mark.parametrize(
+    ("setup", "device"),
+    [
+        (lambda mp, dm: mp.setenv("PROTO_HIDDEN_ACCELERATORS", "cuda"), "cuda"),
+        (lambda mp, dm: mp.setenv("CUDA_VISIBLE_DEVICES", ""), "cuda"),
+        (lambda mp, dm: dm.configure(managed_devices=["mps:0"]), "cuda"),
+    ],
+    ids=["hidden-kind", "cuda-visible-devices-empty", "managed-without-the-kind"],
+)
+def test_gpus_absent_by_configuration_refuse_without_retry(monkeypatch, setup, device):
+    """GPUs hidden or excluded on purpose cannot appear on a re-poll, so the refusal comes at once."""
+    with _manager_on(monkeypatch, 2, nvidia_smi=True) as (dm, sleep):
+        install_fake_gpus(monkeypatch, 2, mps=1, nvidia_smi=True)
+        setup(monkeypatch, dm)
+        with pytest.raises((RuntimeError, ValueError)):
+            dm.request_device("esmfold", "inst1", device=device, eviction_callback=_noop_callback)
+    sleep.assert_not_called()

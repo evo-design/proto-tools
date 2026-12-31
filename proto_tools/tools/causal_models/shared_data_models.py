@@ -9,10 +9,10 @@ from typing import Any, ClassVar
 from pydantic import BaseModel, Field, field_validator
 
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
 )
 from proto_tools.utils.tool_io import Metrics, MetricSpec
@@ -46,7 +46,7 @@ class CausalModelScoringInput(BaseToolInput):
         return v
 
 
-class CausalModelScoringConfig(BaseConfig):
+class CausalModelScoringConfig(GPUToolConfig):
     """Base configuration for causal model sequence scoring.
 
     Attributes:
@@ -65,12 +65,6 @@ class CausalModelScoringConfig(BaseConfig):
         default=8,
         ge=1,
         description="Sequences per GPU forward pass; raise for throughput, lower if OOM",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
     return_logits: bool = ConfigField(
         title="Return Logits",
@@ -248,7 +242,7 @@ class CausalModelSampleInput(BaseToolInput):
         return v
 
 
-class CausalModelSampleConfig(BaseConfig):
+class CausalModelSampleConfig(GPUToolConfig):
     """Base configuration for causal model sampling/generation.
 
     Attributes:
@@ -292,12 +286,6 @@ class CausalModelSampleConfig(BaseConfig):
         default=8,
         ge=1,
         description="Prompts per GPU forward pass; raise for throughput, lower if OOM",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
 
 

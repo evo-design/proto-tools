@@ -69,26 +69,25 @@ from proto_tools.utils.tool_cache import (
     get_cache_info,
 )
 from tests.structure_prediction_tests._fasta_helpers import load_all_test_complexes
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 _STRUCTURE_PREDICTORS = {
-    "esmfold": (run_esmfold, ESMFoldInput, ESMFoldConfig, ESMFoldOutput),
-    "esmfold2": (run_esmfold2, ESMFold2Input, ESMFold2Config, ESMFold2Output),
-    "alphafold2": (run_alphafold2, AlphaFold2Input, AlphaFold2Config, AlphaFold2Output),
-    "alphafold3": (run_alphafold3, AlphaFold3Input, AlphaFold3Config, AlphaFold3Output),
-    "chai1": (run_chai1, Chai1Input, Chai1Config, Chai1Output),
-    "boltz2": (run_boltz2, Boltz2Input, Boltz2Config, Boltz2Output),
-    "opendde": (run_opendde, OpenDDEInput, OpenDDEConfig, OpenDDEOutput),
-    "opendde_v2": (run_opendde_v2_prediction, OpenDDEV2Input, OpenDDEV2Config, OpenDDEV2Output),
-    "protenix": (run_protenix, ProtenixInput, ProtenixConfig, ProtenixOutput),
-    "rf3": (run_rf3_prediction, RF3Input, RF3Config, RF3Output),
-    "mol1": (run_mol1_prediction, Mol1Input, Mol1Config, Mol1Output),
+    "esmfold-prediction": (run_esmfold, ESMFoldInput, ESMFoldConfig, ESMFoldOutput),
+    "esmfold2-prediction": (run_esmfold2, ESMFold2Input, ESMFold2Config, ESMFold2Output),
+    "alphafold2-prediction": (run_alphafold2, AlphaFold2Input, AlphaFold2Config, AlphaFold2Output),
+    "alphafold3-prediction": (run_alphafold3, AlphaFold3Input, AlphaFold3Config, AlphaFold3Output),
+    "chai1-prediction": (run_chai1, Chai1Input, Chai1Config, Chai1Output),
+    "boltz2-prediction": (run_boltz2, Boltz2Input, Boltz2Config, Boltz2Output),
+    "opendde-prediction": (run_opendde, OpenDDEInput, OpenDDEConfig, OpenDDEOutput),
+    "opendde-v2-prediction": (run_opendde_v2_prediction, OpenDDEV2Input, OpenDDEV2Config, OpenDDEV2Output),
+    "protenix-prediction": (run_protenix, ProtenixInput, ProtenixConfig, ProtenixOutput),
+    "rf3-prediction": (run_rf3_prediction, RF3Input, RF3Config, RF3Output),
+    "mol1-prediction": (run_mol1_prediction, Mol1Input, Mol1Config, Mol1Output),
 }
 
-_FAST_PREDICTORS = ["esmfold"]
+_FAST_PREDICTORS = ["esmfold-prediction"]
 
 
 # Short sequences used by batched-inference tests, kept at module level so they
@@ -171,7 +170,7 @@ def _local_search_memory_skip_reason() -> str | None:
 def _generate_test_params() -> list:
     """Generate all valid test parameter combinations.
 
-    Outer loop is predictor_name so all tests for one predictor run together,
+    Outer loop is the tool key so all tests for one predictor run together,
     enabling per-predictor worker release to free GPU memory between models.
 
     Filters out incompatible combinations based on:
@@ -181,10 +180,10 @@ def _generate_test_params() -> list:
 
     For MSA-capable predictors, generates three variants: cloud (``remote``)
     search, on-disk (``local``) search against UniRef30-2302, and ``without_msa``.
-    The ``local`` variant is marked ``extensive`` (runs only under ``--ext``)
+    The ``local`` variant is marked ``extensive`` (runs only under ``--with-ext``)
     because its on-disk mmseqs2 search dominates runtime (~30 min/test on
     memory-constrained hosts); ``remote`` and ``without_msa`` give the same
-    folding coverage under a default ``--all`` run. The ``local`` variant also
+    folding coverage under a default ``--with-slow`` run. The ``local`` variant also
     skips when UniRef30 isn't provisioned or when the host lacks the RAM for an
     on-disk search.
     """
@@ -192,7 +191,7 @@ def _generate_test_params() -> list:
     uniref30_skip = _uniref30_skip_reason()
     local_memory_skip = _local_search_memory_skip_reason()
 
-    for predictor_name, (_, input_class, config_class, _output_class) in _STRUCTURE_PREDICTORS.items():
+    for tool_key, (_, input_class, config_class, _output_class) in _STRUCTURE_PREDICTORS.items():
         for test_name, complexes in _TEST_COMPLEXES.items():
             if not _is_compatible_input_for_test(complexes, input_class):
                 continue
@@ -203,7 +202,7 @@ def _generate_test_params() -> list:
             if supports_msa:
                 for msa_search_mode in ("remote", "local"):
                     marks = []
-                    if predictor_name not in _FAST_PREDICTORS:
+                    if tool_key not in _FAST_PREDICTORS:
                         marks.append(pytest.mark.slow)
                     if msa_search_mode == "remote":
                         # The first fold per query searches the live ColabFold MMseqs2 server.
@@ -218,26 +217,26 @@ def _generate_test_params() -> list:
                     params.append(
                         pytest.param(
                             test_name,
-                            predictor_name,
+                            tool_key,
                             True,  # use_msa
                             msa_search_mode,
-                            id=f"{test_name}-{predictor_name}-with_msa-{msa_search_mode}",
+                            id=f"{test_name}-{tool_key}-with_msa-{msa_search_mode}",
                             marks=tuple(marks) if marks else (),
                         )
                     )
 
             # Collect marks for the without_msa variant (all predictors support this)
             marks = []
-            if predictor_name not in _FAST_PREDICTORS:
+            if tool_key not in _FAST_PREDICTORS:
                 marks.append(pytest.mark.slow)
 
             params.append(
                 pytest.param(
                     test_name,
-                    predictor_name,
+                    tool_key,
                     False,  # use_msa
                     None,  # msa_search_mode
-                    id=f"{test_name}-{predictor_name}-without_msa",
+                    id=f"{test_name}-{tool_key}-without_msa",
                     marks=tuple(marks) if marks else (),
                 )
             )
@@ -268,7 +267,7 @@ def _folding_config(config_class, use_msa: bool | None):
 
 def worker_config_for(params: dict) -> dict:
     """The reload_on_change values a parametrized case runs with, for the suite's run ordering."""
-    predictor = _STRUCTURE_PREDICTORS.get(params.get("predictor_name"))
+    predictor = _STRUCTURE_PREDICTORS.get(params.get("tool_key"))
     if predictor is None:
         return {}
     config_class = predictor[2]
@@ -280,15 +279,16 @@ def worker_config_for(params: dict) -> dict:
 @pytest.fixture(autouse=True)
 def _persistent_tool_instances(request):
     """Give the test a warm worker for the predictor it runs."""
-    from tests import _warm_workers
+    from tests import _selection, _warm_workers
 
     if request.config.getoption("--cpu-only"):
         yield
         return
     toolkit = _warm_workers.toolkit_of(request.node)
     pool = _warm_workers.pool(request.config)
-    if toolkit is not None and pool is not None:
-        pool.acquire(toolkit, request.node.nodeid)
+    backend = _selection.warm_backend(request.node)
+    if toolkit is not None and pool is not None and backend is not None:
+        pool.acquire(toolkit, request.node.nodeid, backend)
     yield
 
 
@@ -435,13 +435,13 @@ def _share_msa_search(request, _msa_search_cache):
 @pytest.mark.uses_gpu
 @pytest.mark.usefixtures("_release_between_predictors", "_share_msa_search")
 @pytest.mark.parametrize(
-    "test_name,predictor_name,use_msa,msa_search_mode",
+    "test_name,tool_key,use_msa,msa_search_mode",
     _generate_test_params(),
 )
-def test_folding(test_name, predictor_name, use_msa, msa_search_mode):
+def test_folding(test_name, tool_key, use_msa, msa_search_mode):
     complexes = _TEST_COMPLEXES[test_name]
 
-    run_func, input_class, config_class, _output_class = _STRUCTURE_PREDICTORS[predictor_name]
+    run_func, input_class, config_class, _output_class = _STRUCTURE_PREDICTORS[tool_key]
 
     # Create input (should always succeed since we filtered incompatible combinations)
     inputs = input_class(complexes=complexes)
@@ -475,15 +475,13 @@ def test_folding(test_name, predictor_name, use_msa, msa_search_mode):
         if not is_valid_structure(structure.structure_cif):
             pytest.fail(f"Predicted structure {i} is not valid: {structure.structure_cif}")
 
-    assert_metrics_in_spec(output)
-
     # Chain types come from the input complex, whatever the predictor's file says.
     for complex_, structure in zip(complexes, output.structures, strict=True):
         expected = {
             cid: chain.entity_type
             for chain, cid in zip(complex_.chains, resolve_chain_ids(complex_.chains), strict=True)
         }
-        assert structure.get_chain_types() == expected, f"{predictor_name} chain types differ from the input"
+        assert structure.get_chain_types() == expected, f"{tool_key} chain types differ from the input"
         assert structure.num_chains == sum(kind != "ligand" for kind in expected.values())
 
 
@@ -565,7 +563,6 @@ def test_batched_vs_individual_inference_consistency():
     batched_output = run_esmfold(batched_input, batched_config)
 
     validate_output(batched_output)
-    assert_metrics_in_spec(batched_output)
 
     assert len(batched_output.structures) == len(_BATCHED_TEST_SEQUENCES)
 

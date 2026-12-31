@@ -12,7 +12,6 @@ from proto_tools.tools.structure_scoring.pyrosetta.pyrosetta_sasa import (
 )
 from proto_tools.tools.structure_scoring.pyrosetta.shared_data_models import ScoringStructureInput
 from tests.conftest import benchmark_twice
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 TEST_PDB = str(Path(__file__).parent.parent / "dummy_data" / "renin_af3.pdb")
@@ -40,7 +39,6 @@ def test_sasa_input_rejects_invalid_chain():
 def test_run_pyrosetta_sasa_on_pdb():
     structure = Structure(structure=TEST_PDB)
     result = run_pyrosetta_sasa(PyRosettaSASAInput(inputs=[structure]))
-    assert_metrics_in_spec(result)
 
     assert result.success
     assert result.tool_id == "pyrosetta-sasa"
@@ -60,7 +58,6 @@ def test_run_pyrosetta_sasa_on_pdb():
 def test_run_pyrosetta_sasa_hydrophobic_breakdown():
     """Pin hydrophobic SASA against Rosetta's values so a definition change is caught."""
     result = run_pyrosetta_sasa(PyRosettaSASAInput(inputs=[Structure(structure=TEST_PDB)]))
-    assert_metrics_in_spec(result)
     sasa = result.results[0]
 
     # Reference values from SasaCalc on this structure at probe radius 1.4 A.

@@ -3,12 +3,23 @@
 import logging
 from typing import Any, ClassVar
 
-from pydantic import field_validator, model_validator
+from pydantic import field_validator
 
+from proto_tools.backends import REFERENCE, BackendDevices
+from proto_tools.backends.colabfold import COLABFOLD
 from proto_tools.entities.structures.msa_conditioning import MSASubsampling
 from proto_tools.entities.structures.structure import BFactorType, Structure
 from proto_tools.tools.structure_prediction.msa_plan import SentMSA
+from proto_tools.tools.structure_prediction.prediction_job import (
+    AF3MSASlot,
+    a3m_text,
+    af3_msa_slots,
+    colabfold_fold_metrics,
+    colabfold_job,
+    inline_msa,
+)
 from proto_tools.tools.structure_prediction.shared_data_models import (
+    Chain,
     Complex,
     ComplexMSAs,
     MSAStructurePredictionConfig,
@@ -21,7 +32,6 @@ from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
     ConfigField,
     ToolInstance,
-    return_invalid_protein_chars,
 )
 from proto_tools.utils.progress import progress_bar
 from proto_tools.utils.tool_io import Metrics, MetricSpec
@@ -58,32 +68,6 @@ class AlphaFold2Input(StructurePredictionInput):
 
     SUPPORTED_ENTITY_TYPES: ClassVar[set[str]] = {"protein"}
     ALLOWS_CHAIN_MODIFICATIONS = False
-
-    @field_validator("complexes", check_fields=False)
-    @classmethod
-    def validate_complexes(cls, complexes: list[Complex]) -> list[Complex]:
-        """Validate that complexes contain valid protein sequences.
-
-        Args:
-            complexes (list[Complex]): Complexes to validate.
-
-        Checks:
-        - Valid protein characters (including 'X' for unknown)
-
-        Note:
-            Entity type validation (proteins only) is handled automatically
-            by the base class using SUPPORTED_ENTITY_TYPES.
-        """
-        for comp_idx, comp in enumerate(complexes):
-            for chain_idx, chain_seq in enumerate(comp.chain_sequences):
-                invalid_chars = return_invalid_protein_chars(chain_seq, additional_valid_chars="X")
-                if invalid_chars:
-                    raise ValueError(
-                        f"Invalid protein characters in complex {comp_idx}, chain {chain_idx}: "
-                        f"{', '.join(sorted(invalid_chars))}"
-                    )
-
-        return complexes
 
     def prepare_complexes(self) -> list[dict[str, Any]]:
         """Prepare complexes for AlphaFold2 inference.
@@ -133,12 +117,20 @@ class AlphaFold2Metrics(Metrics):
             "max": 1.0,
             "better_values_are": "higher",
         },
-        "avg_pae": {"availability": "always", "type": "float", "min": 0.0, "max": None, "better_values_are": "lower"},
+        "avg_pae": {
+            "availability": "always",
+            "type": "float",
+            "min": 0.0,
+            "max": 32.0,
+            "unit": "Å",
+            "better_values_are": "lower",
+        },
         "pae": {
             "availability": "when include_pae_matrix=True",
             "type": "list[list[float]]",
             "min": 0.0,
-            "max": None,
+            "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
     }
@@ -168,16 +160,9 @@ class AlphaFold2Config(MSAStructurePredictionConfig):
             Higher values can improve accuracy at the cost of computation time.
             Range: 0 or greater. Default: 3.
 
-        model_num (int): Which AlphaFold2 model parameter set to use (1-5).
-            AF2 ships 5 independently trained parameter sets. Different sets can
-            produce different predictions. Mutually exclusive with
-            ``num_ensemble_models > 1``; set one or the other. Default: 1.
-
-        num_ensemble_models (int): Number of model parameter sets to run and average.
-            Running multiple models and averaging their outputs can improve prediction
-            quality at the cost of increased computation time. Mutually exclusive with
-            ``model_num``; when ensembling, models are selected from the full pool
-            (models 1 through N). Range: 1-5. Default: 1.
+        active_models (list[int]): AlphaFold2 parameter sets to fold (distinct
+            integers in 1..5). Every listed set is folded and the highest-ranked
+            structure is returned, using ColabFold's ranking rule. Default: ``[1]``.
 
         use_msa (bool): Whether to generate and use Multiple Sequence Alignments (MSAs)
             for protein chains using MMseqs2 homology search. Supplied MSAs are always
@@ -201,43 +186,57 @@ class AlphaFold2Config(MSAStructurePredictionConfig):
             stderr). Inherited from ``BaseConfig``. Default: ``0``.
     """
 
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}, COLABFOLD: {"cuda", "mps"}}
+
     num_recycles: int = ConfigField(
         title="Number of Recycles",
         default=3,
         ge=0,
         description="Recycling iterations through the model. Higher = more accurate but slower.",
     )
-    model_num: int = ConfigField(
-        title="Model Number",
-        default=1,
-        ge=1,
-        le=5,
-        description="Which of AlphaFold2's 5 trained parameter sets to use.",
-        reload_on_change=True,
-    )
-    num_ensemble_models: int = ConfigField(
-        title="Ensemble Models",
-        default=1,
-        ge=1,
-        le=5,
-        description="Number of parameter sets to run and average. Higher = more accurate but slower.",
+    active_models: list[int] = ConfigField(
+        title="Active Models",
+        default=[1],
+        description="Which of AlphaFold2's 5 trained parameter sets to fold; the best-ranked one is returned.",
     )
 
-    @model_validator(mode="after")
-    def validate_model_selection(self) -> Any:
-        """Validate model_num and num_ensemble_models are not both set."""
-        if self.model_num != 1 and self.num_ensemble_models > 1:
-            raise ValueError(
-                "model_num and num_ensemble_models are mutually exclusive. "
-                "Use model_num to select a specific parameter set, or "
-                "num_ensemble_models to average multiple models."
-            )
-        return self
+    @field_validator("active_models")
+    @classmethod
+    def _validate_active_models(cls, value: list[int]) -> list[int]:
+        """Ensure ``active_models`` is a non-empty list of unique indices in 1..5."""
+        if not value:
+            raise ValueError("active_models needs at least one parameter set, e.g. [1].")
+        if len(set(value)) != len(value):
+            raise ValueError(f"active_models must not repeat a parameter set: {value}.")
+        if any(number < 1 or number > 5 for number in value):
+            raise ValueError(f"active_models takes AlphaFold2's parameter sets 1 to 5: {value}.")
+        return value
 
 
 # ============================================================================
 # Tool Implementation
 # ============================================================================
+def ranking_score(plddt: float, ptm: float, iptm: float | None, num_chains: int) -> float:
+    """Compute ColabFold's ``rank_by="auto"`` ranking score for selecting the best model.
+
+    Returns ``0.8 * ipTM + 0.2 * pTM`` for multi-chain complexes (when ``iptm`` is present) and
+    mean pLDDT for monomers, matching ``colabfold/batch.py`` and AlphaFold's
+    ``ranking_confidence``.
+
+    Args:
+        plddt (float): Mean pLDDT of the predicted fold.
+        ptm (float): Predicted TM-score.
+        iptm (float | None): Interface pTM (present for multi-chain complexes).
+        num_chains (int): Number of chains in the target complex.
+
+    Returns:
+        float: Scalar ranking score comparable across folds of the same complex.
+    """
+    if num_chains > 1 and iptm is not None:
+        return 0.8 * float(iptm) + 0.2 * float(ptm)
+    return float(plddt)
+
+
 def example_input() -> Any:
     """Minimal valid input for testing and examples."""
     return AlphaFold2Input(complexes=["MKTL"])  # type: ignore[list-item]
@@ -299,6 +298,7 @@ def _alphafold2_sent_msas(
     iterable_output_field="structures",
     max_chunk_size=1,
     cacheable=True,
+    stochastic=True,
 )
 def run_alphafold2(
     inputs: AlphaFold2Input,
@@ -346,6 +346,7 @@ def run_alphafold2(
         >>> print(f"Average pLDDT: {result.structures[0].metrics.avg_plddt:.2f}")
     """
     prepared_complexes = inputs.prepare_complexes()
+    base_seed = config.seed if config.seed is not None else config.get_random_int()
 
     structure_outputs = []
 
@@ -354,6 +355,19 @@ def run_alphafold2(
         desc="Folding structures (AlphaFold2)",
         unit="structure",
     ):
+        # Advance the seed per complex so duplicate inputs get distinct seeds.
+        seed = base_seed + complex_data["complex_idx"]
+        if config.backend == COLABFOLD:
+            structure_outputs.append(
+                _run_on_colabfold(
+                    config,
+                    inputs.complexes[complex_data["complex_idx"]],
+                    inputs.msas[complex_data["complex_idx"]] if inputs.msas else None,
+                    instance,
+                    seed,
+                )
+            )
+            continue
         # Attach MSAs: single-chain/homo-oligomer pass one A3M (ColabDesign tiles it); heteromultimers pass per-chain A3Ms stitched into a block-diagonal MSA downstream.
         msa_a3m_content: str | None = None
         per_chain_msas_a3m: list[str | None] | None = None
@@ -399,9 +413,8 @@ def run_alphafold2(
             "operation": "predict",
             "complex_data": complex_data,
             "num_recycles": config.num_recycles,
-            "model_num": config.model_num,
-            "num_ensemble_models": config.num_ensemble_models,
-            "seed": config.seed,
+            "active_models": config.active_models,
+            "seed": seed,
             "msa_a3m_content": msa_a3m_content,
             "per_chain_msas_a3m": per_chain_msas_a3m,
             "is_paired": is_paired,
@@ -419,19 +432,25 @@ def run_alphafold2(
             config=config,
         )
 
-        # Post-process: create Structure from PDB output
+        # Post-process: create Structure from the best-ranked parameter set's PDB
+        best = max(
+            output_data["candidates"],
+            key=lambda candidate: ranking_score(
+                candidate["avg_plddt"], candidate["ptm"], candidate.get("iptm"), complex_data["num_chains"]
+            ),
+        )
         metrics = AlphaFold2Metrics(
-            avg_plddt=output_data["avg_plddt"],
-            ptm=output_data["ptm"],
-            iptm=output_data.get("iptm"),
-            avg_pae=output_data.get("avg_pae"),
-            pae=output_data.get("pae"),
+            avg_plddt=best["avg_plddt"],
+            ptm=best["ptm"],
+            iptm=best.get("iptm"),
+            avg_pae=best.get("avg_pae"),
+            pae=best.get("pae"),
         )
 
         # Build the Structure from the predicted PDB
         comp = inputs.complexes[complex_data["complex_idx"]]
         structure = Structure(
-            structure=output_data["pdb"],
+            structure=best["pdb"],
             # ColabDesign's save_pdb writes B-factors as 100 * plddt (0-100 scale).
             b_factor_type=BFactorType.PLDDT,
             metrics=metrics,
@@ -459,4 +478,117 @@ def run_alphafold2(
             "num_complexes": len(structure_outputs),
             "total_chains": sum(s.num_chains for s in structure_outputs),
         },
+    )
+
+
+def _colabfold_slots(job: dict[str, Any], sp_complex: Complex, complex_msas: ComplexMSAs | None) -> list[AF3MSASlot]:
+    """Build per-chain MSA slots (unpaired and paired rows) for ``job``."""
+    return af3_msa_slots(
+        job,
+        sp_complex,
+        complex_msas.per_chain if complex_msas else {},
+        complex_msas.unpaired_per_chain if complex_msas else None,
+        bool(complex_msas and complex_msas.paired),
+        # AlphaFold2 featurises a short chain's rows on both backends, so none of them goes unused.
+        None,
+    )
+
+
+def _colabfold_chain_a3ms(
+    slots: list[AF3MSASlot], sp_complex: Complex
+) -> tuple[list[str], list[str], dict[int, SentMSA]]:
+    """Build per-chain unpaired and paired A3M strings for ``cf-af2``'s ``--a3m`` and ``--paired-a3m``.
+
+    ``cf-af2`` expects one file per chain copy: chains without MSAs receive only their query
+    sequence, and homo-oligomer copies repeat chain 0's alignment (matching ColabDesign tiling).
+    Row headers are numeric indices so pairing is positional rather than species-based.
+
+    Args:
+        slots (list[AF3MSASlot]): Per-chain MSA slots.
+        sp_complex (Complex): Complex being folded.
+
+    Returns:
+        tuple[list[str], list[str], dict[int, SentMSA]]: ``(unpaired_a3ms, paired_a3ms, sent_by_chain)``
+            in chain order. ``paired_a3ms`` is empty when no chains are paired.
+    """
+    by_index = {slot.chain_index: slot for slot in slots}
+    # AlphaFold2Input supports protein chains alone, so every chain carries a sequence.
+    sequences = [chain.sequence for chain in sp_complex.chains if isinstance(chain, Chain)]
+    shared = by_index.get(0) if len(set(sequences)) == 1 else None
+    unpaired_texts, paired_texts = [], []
+    sent: dict[int, SentMSA] = {}
+    for index, sequence in enumerate(sequences):
+        slot = by_index.get(index, shared)
+        if slot is None:
+            unpaired_texts.append(f">query\n{sequence}\n")
+            paired_texts.append("")
+            continue
+        msa = inline_msa(slot.unpaired, slot.paired)
+        unpaired_texts.append(a3m_text(msa.unpaired))
+        paired_texts.append("" if msa.paired is None else a3m_text(msa.paired))
+        # A tiled copy is written chain 0's rows, so it is recorded as having received them.
+        sent[index] = slot.sent
+    if not any(paired_texts):
+        return unpaired_texts, [], sent
+    # The port parses every paired entry once one of them is set, so a chain the block misses pairs
+    # its query row alone and is gap-padded beneath, as the reference pads it into its own stack.
+    queries = (f">query\n{sequence}\n" for sequence in sequences)
+    return unpaired_texts, [text or query for text, query in zip(paired_texts, queries, strict=True)], sent
+
+
+def _run_on_colabfold(
+    config: AlphaFold2Config,
+    sp_complex: Complex,
+    complex_msas: ComplexMSAs | None,
+    instance: Any,
+    seed: int,
+) -> Structure:
+    """Fold one complex via ``cf-af2`` and convert its best-ranked model to a :class:`Structure`.
+
+    Passes the same MSA rows as the reference backend via separate A3M files because ``cf-af2``
+    rejects inline alignments in the job JSON.
+    """
+    job = colabfold_job(sp_complex, "alphafold2", [seed], {})
+    slots = _colabfold_slots(job, sp_complex, complex_msas)
+    unpaired_texts, paired_texts, msa_sent = _colabfold_chain_a3ms(slots, sp_complex)
+    result = ToolInstance.dispatch(
+        "alphafold2",
+        {
+            "job": job,
+            "device": config.device,
+            "seed": seed,
+            "num_recycles": config.num_recycles,
+            "active_models": config.active_models,
+            "num_chains": len(sp_complex.chains),
+            "a3m": unpaired_texts,
+            "paired_a3m": paired_texts,
+        },
+        instance=instance,
+        config=config,
+    )
+    # One fold per parameter set, ranked as ColabFold ranks its five, not as cf-af2 would rank samples.
+    num_chains = len(sp_complex.chains)
+    metrics, sample = max(
+        ((colabfold_fold_metrics(s["confidences"], s["summary"]), s) for s in result["samples"]),
+        key=lambda scored: ranking_score(scored[0]["plddt"], scored[0]["ptm"], scored[0]["iptm"], num_chains),
+    )
+    structure = Structure(
+        structure=sample["structure"],
+        b_factor_type=BFactorType.PLDDT,
+        metrics=AlphaFold2Metrics(
+            avg_plddt=metrics["plddt"],
+            ptm=metrics["ptm"],
+            iptm=metrics["iptm"],
+            avg_pae=metrics["avg_pae"],
+            pae=metrics["pae"] if config.include_pae_matrix else None,
+        ),
+        source="alphafold2-prediction",
+    )
+    return align_with_input(
+        structure,
+        sp_complex.chains,
+        complex_msas=complex_msas,
+        report_msa=True,
+        msa_sent=msa_sent,
+        msa_subsampling=MSASubsampling(mode="stochastic", max_rows=512, max_extra_rows=1024),
     )

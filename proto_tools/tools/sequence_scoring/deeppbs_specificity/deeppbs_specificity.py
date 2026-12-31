@@ -10,10 +10,10 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -52,7 +52,7 @@ class DeepPBSSpecificityInput(BaseToolInput):
         return value
 
 
-class DeepPBSSpecificityConfig(BaseConfig):
+class DeepPBSSpecificityConfig(GPUToolConfig):
     """Configuration for DeepPBS specificity prediction.
 
     The DeepPBS checkout (with its bundled X3DNA/DSSR binaries, process/predict
@@ -73,12 +73,6 @@ class DeepPBSSpecificityConfig(BaseConfig):
         device (str): Device to run DeepPBS inference on (inherited).
     """
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run DeepPBS inference on",
-        include_in_key=False,
-    )
     output_directory: str | None = ConfigField(
         title="Output Directory",
         default=None,

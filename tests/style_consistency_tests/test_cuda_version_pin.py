@@ -5,32 +5,31 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
+from tests.style_consistency_tests.helpers import toolkit_backend_folders
 
 _PROTO_TOOLS_DIR = Path(__file__).resolve().parent.parent.parent / "proto_tools"
 
 
 def _discover_setup_scripts() -> list[Path]:
-    """Find every ``setup.sh`` under a toolkit's ``standalone/`` or a shared env."""
-    scripts = list((_PROTO_TOOLS_DIR / "tools").rglob("standalone/setup.sh"))
+    """Find every ``setup.sh`` in a toolkit's backend folder or a shared env."""
+    scripts = [
+        d / "setup.sh" for d in toolkit_backend_folders(_PROTO_TOOLS_DIR / "tools") if (d / "setup.sh").is_file()
+    ]
     scripts.extend((_PROTO_TOOLS_DIR / "shared_envs").rglob("setup.sh"))
     return sorted(scripts)
 
 
-_ALL_SETUP_SCRIPTS = _discover_setup_scripts()
-
-_ID = lambda p: p.parent.parent.name if p.parent.name == "standalone" else p.parent.name  # noqa: E731
-
-
-@pytest.mark.parametrize("setup_script", _ALL_SETUP_SCRIPTS, ids=[_ID(p) for p in _ALL_SETUP_SCRIPTS])
-def test_cuda_toolkit_install_pins_cuda_version(setup_script: Path) -> None:
+def test_cuda_toolkit_install_pins_cuda_version() -> None:
     """A conda command installing ``cuda-toolkit=`` must also pin ``cuda-version=``."""
-    # Join backslash-continued lines so a multi-line command reads as one.
-    for line in re.sub(r"\\\n\s*", " ", setup_script.read_text()).splitlines():
-        if line.lstrip().startswith("#") or "cuda-toolkit=" not in line:
-            continue
-        assert "cuda-version=" in line, (
-            f"{setup_script.relative_to(_PROTO_TOOLS_DIR)}: installs cuda-toolkit without pinning "
-            "cuda-version, so sub-packages can resolve to a newer CUDA generation than the "
-            'toolkit. Add "cuda-version=<same constraint>" to the same command.'
-        )
+    unpinned = [
+        f"{script.relative_to(_PROTO_TOOLS_DIR)}: {line.strip()}"
+        for script in _discover_setup_scripts()
+        # Join backslash-continued lines so a multi-line command reads as one.
+        for line in re.sub(r"\\\n\s*", " ", script.read_text()).splitlines()
+        if not line.lstrip().startswith("#") and "cuda-toolkit=" in line and "cuda-version=" not in line
+    ]
+    assert not unpinned, (
+        "These install cuda-toolkit without pinning cuda-version, so sub-packages can resolve to a newer CUDA "
+        'generation than the toolkit. Add "cuda-version=<same constraint>" to the same command:\n  '
+        + "\n  ".join(unpinned)
+    )

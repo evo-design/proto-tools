@@ -953,11 +953,11 @@ def test_every_annotation_config_option_maps_to_a_key_the_api_accepts(monkeypatc
 
 
 # ============================================================================
-# Live API, skipped unless pytest runs with --network
+# Live API, skipped unless pytest runs with --with-network
 # ============================================================================
 #
 # The `run-integration` label starts Integration Tests, which runs pytest with
-# --network, so these two cases are selected there. They still skip: that
+# --with-network, so these two cases are selected there. They still skip: that
 # workflow sets no GI_API_KEY, and a pull request from a fork is not given
 # repository secrets in any case. Running them for real means a local run with
 # a key in the environment.

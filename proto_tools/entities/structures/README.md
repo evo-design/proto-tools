@@ -187,7 +187,7 @@ structure = Structure(
 )
 
 # Add custom metrics
-structure.add_metric("avg_plddt", 85.3)
+structure.add_metric("avg_plddt", 0.853)
 structure.add_metric("ptm", 0.91)
 
 # Visualize with confidence coloring

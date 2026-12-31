@@ -14,7 +14,14 @@ from contextlib import contextmanager
 from typing import Any
 
 import torch
-from standalone_helpers import AMINO_ACIDS_LIST, get_logger, move_model_to_device, release_cuda_memory, serialize_output
+from standalone_helpers import (
+    AMINO_ACIDS_LIST,
+    get_logger,
+    move_model_to_device,
+    release_gpu_memory,
+    serialize_output,
+    warm_weights,
+)
 from standalone_helpers.relaxation import relaxed_sequence, resolve_temperature
 from standalone_helpers.vocabulary import gather_indices
 
@@ -28,6 +35,20 @@ _CONFIDENCE_QUANTITIES: frozenset[str] = frozenset({"plddt", "ptm", "pae"})
 # ESMFold's own residue order, matching transformers' openfold_utils.residue_constants.restypes.
 # Its embedding is 0-based, the same basis as _sequence_to_aatype; padding_idx=0 shifts nothing.
 ESMFOLD_AMINO_ACIDS: list[str] = list("ARNDCQEGHILKMFPSTWYV")
+
+#: The HuggingFace repo this worker folds with.
+ESMFOLD_REPO = "facebook/esmfold_v1"
+
+
+def _cached_snapshot(repo_id: str) -> str | None:
+    """Return the local snapshot path for ``repo_id`` if already cached, or ``None`` otherwise."""
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.utils import LocalEntryNotFoundError
+
+    try:
+        return str(snapshot_download(repo_id, local_files_only=True))
+    except LocalEntryNotFoundError:  # from_pretrained downloads it, and fresh files need no warming
+        return None
 
 
 class ESMFoldModel:
@@ -110,7 +131,7 @@ class ESMFoldModel:
             return [self._extract_result(outputs, idx, include_pae_matrix) for idx in range(len(batch_data))]
         finally:
             # Drop activations before the worker handles the next request (incl. after OOM).
-            release_cuda_memory()
+            release_gpu_memory()
 
     def compute_gradient(
         self,
@@ -217,7 +238,7 @@ class ESMFoldModel:
             }
         finally:
             # Drop autograd graph + activations before the worker handles the next request.
-            release_cuda_memory()
+            release_gpu_memory()
 
     def _run_discrete_forward(
         self,
@@ -562,7 +583,13 @@ class ESMFoldModel:
 
         logger.update_status("Loading ESMFold weights")
 
-        repo = "facebook/esmfold_v1"
+        repo = ESMFOLD_REPO
+        # Resolve the snapshot first so warm_weights can sequentially pre-read the mmap'd
+        # checkpoint on a parallel filesystem (no-op when already in the page cache).
+        checkpoint = _cached_snapshot(repo)
+        if checkpoint:
+            warm_weights(checkpoint, name=repo)
+
         try:
             self.model = EsmForProteinFolding.from_pretrained(repo, trust_remote_code=True)
             self.tokenizer = AutoTokenizer.from_pretrained(repo)

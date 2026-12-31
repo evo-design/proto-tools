@@ -18,10 +18,10 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 from proto_tools.entities.structures.structure import Structure
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -33,12 +33,18 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 # Metrics
 # ============================================================================
+# Germinal's CSV names the mean PAE `pae`, which every other tool here uses for the full matrix.
+_UPSTREAM_METRIC_NAMES = {"pae": "avg_pae"}
+
+
 class GerminalDesignMetrics(Metrics):
     """Per-design quality metrics from the Germinal pipeline.
 
     Metric names match Germinal's ``TRAJECTORY_METRICS_TO_SAVE`` (in
     ``germinal/utils/io.py``) plus the filter metrics declared in
-    ``configs/filter/{initial,final}/{vhh,scfv}.yaml``. Populated from
+    ``configs/filter/{initial,final}/{vhh,scfv}.yaml``, except that upstream's
+    ``pae`` is reported as ``avg_pae`` so the name means a scalar mean here as
+    it does in every other tool. Populated from
     Germinal's per-stage ``designs.csv`` and the master ``all_trajectories.csv``.
     Some metrics are only present after the design reaches the corresponding
     pipeline stage (e.g. ``external_*`` values appear only after structure
@@ -56,7 +62,14 @@ class GerminalDesignMetrics(Metrics):
         "ptm": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "i_ptm": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "i_pae": {"availability": "always", "type": "float", "min": 0.0, "unit": "Å", "better_values_are": "lower"},
-        "pae": {"availability": "always", "type": "float", "min": 0.0, "unit": "Å", "better_values_are": "lower"},
+        "avg_pae": {
+            "availability": "always",
+            "type": "float",
+            "min": 0.0,
+            "max": 32.0,
+            "unit": "Å",
+            "better_values_are": "lower",
+        },
         "loss": {"availability": "always", "type": "float", "better_values_are": "lower"},
         "lm_ll": {"availability": "always", "type": "float", "better_values_are": "higher"},
         "helix": {"availability": "always", "type": "float", "better_values_are": "context-dependent"},
@@ -91,7 +104,13 @@ class GerminalDesignMetrics(Metrics):
             "max": 1.0,
             "better_values_are": "higher",
         },
-        "interface_hbonds": {"availability": "after filtering", "type": "int", "min": 0, "better_values_are": "higher"},
+        "interface_hbonds": {
+            "availability": "after filtering",
+            "type": "int",
+            "min": 0,
+            "unit": "count",
+            "better_values_are": "higher",
+        },
         "surface_hydrophobicity": {
             "availability": "after filtering",
             "type": "float",
@@ -103,7 +122,9 @@ class GerminalDesignMetrics(Metrics):
             "availability": "after filtering",
             "type": "float",
             "min": 0.0,
-            "better_values_are": "higher",
+            "max": 100.0,
+            "unit": "%",
+            "better_values_are": "context-dependent",
         },
         "pdockq2": {
             "availability": "after filtering",
@@ -234,7 +255,7 @@ class GerminalDesignMetrics(Metrics):
         "interface_fraction": {
             "availability": "after filtering",
             "type": "float",
-            "unit": "percent",
+            "unit": "%",
             "min": 0.0,
             "better_values_are": "context-dependent",
         },
@@ -247,7 +268,7 @@ class GerminalDesignMetrics(Metrics):
         "interface_hbond_percentage": {
             "availability": "after filtering",
             "type": "float",
-            "unit": "percent",
+            "unit": "%",
             "min": 0.0,
             "better_values_are": "higher",
         },
@@ -260,7 +281,7 @@ class GerminalDesignMetrics(Metrics):
         "interface_delta_unsat_hbonds_percentage": {
             "availability": "after filtering",
             "type": "float",
-            "unit": "percent",
+            "unit": "%",
             "min": 0.0,
             "better_values_are": "lower",
         },
@@ -296,7 +317,7 @@ class GerminalDesignMetrics(Metrics):
         "alpha_interface": {
             "availability": "after filtering",
             "type": "float",
-            "unit": "percent",
+            "unit": "%",
             "min": 0.0,
             "max": 100.0,
             "better_values_are": "context-dependent",
@@ -304,7 +325,7 @@ class GerminalDesignMetrics(Metrics):
         "beta_interface": {
             "availability": "after filtering",
             "type": "float",
-            "unit": "percent",
+            "unit": "%",
             "min": 0.0,
             "max": 100.0,
             "better_values_are": "context-dependent",
@@ -312,7 +333,7 @@ class GerminalDesignMetrics(Metrics):
         "loops_interface": {
             "availability": "after filtering",
             "type": "float",
-            "unit": "percent",
+            "unit": "%",
             "min": 0.0,
             "max": 100.0,
             "better_values_are": "context-dependent",
@@ -320,7 +341,7 @@ class GerminalDesignMetrics(Metrics):
         "alpha_all": {
             "availability": "after filtering",
             "type": "float",
-            "unit": "percent",
+            "unit": "%",
             "min": 0.0,
             "max": 100.0,
             "better_values_are": "context-dependent",
@@ -328,7 +349,7 @@ class GerminalDesignMetrics(Metrics):
         "beta_all": {
             "availability": "after filtering",
             "type": "float",
-            "unit": "percent",
+            "unit": "%",
             "min": 0.0,
             "max": 100.0,
             "better_values_are": "context-dependent",
@@ -336,7 +357,7 @@ class GerminalDesignMetrics(Metrics):
         "loops_all": {
             "availability": "after filtering",
             "type": "float",
-            "unit": "percent",
+            "unit": "%",
             "min": 0.0,
             "max": 100.0,
             "better_values_are": "context-dependent",
@@ -452,7 +473,7 @@ class GerminalInput(BaseToolInput):
 # ============================================================================
 # Config
 # ============================================================================
-class GerminalConfig(BaseConfig):
+class GerminalConfig(GPUToolConfig):
     """Configuration for Germinal antibody design.
 
     Type-dependent settings (loss weights, iteration counts, AbLM scales) are not
@@ -469,7 +490,7 @@ class GerminalConfig(BaseConfig):
         structure_model (Literal["chai", "af3", "protenix"]): Cofolding backend
             for structure validation. Default ``"chai"`` (auto-installed);
             ``"af3"`` and ``"protenix"`` require user-provisioned weights/env
-            (see README → Toolkit Notes).
+            (see AGENTS.md → Toolkit Notes).
         plddt_threshold (float | None): Override final ``external_plddt``
             (VHH: ``> 0.87``, scFv: ``> 0.85``). Distinct from upstream's
             in-loop ``plddt_threshold`` save filter — use ``germinal_overrides``.
@@ -575,8 +596,8 @@ class GerminalConfig(BaseConfig):
 
     device: str = ConfigField(
         title="Device",
-        default="cuda",
-        description="Device for the Germinal subprocess. Requires 'cuda' (CPU unsupported).",
+        default="gpu",
+        description="Device for the Germinal subprocess. Requires a GPU (CPU unsupported).",
         include_in_key=False,
     )
     output_dir: str | None = ConfigField(
@@ -816,7 +837,7 @@ def example_input() -> GerminalInput:
     local_only=(
         "germinal-design is a multi-hour, multi-step design pipeline, which is better run on your "
         "own machine than billed to a remote worker for a whole campaign. Run locally with "
-        "device='cuda'. For a hosted binder-design run, freebindcraft-design is deployable."
+        "device='gpu'. For a hosted binder-design run, freebindcraft-design is deployable."
     ),
     label="Germinal Antibody Design",
     category="binder_design",
@@ -916,7 +937,9 @@ def run_germinal_design(
             sequence_heavy=d["sequence_heavy"],
             sequence_light=d.get("sequence_light"),
             structure=Structure(structure=d["structure_content"], source="germinal-design"),
-            metrics=GerminalDesignMetrics(**d.get("metrics", {})),
+            metrics=GerminalDesignMetrics(
+                **{_UPSTREAM_METRIC_NAMES.get(k, k): v for k, v in d.get("metrics", {}).items()}
+            ),
             stage_passed=d["stage_passed"],
             design_id=d["design_id"],
             trajectory_index=int(d["trajectory_index"]),

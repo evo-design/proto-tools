@@ -12,10 +12,10 @@ from pydantic import BaseModel, Field, field_validator
 from proto_tools.tools.sequence_scoring.shared_data_models import validate_dna_sequence
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -187,7 +187,7 @@ class PuffinInterpretationResult(BaseModel):
     )
 
 
-class PuffinInterpretationConfig(BaseConfig):
+class PuffinInterpretationConfig(GPUToolConfig):
     """Configuration for Puffin interpretation.
 
     Attributes:
@@ -199,12 +199,6 @@ class PuffinInterpretationConfig(BaseConfig):
             prediction for the chosen target instead of the forward strand.
     """
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
-    )
     target_signal: Literal["FANTOM_CAGE", "ENCODE_CAGE", "ENCODE_RAMPAGE", "GRO_CAP", "PRO_CAP"] = ConfigField(
         title="Target Signal",
         default="FANTOM_CAGE",

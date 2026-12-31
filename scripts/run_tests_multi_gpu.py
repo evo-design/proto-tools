@@ -17,7 +17,7 @@ this is rarely needed.
 Usage::
 
     python scripts/run_tests_multi_gpu.py --out runs/gpu \
-        --weights runs/shard_weights.json -- tests --all --ext
+        --weights runs/shard_weights.json -- tests --with-slow --with-ext
 
 Everything after ``--`` is passed to pytest. Exits non-zero if any phase or shard fails. Writes
 ``merged.xml`` (all JUnit results) and ``summary.json`` (per-phase timing and exit codes) to

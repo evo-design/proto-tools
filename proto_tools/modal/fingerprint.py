@@ -29,6 +29,7 @@ _IGNORED_SCHEMA_KEYS = frozenset(
         "default",
         "include_in_key",
         "reload_on_change",
+        "supported_backend_devices",
         "_field_type",
     }
 )

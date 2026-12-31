@@ -24,6 +24,7 @@ from proto_tools.utils import (
     BatchedNucleotideGradientInput,
     ConfigField,
     DifferentiableTerm,
+    GPUToolConfig,
     GradientMetadata,
     GradientOutput,
     GradientResult,
@@ -87,7 +88,7 @@ class ParadeGradientInput(BatchedNucleotideGradientInput):
     """
 
 
-class ParadeGradientConfig(_SafeCheckpointUrlConfigMixin, RelaxationConfig):
+class ParadeGradientConfig(GPUToolConfig, _SafeCheckpointUrlConfigMixin, RelaxationConfig):
     """Configuration for differentiable PARADE UTR-activity objectives.
 
     Attributes:
@@ -107,12 +108,6 @@ class ParadeGradientConfig(_SafeCheckpointUrlConfigMixin, RelaxationConfig):
         compute_gradient (bool): Run backward pass and return gradient.
     """
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run PARADE inference on.",
-        include_in_key=False,
-    )
     construct_type: ParadeConstructType = ConfigField(
         title="Construct Type",
         default="utr5",

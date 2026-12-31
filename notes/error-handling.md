@@ -36,6 +36,10 @@ The setting applies to the whole process. There is no per-call argument.
 | Tool raises, `PROTO_CAPTURE_ERRORS=1`    | `False` | `["TypeName: msg", "<traceback>"]` |
 | Tool raises `MissingAssetError`, any mode | call raises, env var ignored |
 | Call matches a declared outage, any mode | call raises `OutageError` before dispatch, env var ignored |
+| Call fails `invalid_input_reason`, any mode | call raises `ValueError` before dispatch, env var ignored |
+| No backend or device can run the call, any mode | call raises a `BackendUnavailableError` before dispatch, env var ignored |
+| Inputs refused by `incompatible_input_reason`, any mode | explicit backend or remote raises `IncompatibleInputError`; unnamed backend whose candidates all refuse raises `NoCompatibleBackendError`, before dispatch, env var ignored |
+| Unverified platform with `PROTO_STRICT_PLATFORMS=1`, any mode | call raises `UnverifiedPlatformWarning`, env var ignored |
 
 Use these fields to inspect failures in capture mode. With the default behavior,
 a failed call raises instead of returning an output, so every returned output
@@ -47,13 +51,24 @@ has `success=True` and `errors=[]`.
 
 `MissingAssetError` (signaled by the `ASSET_NOT_AVAILABLE` sentinel a tool's `setup.sh` prints before exiting 64, and raised in `proto_tools/utils/tool_instance.py`) **always propagates**, regardless of `PROTO_CAPTURE_ERRORS`. The pytest skip hook in `tests/conftest.py` relies on catching the real exception type to convert unprovisioned-asset failures into skips on machines that don't have gated weights / large databases.
 
+## Backend and device refusals always raise
+
+When no backend can serve a call on the requested device, the call raises a `BackendUnavailableError` (a `ValueError`) before dispatch regardless of `PROTO_CAPTURE_ERRORS` (e.g. `NoVisibleDeviceError` when the required device kind isn't visible, or `GpuOnlyError` when a `gpu_only` tool is asked to run on CPU). Use `find_backend_error` to unwrap refusals from `ValidationError` or exception chains. See `notes/backends.md` for the full hierarchy.
+
+Input validation against config uses two hooks, both enforced before dispatch or `preprocess` and never captured by `PROTO_CAPTURE_ERRORS`:
+
+- **Universal `(inputs, config)` rules (`config.invalid_input_reason(inputs)`)** — rules that fail identically on every backend and device (e.g. an explicit `model_name="protenix-v2"` exceeding its 2,560-token cap). Checked once at each entry point (`refuse_invalid_inputs` in the `@tool` wrapper and MCP `run_tool`) before backend resolution, remote dispatch, or `preprocess`. Raises a plain `ValueError`, never wraps in `NoCompatibleBackendError`, and never triggers `cpu_fallback`.
+- **Backend- or device-specific rules (`config.incompatible_input_reason(inputs, backend, device)`)** — rules tied to a specific backend or device (e.g. ESMFold2's non-canonical residue refusal on `colabfold:mps`, or `ProtenixConfig`'s `PerBackend` default on `colabfold`). Resolution checks each candidate, skipping refusing candidates when no backend is specified (`NoCompatibleBackendError` only if all refuse) and raising `IncompatibleInputError` when one is explicit. Neither triggers `cpu_fallback`. For remote calls, the wrapper's remote branch and MCP `run_tool` invoke `refuse_incompatible_inputs` directly against the container's device.
+
+Workers skip both checks inside `entry_checks_skipped()`, just like outages. See `notes/backends.md` for details.
+
 ## Upstream outages: `OutageError`
 
-A tool declares upstream outages with `@tool(..., outages=[Outage(...)])` (`proto_tools/utils/outage.py`). An `Outage` covers the whole tool, or one mode of it when `affects` (a label such as `"include_msa"`) and `when` (a predicate over `(inputs, config)`) are set. `when` is never serialized, so an outage rebuilt from a dump keeps its label and matches nothing. A predicate that raises is logged and treated as not matching, so a broken declaration never blocks a call. A call that matches is refused in the wrapper, right after the empty-batch check and before any dispatch backend, device, or network call, with `OutageError(ValueError)`. It is raised the way a pydantic `ValidationError` is, so `PROTO_CAPTURE_ERRORS` does not turn it into `output.errors`.
+A tool declares upstream outages with `@tool(..., outages=[Outage(...)])` (`proto_tools/utils/outage.py`). An `Outage` covers the whole tool, or one mode of it when `affects` (a label such as `"include_pae"`) and `when` (a predicate over `(inputs, config)`) are set. `when` is never serialized, so an outage rebuilt from a dump keeps its label and matches nothing. A predicate that raises is logged and treated as not matching, so a broken declaration never blocks a call. A call that matches is refused in the wrapper, right after the empty-batch check and before any dispatch backend, device, or network call, with `OutageError(ValueError)`. It is raised the way a pydantic `ValidationError` is, so `PROTO_CAPTURE_ERRORS` does not turn it into `output.errors`.
 
 `PROTO_IGNORE_OUTAGES=1` logs a warning and lets the call through, to check whether the upstream has recovered. The MCP `run_tool` runs the same check (`active_outage`) itself, since its remote branches do not go through the wrapper, and answers `{"ok": false, "error": ..., "outage": {...}}`.
 
-The check runs at the entry point only. A Modal container skips it (`outage_checks_skipped` in `dispatch_tool_call`): the caller already checked with its override in view, and the container can neither see that override nor return a refusal except as an opaque exception Modal would retry. `OutageError` pickles, carrying the outage without its predicate.
+The check runs at the entry point only. A Modal container skips it (`entry_checks_skipped` in `dispatch_tool_call`, shared with the input rules): the caller already checked with its override in view, and the container can neither see that override nor return a refusal except as an opaque exception Modal would retry. `OutageError` pickles, carrying the outage without its predicate.
 
 To lift an outage, delete the `Outage` and its recovery probe's xfail marker (see `notes/testing.md`).
 
@@ -149,8 +164,8 @@ A chunk is all-or-nothing — one returning the wrong number of items is recorde
 ## GPU out-of-memory
 
 OOM is hardware/config-dependent (tokens x batch x precision x VRAM), so tools do not
-predict it with fixed caps. `standalone_helpers.oom` provides `is_cuda_oom`,
-`release_cuda_memory`, and `oom_guard` / `raise_oom`. On a real OOM a tool frees cached GPU
+predict it with fixed caps. `standalone_helpers.oom` provides `is_gpu_oom`,
+`release_gpu_memory`, and `oom_guard` / `raise_oom`. On a real OOM a tool frees cached GPU
 memory and raises an actionable `GpuOutOfMemoryError` instead of a deep CUDA trace. The
 `@tool` decorator does **not** retry OOM, since a retry would hit the same limit, but
 ESMFold and ESMFold2 do their own in-tool reactive recovery (batch / sampling-step halving)

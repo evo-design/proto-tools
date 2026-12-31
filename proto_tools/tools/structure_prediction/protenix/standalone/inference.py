@@ -1,13 +1,23 @@
 """Protenix inference implementation."""
 
+import functools
+import importlib.util
 import json
 import logging
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from standalone_helpers import count_a3m_rows, get_logger, report_msa_rows_loaded, retry_on_checkpoint_corruption
+from standalone_helpers import (
+    count_a3m_rows,
+    file_lock,
+    get_logger,
+    report_msa_rows_loaded,
+    retry_on_checkpoint_corruption,
+)
 
 logger = get_logger(__name__)
 
@@ -16,14 +26,33 @@ LOAD_MAX_ATTEMPTS = 3
 LOAD_BACKOFF_BASE_S = 2.0
 
 
+@functools.cache
 def _cuequivariance_available() -> bool:
-    """Check if cuequivariance kernels are installed."""
-    try:
-        import cuequivariance_ops_torch_cu12  # noqa: F401
+    """Check once per worker whether ``cuequivariance`` CUDA kernels are installed and loadable.
 
-        return True
-    except ImportError:
+    Imports ``torch`` first so its bundled ``libcublas`` is already loaded when ``libcue_ops.so``
+    initializes (``sitecustomize.py`` updates ``LD_LIBRARY_PATH`` too late for the dynamic loader).
+    Silently returns False if the package is absent; logs a warning once and falls back to the
+    PyTorch kernel if installed but broken.
+    """
+    # The cu12 and cu13 distributions both install cuequivariance_ops_torch.
+    if importlib.util.find_spec("cuequivariance_ops_torch") is None:
         return False
+    try:
+        # isort: off
+        import torch  # noqa: F401
+        import cuequivariance_ops_torch  # type: ignore[import-not-found]  # noqa: F401
+
+        # isort: on
+    except ImportError as error:
+        logger.warning("cuequivariance is installed but failed to load; using the slower torch kernel: %s", error)
+        return False
+    return True
+
+
+def _select_kernel(device: str) -> str:
+    """Select the triangle attention kernel: ``"cuequivariance"`` on CUDA when available, else ``"torch"``."""
+    return "cuequivariance" if device.startswith("cuda") and _cuequivariance_available() else "torch"
 
 
 def validate_checkpoint(checkpoint_path: Path) -> bool:
@@ -45,9 +74,7 @@ def validate_checkpoint(checkpoint_path: Path) -> bool:
     try:
         import torch
 
-        # Try to load the checkpoint with PyTorch's ZIP reader (PytorchStreamReader)
-        # This catches "failed finding central directory" and other ZIP corruption
-        # that zipfile.testzip() misses
+        # Load via PyTorch's ZIP reader to catch corruption that zipfile.testzip() misses.
         logger.info(f"Validating checkpoint integrity (may take 10-30s): {checkpoint_path.name}")
         torch.load(checkpoint_path, map_location="cpu", weights_only=False)
         logger.info(f"Checkpoint validation passed: {checkpoint_path.name}")
@@ -101,7 +128,7 @@ def _validate_single_checkpoint(checkpoint_path: Path) -> None:
             logger.debug(f"Validation marker created: {marker_path.name}")
 
 
-def cleanup_corrupted_checkpoints(checkpoint_dir: Path, model_name: str) -> None:  # noqa: ARG001 — required by tool interface
+def cleanup_corrupted_checkpoints(checkpoint_dir: Path) -> None:
     """Check and remove corrupted checkpoint files in the checkpoint directory.
 
     Validate every .pt file in the directory, including dependency checkpoints,
@@ -113,7 +140,6 @@ def cleanup_corrupted_checkpoints(checkpoint_dir: Path, model_name: str) -> None
 
     Args:
         checkpoint_dir: Directory containing checkpoint files
-        model_name: Name of the primary model (reserved by tool interface, currently unused)
     """
     if not checkpoint_dir.exists():
         return
@@ -124,6 +150,21 @@ def cleanup_corrupted_checkpoints(checkpoint_dir: Path, model_name: str) -> None
 
     for checkpoint_path in pt_files:
         _validate_single_checkpoint(checkpoint_path)
+
+
+@contextmanager
+def checkpoints_ready(checkpoint_dir: Path) -> Iterator[None]:
+    """Lock ``checkpoint_dir``, remove corrupted checkpoints, and hold the lock while loading.
+
+    Serializes concurrent workers sharing one directory so cleanup never deletes a checkpoint that
+    another worker is still downloading. Waiters stay blocked while the directory grows.
+
+    Args:
+        checkpoint_dir (Path): Directory containing checkpoint files.
+    """
+    with file_lock(checkpoint_dir / ".checkpoints.lock", progress=checkpoint_dir):
+        cleanup_corrupted_checkpoints(checkpoint_dir)
+        yield
 
 
 def _msa_rows_sent_by_job(
@@ -223,12 +264,13 @@ class ProtenixModel:
                     f"protenix-v2 weights not found at {checkpoint_path}. "
                     "v2 weights are gated by ByteDance and not auto-downloaded."
                 )
-        cleanup_corrupted_checkpoints(checkpoint_dir, model_name)
 
         log = logger.info if verbose else logger.debug
-        log(f"Protenix prediction: model={model_name}, input={input_json_path}, output={output_dir}, device={device}")
-
-        kernel = "cuequivariance" if _cuequivariance_available() else "torch"
+        kernel = _select_kernel(device)
+        log(
+            f"Protenix prediction: model={model_name}, input={input_json_path}, output={output_dir}, "
+            f"device={device}, kernel={kernel}"
+        )
         new_key = (model_name, kernel, num_pairformer_cycles, num_diffusion_steps, num_diffusion_samples, use_msa)
 
         from configs.configs_inference import inference_configs  # type: ignore[import-not-found]
@@ -237,27 +279,29 @@ class ProtenixModel:
 
         os.makedirs(output_dir, exist_ok=True)
 
-        if not self._loaded or self._cache_key != new_key:
-            # init_basics() reads inference_configs["dump_dir"] at runner construction
-            # and os.makedirs() it; subsequent calls re-point via runner.dump_dir below.
-            inference_configs["dump_dir"] = output_dir
-            # Retry on truncated-checkpoint errors from a dropped TOS download:
-            # cleanup deletes the corrupt .pt; upstream re-downloads on retry.
-            retry_on_checkpoint_corruption(
-                lambda: self.load(
-                    device=device,
-                    model_name=model_name,
-                    num_pairformer_cycles=num_pairformer_cycles,
-                    num_diffusion_steps=num_diffusion_steps,
-                    num_diffusion_samples=num_diffusion_samples,
-                    use_msa=use_msa,
-                    kernel=kernel,
-                ),
-                tool_name="protenix",
-                max_attempts=LOAD_MAX_ATTEMPTS,
-                recover=lambda: cleanup_corrupted_checkpoints(checkpoint_dir, model_name),
-                backoff_s=LOAD_BACKOFF_BASE_S,
-            )
+        # Hold the checkpoint lock across cleanup and any download the load triggers
+        with checkpoints_ready(checkpoint_dir):
+            if not self._loaded or self._cache_key != new_key:
+                # init_basics() reads inference_configs["dump_dir"] at runner construction
+                # and os.makedirs() it; subsequent calls re-point via runner.dump_dir below.
+                inference_configs["dump_dir"] = output_dir
+                # Retry on truncated-checkpoint errors from a dropped TOS download:
+                # cleanup deletes the corrupt .pt; upstream re-downloads on retry.
+                retry_on_checkpoint_corruption(
+                    lambda: self.load(
+                        device=device,
+                        model_name=model_name,
+                        num_pairformer_cycles=num_pairformer_cycles,
+                        num_diffusion_steps=num_diffusion_steps,
+                        num_diffusion_samples=num_diffusion_samples,
+                        use_msa=use_msa,
+                        kernel=kernel,
+                    ),
+                    tool_name="protenix",
+                    max_attempts=LOAD_MAX_ATTEMPTS,
+                    recover=lambda: cleanup_corrupted_checkpoints(checkpoint_dir),
+                    backoff_s=LOAD_BACKOFF_BASE_S,
+                )
         # Catches both cache-hit device changes and "cuda" vs "cuda:0" label mismatch post-load.
         if self.device != device:
             self.to_device(device)
@@ -277,9 +321,8 @@ class ProtenixModel:
         try:
             self._msa_rows_sent = _msa_rows_sent_by_job(input_json_path, chain_ids) if use_msa else {}
             self._msa_chain_ids = chain_ids or {}
-            # proto-tools writes every chain's MSA path; use_msa=False here only stops Protenix
-            # from searching its own server (which would overwrite them). The runner, built with
-            # use_msa above, still featurizes the supplied MSAs.
+            # use_msa=False here only disables Protenix's online MSA search; the runner still
+            # featurizes the local MSA paths we wrote.
             processed_json = preprocess_input(
                 input_json=input_json_path,
                 out_dir=output_dir,
@@ -418,12 +461,13 @@ class ProtenixModel:
         """
         from protenix.utils.distributed import DIST_WRAPPER  # type: ignore[import-not-found]
         from runner.batch_inference import get_default_runner
-        from standalone_helpers import _parse_cuda_indices, set_current_cuda_device
+        from standalone_helpers import _parse_cuda_indices, device_kind, set_current_cuda_device
 
         indices = _parse_cuda_indices(device)
         if indices:
             DIST_WRAPPER.local_rank = indices[0]
-        set_current_cuda_device(device)
+        if device_kind(device) == "cuda":
+            set_current_cuda_device(device)
 
         logger.update_status("Loading Protenix weights")
 

@@ -2,6 +2,7 @@
 
 import json
 import os
+import platform
 import shutil
 import sys
 import tarfile
@@ -79,6 +80,25 @@ def _install_checkpoint_cache() -> None:
 
     Boltz2.load_from_checkpoint = cached_load_from_checkpoint
     _checkpoint_cache_installed = True
+
+
+_warned_no_forked_workers = False
+
+
+def _dataloader_workers(requested: int) -> int:
+    """Return a safe PyTorch DataLoader worker count for this host.
+
+    On linux-aarch64, PyTorch CPU matmuls invoke Arm Compute Library's libgomp thread pool, which
+    deadlocks across ``fork()`` during featurization (``torch.cdist``). Returns 0 there and logs a
+    warning once per worker so featurization runs in-process instead.
+    """
+    global _warned_no_forked_workers
+    if requested and sys.platform == "linux" and platform.machine() == "aarch64":
+        if not _warned_no_forked_workers:
+            logger.warning("boltz2: num_workers is set to 0 on linux-aarch64 (forked workers deadlock in libgomp)")
+            _warned_no_forked_workers = True
+        return 0
+    return requested
 
 
 def _install_msa_row_logging() -> None:
@@ -290,7 +310,7 @@ class Boltz2Model:
         worker and stays resident; ``to_device()`` relocates it for offload.
         """
         from boltz.main import predict as predict_cmd
-        from standalone_helpers import is_cuda_oom, raise_oom
+        from standalone_helpers import is_gpu_oom, raise_oom
 
         logger.debug("\n=== Boltz2 Prediction ===")
         logger.debug(f"Input YAML path: {input_yaml_path}")
@@ -303,7 +323,7 @@ class Boltz2Model:
         _ensure_boltz_data(self.cache_dir)
 
         import torch
-        from standalone_helpers import _parse_cuda_indices, set_current_cuda_device
+        from standalone_helpers import _parse_cuda_indices, device_kind, set_current_cuda_device
 
         global _gpu_index
         # This worker sees every GPU, and Lightning reads ``devices=1`` as GPU 0. Hand it the leased
@@ -311,7 +331,8 @@ class Boltz2Model:
         indices = _parse_cuda_indices(device) if torch.cuda.is_available() else None
         if indices is None and device.startswith("cuda") and torch.cuda.is_available():
             indices = [torch.cuda.current_device()]  # bare "cuda"
-        set_current_cuda_device(device)
+        if device_kind(device) == "cuda":
+            set_current_cuda_device(device)
         accelerator, devices = ("gpu", indices[:1]) if indices else ("cpu", 1)
         if indices:
             _gpu_index = indices[0]
@@ -328,7 +349,7 @@ class Boltz2Model:
             "max_msa_seqs": max_msa_seqs,
             "subsample_msa": subsample_msa,
             "num_subsampled_msa": num_subsampled_msa,
-            "num_workers": num_workers,
+            "num_workers": _dataloader_workers(num_workers),
             "output_format": "mmcif",
             "seed": seed,
         }
@@ -341,7 +362,7 @@ class Boltz2Model:
         try:
             retry_on_checkpoint_corruption(lambda: predict_cmd.callback(**kwargs), tool_name="boltz2", max_attempts=2)
         except RuntimeError as e:
-            if is_cuda_oom(str(e)):
+            if is_gpu_oom(str(e)):
                 raise_oom("boltz2", hint="Reduce the complex size or use a GPU with more memory.")
             raise
         logger.debug("Boltz prediction completed")

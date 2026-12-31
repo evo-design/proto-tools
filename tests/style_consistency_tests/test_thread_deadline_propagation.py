@@ -9,11 +9,11 @@ because most of these paths only run against live services.
 import ast
 from pathlib import Path
 
-import pytest
+from tests.style_consistency_tests.helpers import backend_folder_names
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _TOOLS_DIR = _REPO_ROOT / "proto_tools" / "tools"
-_EXCLUDE_PARTS = ("standalone", "tool_envs")
+_EXCLUDE_PARTS = backend_folder_names() | {"tool_envs"}
 _EXECUTORS = {"ThreadPoolExecutor"}
 _SUBMIT_METHODS = {"submit", "map"}
 
@@ -61,16 +61,14 @@ def _violations(tree: ast.AST) -> list[tuple[int, str]]:
     return found
 
 
-_SOURCES = sorted(path for path in _TOOLS_DIR.rglob("*.py") if not any(part in _EXCLUDE_PARTS for part in path.parts))
-
-
-@pytest.mark.parametrize("path", _SOURCES, ids=lambda p: str(p.relative_to(_REPO_ROOT)))
-def test_thread_handoffs_propagate_the_deadline(path: Path) -> None:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    violations = _violations(tree)
-    assert not violations, "\n".join(
-        f"{path.relative_to(_REPO_ROOT)}:{line}: {call} without propagate(); {_FIX_HINT}" for line, call in violations
-    )
+def test_thread_handoffs_propagate_the_deadline() -> None:
+    violations = [
+        f"{path.relative_to(_REPO_ROOT)}:{line}: {call} without propagate()"
+        for path in sorted(_TOOLS_DIR.rglob("*.py"))
+        if not any(part in _EXCLUDE_PARTS for part in path.parts)
+        for line, call in _violations(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))
+    ]
+    assert not violations, f"{_FIX_HINT}:\n  " + "\n  ".join(violations)
 
 
 def test_check_catches_a_bare_submit() -> None:

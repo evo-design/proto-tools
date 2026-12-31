@@ -16,6 +16,7 @@ from standalone_helpers import (
     move_model_to_device,
     serialize_output,
     set_torch_seed,
+    warm_weights,
 )
 from tqdm import tqdm
 
@@ -52,6 +53,17 @@ PROGEN2_MODEL_CHECKPOINTS = Literal[
 ]
 
 
+def _cached_snapshot(repo_id: str) -> str | None:
+    """Return the local snapshot path for ``repo_id`` if already cached, or ``None`` otherwise."""
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.utils import LocalEntryNotFoundError
+
+    try:
+        return str(snapshot_download(repo_id, local_files_only=True))
+    except LocalEntryNotFoundError:  # from_pretrained downloads it, and fresh files need no warming
+        return None
+
+
 class ProGen2Model:
     """ProGen2 model wrapper for protein sequence generation.
 
@@ -85,6 +97,9 @@ class ProGen2Model:
         from transformers import AutoModelForCausalLM
 
         model_path = self.local_path or f"{HUGGINGFACE_REPO_PREFIX}/{self.model_checkpoint}"
+        checkpoint = self.local_path or _cached_snapshot(model_path)
+        if checkpoint:
+            warm_weights(checkpoint, name=self.model_checkpoint)
 
         try:
             self.model = (
@@ -370,9 +385,7 @@ class ProGen2Model:
                 outputs = self.model(input_ids)
                 logits = outputs.logits  # [batch, seq_len, vocab_size]
 
-                # Shift for autoregressive scoring: predict position i from positions 0..i-1
-                # logits[:, :-1] predicts tokens at positions 1, 2, ..., n-1
-                # targets[:, 1:] are the actual tokens at positions 1, 2, ..., n-1
+                # Shift for autoregressive scoring: logits[:, :-1] predicts targets[:, 1:].
                 shifted_logits = logits[:, :-1, :].float()  # [batch, seq_len - 1, vocab_size]
                 shifted_targets = input_ids[:, 1:]  # [batch, seq_len - 1]
 

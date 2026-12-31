@@ -89,10 +89,12 @@ def test_code_and_environment_edits_move_the_hash(toolkit: Path, relative: str, 
         ".gitignore",
         "__init__.py",
         "example_input_fixture.pdb",
+        "standalone/platforms.yaml",
     ],
 )
 def test_docs_examples_and_metadata_do_not_move_the_hash(toolkit: Path, relative: str) -> None:
     before = _rehash(toolkit)
+    (toolkit / relative).parent.mkdir(parents=True, exist_ok=True)
     (toolkit / relative).write_text("edited\n")
 
     assert _rehash(toolkit) == before

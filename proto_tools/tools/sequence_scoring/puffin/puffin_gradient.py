@@ -16,6 +16,7 @@ from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
     ConfigField,
     DifferentiableTerm,
+    GPUToolConfig,
     GradientConfig,
     GradientInput,
     GradientMetadata,
@@ -210,7 +211,7 @@ class PuffinGradientOutput(GradientOutput):
     )
 
 
-class PuffinGradientConfig(GradientConfig):
+class PuffinGradientConfig(GPUToolConfig, GradientConfig):
     """Configuration for the Puffin transcription-initiation gradient tool.
 
     The model input is ``context_left + candidate + context_right`` and must be at least
@@ -253,12 +254,6 @@ class PuffinGradientConfig(GradientConfig):
         title="Compute Gradient",
         default=True,
         description="Run backward pass and return gradient; set False for forward-only scoring",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
 
     @field_validator("context_left", "context_right")

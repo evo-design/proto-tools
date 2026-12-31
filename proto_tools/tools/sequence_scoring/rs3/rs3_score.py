@@ -89,7 +89,6 @@ class RS3Metrics(Metrics):
         }
     }
     primary_metric: str | None = Field(default="score", title="Primary Metric", description="Primary ranking metric")
-    score: float = Field(title="Score", description="Raw mean-centered Rule Set 3 activity score")
 
 
 class RS3ScoreResult(BaseModel):
@@ -155,7 +154,7 @@ class RS3ScoreOutput(BaseToolOutput):
                             result.sequence,
                             result.protospacer,
                             result.pam,
-                            result.metrics.score,
+                            result.metrics["score"],
                             self.tracr_rna,
                             self.model_version,
                         ]

@@ -26,7 +26,7 @@ def _load_script():
 
 def test_a_multi_word_keyword_expression_survives_the_log_header(tmp_path: Path) -> None:
     """The header conftest writes must give back the same arguments, quoting included."""
-    argv = ["/env/bin/pytest", "tests/seed_tests", "--all", "-k", "esm2 or (boltz2 and not slow)", "-p", "no:x"]
+    argv = ["/env/bin/pytest", "tests/seed_tests", "--with-slow", "-k", "esm2 or (boltz2 and not slow)", "-p", "no:x"]
     log = tmp_path / "pytest_run.log"
     log.write_text(f"Pytest Run Command: `{shlex.join(argv)}`\nRun Started: 00:00:00\n")
     assert _load_script().parse_pytest_args(log) == argv[1:]
@@ -42,5 +42,5 @@ def test_collection_runs_under_the_scripts_own_interpreter(monkeypatch: pytest.M
         return subprocess.CompletedProcess(cmd, 0, stdout="RUNNABLE: tests/test_x.py::test_y[seq0]\n", stderr="")
 
     monkeypatch.setattr(script.subprocess, "run", fake_run)
-    assert script.collect_runnable_node_ids(["--all"]) == {"tests/test_x.py::test_y[seq0]"}
+    assert script.collect_runnable_node_ids(["--with-slow"]) == {"tests/test_x.py::test_y[seq0]"}
     assert calls[0][:3] == [sys.executable, "-m", "pytest"]

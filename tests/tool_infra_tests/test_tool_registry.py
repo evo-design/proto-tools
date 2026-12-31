@@ -19,8 +19,9 @@ from proto_tools.tools.tool_registry import (
     ToolRegistry,
     ToolSpec,
 )
-from proto_tools.utils import BaseConfig, ConfigField, run_preprocess
+from proto_tools.utils import BaseConfig, ConfigField, GPUToolConfig, run_preprocess
 from proto_tools.utils.tool_io import BaseToolInput
+from tests._gpu_mocks import fake_gpus, install_fake_gpus
 from tests.tool_infra_tests.test_export_functionality import MockToolOutputBase
 
 
@@ -38,13 +39,17 @@ class MockToolConfig(BaseConfig):
     param2: int = ConfigField(default=10, ge=0, title="Param 2", description="Parameter 2")
 
 
+class MockGPUToolConfig(GPUToolConfig, MockToolConfig):
+    """Mock configuration of a GPU tool."""
+
+
 class MockToolOutput(MockToolOutputBase):
     """Mock output for testing."""
 
     result: str = Field(description="Result string")
 
 
-class DispatchBackendConfig(BaseConfig):
+class DispatchBackendConfig(GPUToolConfig):
     """Config with a device field and preprocess hook that backend dispatch should skip."""
 
     device: str = ConfigField(default="cuda", title="Device", description="Device request")
@@ -716,7 +721,7 @@ def test_tool_registry_list_gpu_tools(clean_registry):
         label="GPU 1",
         category="test",
         input_class=MockToolInput,
-        config_class=MockToolConfig,
+        config_class=MockGPUToolConfig,
         output_class=MockToolOutput,
         description="GPU 1",
         uses_gpu=True,
@@ -741,7 +746,7 @@ def test_tool_registry_list_gpu_tools(clean_registry):
         label="GPU 2",
         category="test",
         input_class=MockToolInput,
-        config_class=MockToolConfig,
+        config_class=MockGPUToolConfig,
         output_class=MockToolOutput,
         description="GPU 2",
         uses_gpu=True,
@@ -766,7 +771,7 @@ def test_tool_registry_list_in_process_tools(clean_registry, tmp_path):
         label="GPU Tool",
         category="test",
         input_class=MockToolInput,
-        config_class=MockToolConfig,
+        config_class=MockGPUToolConfig,
         output_class=MockToolOutput,
         description="gpu",
         uses_gpu=True,
@@ -975,11 +980,9 @@ def test_timeout_error_not_retried(clean_registry, fast_retry):
     assert call_count == 1
 
 
-def test_gpu_acquisition_error_not_retried_under_default_mode(clean_registry, fast_retry, monkeypatch):
+@fake_gpus(1, exclusive=False)
+def test_gpu_acquisition_error_not_retried_under_default_mode(clean_registry, fast_retry):
     """The same error fails fast under Default compute mode, where it signals a real fault."""
-    import proto_tools.utils.device as device_module
-
-    monkeypatch.setattr(device_module, "is_exclusive_process_mode", lambda: False)
     call_count = 0
 
     def tool(inputs, config, instance=None):
@@ -992,11 +995,9 @@ def test_gpu_acquisition_error_not_retried_under_default_mode(clean_registry, fa
     assert call_count == 1
 
 
-def test_gpu_acquisition_error_exhausts_under_exclusive_process(clean_registry, fast_retry, monkeypatch):
+@fake_gpus(1, exclusive=True)
+def test_gpu_acquisition_error_exhausts_under_exclusive_process(clean_registry, fast_retry):
     """A persistent GPU-acquisition failure raises after exhausting the separate retry budget."""
-    import proto_tools.utils.device as device_module
-
-    monkeypatch.setattr(device_module, "is_exclusive_process_mode", lambda: True)
     call_count = 0
 
     def tool(inputs, config, instance=None):
@@ -1023,9 +1024,8 @@ def test_busy_or_missing_cuda_device_retried_only_under_exclusive_process(
 ):
     """A busy or missing CUDA device gets the 2/4/8 s Exclusive_Process retry, and fails fast under Default mode."""
     import proto_tools.tools.tool_registry as reg_module
-    import proto_tools.utils.device as device_module
 
-    monkeypatch.setattr(device_module, "is_exclusive_process_mode", lambda: exclusive)
+    install_fake_gpus(monkeypatch, 1, exclusive=exclusive)
     delays: list[float] = []
     monkeypatch.setattr(reg_module.time, "sleep", delays.append)
     call_count = 0
@@ -1041,13 +1041,11 @@ def test_busy_or_missing_cuda_device_retried_only_under_exclusive_process(
     assert call_count == 1 + len(delays)
 
 
-def test_gpu_acquisition_error_in_subprocess_stderr_retried(clean_registry, fast_retry, monkeypatch):
+@fake_gpus(1, exclusive=True)
+def test_gpu_acquisition_error_in_subprocess_stderr_retried(clean_registry, fast_retry):
     """One-shot CalledProcessError carries the cuInit text in stderr (not str(exc)); still retried."""
     import subprocess
 
-    import proto_tools.utils.device as device_module
-
-    monkeypatch.setattr(device_module, "is_exclusive_process_mode", lambda: True)
     call_count = 0
 
     def tool(inputs, config, instance=None):
@@ -1071,6 +1069,11 @@ class MockConfigWithDevice(BaseConfig):
     device: str = ConfigField(default="cpu", title="Device", description="Device to use")
 
 
+class MockGPUConfigWithDevice(GPUToolConfig, MockConfigWithDevice):
+    """The same config for ``uses_gpu=True`` registrations."""
+
+
+@fake_gpus(1)
 def test_tool_registry_under_allocation_raises_error(clean_registry):
     """Test that under-allocation raises ValueError."""
 
@@ -1079,24 +1082,25 @@ def test_tool_registry_under_allocation_raises_error(clean_registry):
         label="Under Allocation Tool",
         category="test",
         input_class=MockToolInput,
-        config_class=MockConfigWithDevice,
+        config_class=MockGPUConfigWithDevice,
         output_class=MockToolOutput,
         description="Tool requiring 2 devices",
         uses_gpu=True,
         device_count="2",
     )
-    def under_alloc_tool(inputs: MockToolInput, config: MockConfigWithDevice, instance=None) -> MockToolOutput:
+    def under_alloc_tool(inputs: MockToolInput, config: MockGPUConfigWithDevice, instance=None) -> MockToolOutput:
         return MockToolOutput(result="ok")
 
     spec = clean_registry.get("under-alloc-tool")
     inputs = MockToolInput(input_data="test")
-    config = MockConfigWithDevice(device="cuda:0")  # Only 1 device
+    config = MockGPUConfigWithDevice(device="cuda:0")  # Only 1 device
 
     # Should raise ValueError for under-allocation
     with pytest.raises(ValueError, match="requires at least 2"):
         spec.function(inputs, config)
 
 
+@fake_gpus(2)
 def test_tool_registry_over_allocation_logs_warning(clean_registry, caplog):
     """Test that over-allocation logs a warning but succeeds."""
     import logging
@@ -1106,18 +1110,18 @@ def test_tool_registry_over_allocation_logs_warning(clean_registry, caplog):
         label="Over Allocation Tool",
         category="test",
         input_class=MockToolInput,
-        config_class=MockConfigWithDevice,
+        config_class=MockGPUConfigWithDevice,
         output_class=MockToolOutput,
         description="Tool requiring 1 device",
         uses_gpu=True,
         device_count="1",
     )
-    def over_alloc_tool(inputs: MockToolInput, config: MockConfigWithDevice, instance=None) -> MockToolOutput:
+    def over_alloc_tool(inputs: MockToolInput, config: MockGPUConfigWithDevice, instance=None) -> MockToolOutput:
         return MockToolOutput(result="ok")
 
     spec = clean_registry.get("over-alloc-tool")
     inputs = MockToolInput(input_data="test")
-    config = MockConfigWithDevice(device="cuda:0,1")  # 2 devices for tool that needs 1
+    config = MockGPUConfigWithDevice(device="cuda:0,1")  # 2 devices for tool that needs 1
 
     with caplog.at_level(logging.WARNING):
         result = spec.function(inputs, config)

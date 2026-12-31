@@ -9,7 +9,7 @@ transitive CUDA wheel) has since been pruned therefore stops installing, with no
 repository having changed.
 
 That makes the failure time-triggered rather than change-triggered, so the resolve check is marked
-``network``: it runs in the daily scheduled job, not as a gate on unrelated pull requests.
+``network``: it runs in the Integration Tests workflow, not as a gate on unrelated pull requests.
 The parser-coverage check alongside it is offline and change-triggered, so it does gate PRs — a
 newly added tool must not silently drop out of the canary's coverage.
 """
@@ -65,7 +65,12 @@ _PROCESS_SUBSTITUTION = re.compile(r"<\([^)]*\)")
 _INDEX_URL_FLAG = re.compile(r"--(?:extra-)?index-url[=\s]+[\"']?(\S*?)[\"']?(?:\s|$)")
 _INDEX_STRATEGY_FLAG = re.compile(r"--index-strategy[=\s]+([\w-]+)")
 _VARIANT_IN_URL = re.compile(r"download\.pytorch\.org/whl/(cu\d+|cpu|rocm[\d.]*)")
+# The only two ways a setup script may branch on, or change, the index its host was given.
+_INDEX_GUARD = re.compile(r'^(\s*)if \[\[ "\$\{RECOMMENDED_TORCH_INDEX:-\}" == \*/(cu\d+) \]\]; then$')
+_INDEX_SWITCH = re.compile(r'^\s*RECOMMENDED_TORCH_INDEX="\$\{RECOMMENDED_TORCH_INDEX%/(cu\d+)\}/(cu\d+)"$')
+_INDEX_LOGIC = re.compile(r"^\s*(?:(?:el)?if\b.*RECOMMENDED_TORCH_INDEX|(?:export\s+)?RECOMMENDED_TORCH_INDEX=)")
 _ENV_DEFAULT = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*:-(.*)\}$", re.DOTALL)
+_TORCH_SPEC_CALL = re.compile(r"^\$\(proto_torch_spec\s+(.+)\)$", re.DOTALL)
 
 # uv's message when a required distribution is absent from every index it is willing to consult.
 _PRUNED_SIGNATURE = re.compile(
@@ -131,6 +136,9 @@ def _strip_quotes(token: str) -> str:
 def _resolve_shell_default(expr: str) -> str:
     """Reduce a nested ``${VAR:-default}`` expansion to its innermost default.
 
+    A ``$(proto_torch_spec "pin")`` call resolves to its pin, which it returns on every index
+    that still serves that release.
+
     Args:
         expr (str): Shell expansion such as ``"${A:-${B:-torch==2.6.*}}"``.
 
@@ -138,7 +146,7 @@ def _resolve_shell_default(expr: str) -> str:
         str: The innermost default, e.g. ``"torch==2.6.*"``.
     """
     current = _strip_quotes(expr.strip())
-    while (match := _ENV_DEFAULT.fullmatch(current)) is not None:
+    while (match := _ENV_DEFAULT.fullmatch(current) or _TORCH_SPEC_CALL.fullmatch(current)) is not None:
         current = _strip_quotes(match.group(1).strip())
     return current
 
@@ -190,12 +198,12 @@ def _requirement_tokens(command: str) -> list[str]:
     return requirements
 
 
-def _variants_for(command: str, text: str) -> tuple[str, ...] | None:
+def _variants_for(command: str, host_variants: tuple[str, ...]) -> tuple[str, ...] | None:
     """Determine which wheel variants an install line can target.
 
     Args:
         command (str): The install command line.
-        text (str): Full script source, used to honour a forced index export.
+        host_variants (tuple[str, ...]): Variants RECOMMENDED_TORCH_INDEX can hold at this line.
 
     Returns:
         tuple[str, ...] | None: Variants to check, or None when the line delegates index
@@ -205,20 +213,44 @@ def _variants_for(command: str, text: str) -> tuple[str, ...] | None:
         return None
 
     url_match = _INDEX_URL_FLAG.search(command)
-    url = url_match.group(1) if url_match else ""
-
     # An install that names a variant outright is only ever exposed to that one.
-    if (literal := _VARIANT_IN_URL.search(url)) is not None:
+    if url_match and (literal := _VARIANT_IN_URL.search(url_match.group(1))) is not None:
         return (literal.group(1),)
+    return host_variants
 
-    # Otherwise the index comes from RECOMMENDED_TORCH_INDEX -- either forced by the script
-    # (Modal overrides do this) or left to the host's driver at build time.
-    if "RECOMMENDED_TORCH_INDEX" in url or not url:
-        forced = _lookup_variable("RECOMMENDED_TORCH_INDEX", text)
-        if forced and (literal := _VARIANT_IN_URL.search(forced)) is not None:
-            return (literal.group(1),)
-        return DYNAMIC_VARIANTS
-    return DYNAMIC_VARIANTS
+
+def _host_variants_by_line(text: str) -> tuple[list[tuple[str, ...]], list[tuple[int, str]]]:
+    """Follow a script's index guards and switches to the variants that can reach each line.
+
+    Args:
+        text (str): Full script source.
+
+    Returns:
+        tuple[list[tuple[str, ...]], list[tuple[int, str]]]: For each line, the variants
+        RECOMMENDED_TORCH_INDEX can hold there, and any index logic that was not understood.
+    """
+    current = {variant: variant for variant in DYNAMIC_VARIANTS}  # host's variant -> the one in use
+    active = set(current)
+    guard_indent: str | None = None
+    by_line: list[tuple[str, ...]] = []
+    unparsed: list[tuple[int, str]] = []
+
+    for number, line in enumerate(text.splitlines(), start=1):
+        if guard_indent is None and (guard := _INDEX_GUARD.match(line)) is not None:
+            guard_indent = guard.group(1)
+            active = {host for host, variant in current.items() if variant == guard.group(2)}
+        elif guard_indent is not None and line.rstrip() == f"{guard_indent}else":
+            active = set(current) - active
+        elif guard_indent is not None and line.rstrip() == f"{guard_indent}fi":
+            guard_indent, active = None, set(current)
+        elif (switch := _INDEX_SWITCH.match(line)) is not None:
+            old, new = switch.groups()
+            current.update({host: new for host in active if current[host] == old})
+        elif _INDEX_LOGIC.match(line):
+            unparsed.append((number, line.strip()))
+        by_line.append(tuple(sorted({current[host] for host in active})))
+
+    return by_line, unparsed
 
 
 def _parse_script(script: Path) -> tuple[list[TorchInstall], list[tuple[int, str]]]:
@@ -229,7 +261,7 @@ def _parse_script(script: Path) -> tuple[list[TorchInstall], list[tuple[int, str
 
     Returns:
         tuple[list[TorchInstall], list[tuple[int, str]]]: Parsed installs, and any line that
-        looked like a torch install but could not be understood.
+        looked like a torch install or index logic but could not be understood.
     """
     text = script.read_text(encoding="utf-8", errors="replace")
     version_file = script.parent / "python_version.txt"
@@ -240,7 +272,7 @@ def _parse_script(script: Path) -> tuple[list[TorchInstall], list[tuple[int, str
     )
 
     installs: list[TorchInstall] = []
-    unparsed: list[tuple[int, str]] = []
+    host_variants, unparsed = _host_variants_by_line(text)
 
     for number, raw in enumerate(text.splitlines(), start=1):
         line = raw.strip()
@@ -283,7 +315,7 @@ def _parse_script(script: Path) -> tuple[list[TorchInstall], list[tuple[int, str
             unparsed.append((number, line))
             continue
 
-        variants = _variants_for(line, text)
+        variants = _variants_for(line, host_variants[number - 1])
         if variants is None:
             continue  # uv picks the backend itself; not an index-pruning exposure
 
@@ -359,6 +391,34 @@ def test_every_torch_install_line_is_parsed() -> None:
     assert not UNPARSED_LINES, "unparsed torch install lines:\n" + "\n".join(
         f"  {script.relative_to(PROTO_TOOLS_DIR.parent)}:{number}: {line}" for script, number, line in UNPARSED_LINES
     )
+
+
+def test_index_guards_and_switches_limit_the_variants_checked(tmp_path: Path) -> None:
+    """An install is checked only against the variants its script can reach it with."""
+    script = tmp_path / "setup.sh"
+    script.write_text(
+        """\
+if [[ "${RECOMMENDED_TORCH_INDEX:-}" == */cu130 ]]; then
+    proto_install_pytorch "torch==2.1.*"
+else
+    if true; then
+        proto_install_pytorch "torch==2.2.*"
+    fi
+fi
+if [[ "${RECOMMENDED_TORCH_INDEX:-}" == */cu128 ]]; then
+    RECOMMENDED_TORCH_INDEX="${RECOMMENDED_TORCH_INDEX%/cu128}/cu126"
+fi
+proto_install_pytorch "torch==2.3.*"
+RECOMMENDED_TORCH_INDEX="$OTHER_INDEX"
+"""
+    )
+    installs, unparsed = _parse_script(script)
+    assert {install.spec: install.index_variants for install in installs} == {
+        "torch==2.1.*": (),
+        "torch==2.2.*": DYNAMIC_VARIANTS,
+        "torch==2.3.*": ("cu126",),
+    }
+    assert unparsed == [(12, 'RECOMMENDED_TORCH_INDEX="$OTHER_INDEX"')]
 
 
 def _compile(spec: str, index_url: str, strategy: str | None, python_version: str) -> subprocess.CompletedProcess[str]:

@@ -17,6 +17,7 @@ except ModuleNotFoundError:  # requires-python allows 3.10, where tomllib does n
 
 import pytest
 
+from proto_tools.backends import REFERENCE
 from proto_tools.utils import compute_deps
 from proto_tools.utils.dependency_caps import CAPS_FILE, cap_applies, parse_caps, write_env_caps
 from proto_tools.utils.tool_instance import ToolInstance
@@ -160,6 +161,8 @@ def _build_env(tmp_path: Path, driver: int | None, returncode: int = 0) -> tuple
     """Run ``_create_env`` on a machine with ``driver`` (``None``: no NVIDIA GPU), returning setup.sh's env."""
     inst = ToolInstance.__new__(ToolInstance)
     inst.toolkit = "fake_tool"
+    inst.backend = REFERENCE
+    inst.qualified_name = "fake_tool"
     inst.device = "cpu"
     inst.env_path = tmp_path / "fake_env"
     inst.setup_script = tmp_path / "setup.sh"

@@ -108,22 +108,21 @@ def test_an_undeployed_in_process_tool_is_flagged_as_running_here() -> None:
     assert runs_in_process("pdb-fetch-entry")
 
 
-# ── Which torch device a call answered here gets (#342) ────────────────────────
+# ── Which device a call answered here gets (#342) ──────────────────────────────
+# run_tool delegates device resolution to the registry so MCP and direct calls share one rule.
 
-_GPU_TOOL = "progen3-score"  # GPU-only in practice; its config defaults to cuda
+_GPU_TOOL = "progen3-score"  # GPU-only in practice; its config defaults to gpu
 _LOCAL_ONLY_GPU_TOOL = "deeppbs-specificity"
 
 
-def _run_locally(monkeypatch, tool_key: str, *, gpus: int, device: str = "local", config: dict | None = None):
-    """Run ``tool_key``'s example through run_tool with ``gpus`` visible; return the device it got."""
+def _run_locally(monkeypatch, tool_key: str, *, device: str = "local", config: dict | None = None):
+    """Run ``tool_key``'s example through run_tool; return the device it got and whether it reads as chosen."""
     from proto_tools.mcp import tools as impl
-    from proto_tools.utils import device as device_utils
 
-    monkeypatch.setattr(device_utils, "number_of_visible_gpus", lambda: gpus)
     called: dict[str, object] = {}
 
     def fake_function(payload, cfg):
-        called["device"] = cfg.device
+        called["device"] = (cfg.device, "device" in cfg.model_fields_set)
         raise RuntimeError("ran in-process")
 
     monkeypatch.setattr(ToolRegistry.get(tool_key), "function", fake_function)
@@ -132,23 +131,19 @@ def _run_locally(monkeypatch, tool_key: str, *, gpus: int, device: str = "local"
     return called["device"]
 
 
-def test_a_gpu_tool_keeps_its_default_device_when_this_machine_has_a_gpu(monkeypatch) -> None:
-    """A local run on a GPU machine uses the GPU, instead of forcing every tool onto the CPU."""
-    assert _run_locally(monkeypatch, _GPU_TOOL, gpus=1) == "cuda"
-
-
-def test_a_gpu_tool_runs_on_cpu_when_this_machine_has_no_gpu(monkeypatch) -> None:
-    """With no GPU, a cuda default could only fail, so the call runs on the CPU."""
-    assert _run_locally(monkeypatch, _GPU_TOOL, gpus=0) == "cpu"
-
-
-@pytest.mark.parametrize(("gpus", "chosen"), [(1, "cpu"), (0, "cuda:1"), (2, "cuda:1")])
-def test_a_device_the_caller_chose_wins(monkeypatch, gpus: int, chosen: str) -> None:
-    """A device in the caller's config is used as given, whatever this machine has."""
-    assert _run_locally(monkeypatch, _GPU_TOOL, gpus=gpus, config={"device": chosen}) == chosen
-
-
-def test_a_local_only_gpu_tool_answered_here_uses_this_machines_gpu(monkeypatch) -> None:
-    """A remote session's call that has to run here gets this machine's GPU, not the CPU."""
-    assert _run_locally(monkeypatch, _LOCAL_ONLY_GPU_TOOL, gpus=1, device="modal") == "cuda"
-    assert _run_locally(monkeypatch, _LOCAL_ONLY_GPU_TOOL, gpus=0, device="modal") == "cpu"
+@pytest.mark.parametrize(
+    ("tool_key", "call", "expected"),
+    [
+        # The default reaches the registry unresolved and unchosen, so the registry may fall back to cpu.
+        (_GPU_TOOL, {}, ("gpu", False)),
+        # A device in the caller's config is used as given and stays explicit.
+        (_GPU_TOOL, {"config": {"device": "cpu"}}, ("cpu", True)),
+        (_GPU_TOOL, {"config": {"device": "cuda:1"}}, ("cuda:1", True)),
+        # A remote session's call that has to run here gets the local gpu default, never the remote device.
+        (_LOCAL_ONLY_GPU_TOOL, {"device": "modal"}, ("gpu", False)),
+    ],
+)
+def test_the_device_a_call_answered_here_gets(
+    monkeypatch, tool_key: str, call: dict, expected: tuple[str, bool]
+) -> None:
+    assert _run_locally(monkeypatch, tool_key, **call) == expected

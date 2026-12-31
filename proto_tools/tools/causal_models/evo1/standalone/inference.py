@@ -10,6 +10,7 @@ Usage (called by ToolInstance, not directly):
 import functools
 import json
 import sys
+from pathlib import Path
 from typing import Any, Literal
 
 import torch
@@ -20,6 +21,7 @@ from standalone_helpers import (
     move_model_to_device,
     serialize_output,
     set_torch_seed,
+    warm_weights,
 )
 from tqdm import tqdm
 
@@ -102,7 +104,10 @@ class Evo1Model:
 
         Delegates to ``evo.generation.generate()`` which supports batched
         generation with cached recurrent state. Sampling is limited to A, C, G
-        and T.
+        and T. Prompts are split into equally sized batches: that cached state
+        yields NaN scores for a batch smaller than one already run on the same
+        loaded model, so a short trailing batch is padded and its extra outputs
+        discarded.
 
         Args:
             prompts: DNA prompt sequences.
@@ -133,10 +138,16 @@ class Evo1Model:
         all_sequences: list[str] = []
         all_scores: list[float] = []
 
-        counter = StatusCounter(logger, "Sampling batch %d/%d", total=-(-len(prompts) // batch_size))
-        for i in range(0, len(prompts), batch_size):
-            counter(i // batch_size + 1)
-            batch = prompts[i : i + batch_size]
+        # Spread prompts evenly so the trailing batch needs the least padding.
+        n_batches = max(1, -(-len(prompts) // batch_size))
+        step = max(1, -(-len(prompts) // n_batches))
+
+        counter = StatusCounter(logger, "Sampling batch %d/%d", total=n_batches)
+        for i in range(0, len(prompts), step):
+            counter(i // step + 1)
+            batch = prompts[i : i + step]
+            n_batch_prompts = len(batch)
+            batch = batch + [batch[-1]] * (step - n_batch_prompts)
             sequences, scores = evo_generate(
                 prompt_seqs=batch,
                 model=self.model,
@@ -152,8 +163,8 @@ class Evo1Model:
                 device=self.device,
                 verbose=1 if verbose else 0,
             )
-            all_sequences.extend(sequences)
-            all_scores.extend(scores)
+            all_sequences.extend(sequences[:n_batch_prompts])
+            all_scores.extend(scores[:n_batch_prompts])
 
         assert len(all_sequences) == len(prompts)
         return {
@@ -267,7 +278,9 @@ class Evo1Model:
 
         def _filtered_snapshot_download(*args: Any, **kwargs: Any) -> Any:
             kwargs.setdefault("ignore_patterns", ["*.bin", "*.pt"])
-            return _orig_snapshot_download(*args, **kwargs)
+            snapshot = _orig_snapshot_download(*args, **kwargs)
+            warm_weights(*Path(snapshot).glob("*.safetensors"), name=self.model_name)
+            return snapshot
 
         huggingface_hub.snapshot_download = _filtered_snapshot_download
 

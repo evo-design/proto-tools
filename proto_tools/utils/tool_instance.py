@@ -14,10 +14,16 @@ undeclared without replacing the worker (see ``_reload_changes``). Standalone
 scripts should leave these checks to ToolInstance. Mark every config field
 that affects model initialization with ``reload_on_change=True``.
 
+An instance runs one backend of its toolkit. A backend with its own
+``standalone_<backend>/`` folder gets its own worker, environment and cache
+key, ``<toolkit>__<backend>``. Any other backend runs the reference instance,
+keyed by the toolkit alone. ``dispatch()`` reads the backend from
+``config.backend``, which the ``@tool`` wrapper resolves for each call.
+
 Usage::
 
     # Default - safe, no leak (device comes from config → input_dict)
-    result = ToolInstance.dispatch("esm2", {"device": "cuda", ...})
+    result = ToolInstance.dispatch("esm2", {"device": "gpu", ...})
 
     # Auto-persist everything (recommended) - all tools auto-cached
     with ToolInstance.persist():
@@ -49,25 +55,36 @@ import contextvars
 import datetime
 import errno
 import hashlib
+import importlib
 import itertools
 import json
 import logging
 import os
 import platform
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Callable, Generator
+import warnings
+from collections.abc import Callable, Generator, Mapping
+from collections.abc import Set as AbstractSet
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from proto_tools.backends import (
+    REFERENCE,
+    backend_names,
+    canonical_backend,
+    invalid_backend_reason,
+    standalone_dir_name,
+)
 from proto_tools.utils.base_config import DEFAULT_TIMEOUT, BaseConfig
 from proto_tools.utils.dependency_caps import write_env_caps
-from proto_tools.utils.device import parse_device_string
+from proto_tools.utils.device import ACCELERATOR_KINDS, is_accelerator, parse_device_string, resolve_device
 from proto_tools.utils.device_manager import DeviceManager
 from proto_tools.utils.download_progress import ProgressDeadline
 from proto_tools.utils.env_warmup import warm_environment
@@ -80,6 +97,14 @@ from proto_tools.utils.persistent_worker import (
     _drain_subprocess_stderr,
     _parse_env_vars_file,
     _stderr_buffer_lines,
+)
+from proto_tools.utils.platforms import (
+    PLATFORMS_FILE,
+    build_note,
+    incompatible_here,
+    strict_platforms,
+    toolkit_platforms_dir,
+    unverified_platform_warning,
 )
 from proto_tools.utils.progress import get_current_tool_function, has_active_progress_bar, progress_bar, set_substatus
 from proto_tools.utils.tool_io import MissingAssetError
@@ -95,9 +120,7 @@ DEVICE_MOVE_TIMEOUT = 200
 
 # conda corrupts relocated binaries past its 255-byte prefix; cap the envs root.
 MAX_TOOL_ENVS_ROOT_LEN = 200
-# The full env prefix (root + the per-env leaf) must also stay within the same
-# 255-byte limit. The root cap above leaves headroom for typical leaves; this
-# guards the actual prefix length, which longer env names (e.g. overrides) grow.
+# Guard the full env prefix (root + leaf) against conda's 255-byte binary-relocation limit.
 MAX_ENV_PREFIX_LEN = 255
 
 # uv installed into every tool env at creation.
@@ -119,19 +142,14 @@ _scope_override: contextvars.ContextVar[dict[str, "ToolInstance"] | None] = cont
 )
 _persist_mode: contextvars.ContextVar[bool] = contextvars.ContextVar("_persist_mode", default=False)
 
-# Set by the ``@tool()`` wrapper around each dispatch so ``ToolInstance`` can
-# read flags such as ``gpu_only`` without passing ``ToolSpec`` through each
-# call site. The mapping contains {"key": str, "gpu_only": bool,
-# "pin_visible_devices": bool, "uses_gpu": bool}.
+# Active @tool invocation flags (key, gpu_only, pin_visible_devices, uses_gpu) for ToolInstance.
 _current_tool_invocation: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "_current_tool_invocation", default=None
 )
 
 
-# Only ETXTBSY: executing a file another process still holds open for writing is transient by
-# construction, since the writer closes it. Wider errnos (EBUSY, EAGAIN) also cover failures that
-# repeat forever, and treating one of those as transient replaces a fast "previously failed setup"
-# with a full rebuild on every call.
+# Only ETXTBSY is reliably transient (another process still writing an executable); wider errnos
+# like EBUSY/EAGAIN can repeat forever and shouldn't bypass cached setup failures.
 _TRANSIENT_ERRNOS = frozenset({errno.ETXTBSY})
 
 
@@ -159,6 +177,61 @@ def _is_transient_os_error(exc: BaseException) -> bool:
     return False
 
 
+_TORCH_CUDA_LINE = re.compile(r"^cuda\b[^=]*=\s*['\"](\d+)\.(\d+)", re.MULTILINE)
+_JAX_CUDA_PLUGIN = re.compile(r"jax_cuda(\d+)_plugin-")
+
+
+def _installed_cuda_builds(env_path: Path) -> dict[str, str | None]:
+    """Inspect ``env_path`` for its installed torch and JAX CUDA builds (e.g., ``cu126``, ``cuda13``).
+
+    Reads the packages actually installed in the environment rather than host recommendations,
+    since toolkits may pin specific builds. Missing or CPU-only packages map to None.
+
+    Args:
+        env_path (Path): Environment prefix directory.
+
+    Returns:
+        dict[str, str | None]: ``Torch CUDA build`` and ``JAX CUDA build`` values for ``STATUS.txt``.
+    """
+    torch_build = jax_build = None
+    for site in env_path.glob("lib/python*/site-packages"):
+        version_py = site / "torch" / "version.py"
+        if torch_build is None and version_py.is_file():
+            match = _TORCH_CUDA_LINE.search(version_py.read_text(errors="replace"))
+            torch_build = f"cu{match[1]}{match[2]}" if match else None
+        if jax_build is None:
+            jax_build = next(
+                (
+                    f"cuda{m[1]}"
+                    for d in site.glob("jax_cuda*_plugin-*.dist-info")
+                    if (m := _JAX_CUDA_PLUGIN.match(d.name))
+                ),
+                None,
+            )
+    return {"Torch CUDA build": torch_build, "JAX CUDA build": jax_build}
+
+
+def _build_status_lines(env: dict[str, str], env_path: Path) -> str:
+    """Format the compute-platform lines written to ``STATUS.txt`` after env setup.
+
+    For CUDA builds, also records the build-host driver version and installed torch/JAX CUDA
+    builds so :meth:`ToolInstance._driver_too_old_reason` can check compatibility later.
+
+    Args:
+        env (dict[str, str]): Setup environment containing ``detect_compute_environment`` keys.
+        env_path (Path): Environment prefix directory, inspected for installed CUDA builds.
+
+    Returns:
+        str: Newline-terminated ``STATUS.txt`` lines.
+    """
+    platform = env.get("DETECTED_COMPUTE_PLATFORM", "cpu")
+    fields: dict[str, str | None] = {"Compute platform": platform}
+    if platform == "cuda":
+        fields["Driver"] = env.get("DETECTED_DRIVER_VERSION")
+        fields.update(_installed_cuda_builds(env_path))
+    return "".join(f"{name}: {value}\n" for name, value in fields.items() if value)
+
+
 def _status_field(status: str, name: str) -> str | None:
     """Return the value of the first ``name: value`` line in a STATUS.txt.
 
@@ -176,7 +249,12 @@ def _status_field(status: str, name: str) -> str | None:
 
 
 def _device_change_needed(current: str, requested: str) -> bool:
-    """Whether a worker on ``current`` must move to satisfy ``requested`` (auto/equivalent device forms = no move)."""
+    """Return True if a worker on ``current`` must move to satisfy ``requested``.
+
+    ``requested`` is already resolved (see ``ToolInstance._resolve_device``), so it never uses the
+    generic ``"gpu"`` prefix. Generic requests like ``"cuda"`` or ``"cudaxN"`` match any current
+    allocation of the same kind and count.
+    """
     if not requested:
         return False
     try:
@@ -190,10 +268,8 @@ def _device_change_needed(current: str, requested: str) -> bool:
 
 _UNSET = "<unset>"
 
-# Per toolkit, the reload fields a tool may leave undeclared without replacing a live worker. Add one
-# only after checking that omitting it cannot change the model that tool gets, since whether the worker
-# already holds the right model is a property of the worker's cache, which this layer cannot see. A field
-# every tool declares needs no entry: those values are always compared.
+# Per-toolkit reload fields a tool may omit without restarting a live worker (only when omitting
+# the field cannot change the model served).
 _SHARED_RELOAD_FIELDS: dict[str, frozenset[str]] = {
     # The worker keys its model on ``(model_checkpoint, lm_dropout)`` and every tool sends both, so it
     # holds the requested model or rebuilds it.
@@ -268,19 +344,24 @@ def _dispatch_pins_worker() -> bool:
 
 
 def _local_visible_device(device: str) -> str:
-    """Local device a CVD-pinned worker sees: its N assigned GPUs become cuda:0..N-1; cpu unchanged."""
+    """Return the device string seen inside a CVD-pinned worker.
+
+    CUDA devices are renumbered to ``cuda:0..N-1``; MPS and CPU are never pinned and pass through
+    unchanged.
+    """
     if not device or device == "cpu":
         return "cpu"
     try:
-        count = parse_device_string(device).count
+        spec = parse_device_string(device)
     except ValueError:
-        count = 1
-    return ",".join(f"cuda:{i}" for i in range(count))
+        return "cuda:0"
+    if spec.kind != "cuda":
+        return device
+    return ",".join(f"cuda:{i}" for i in range(spec.count))
 
 
-# Overlay of toolkit -> ToolInstance used by _auto_persist_scope. Checked by
-# dispatch() Path 2 BEFORE the shared cache. ContextVar-backed so two
-# concurrent callers each with a separate instance don't cross-contaminate.
+# ContextVar overlay checked before the shared cache by dispatch() so _auto_persist_scope
+# isolates concurrent callers.
 _auto_persist_overlay: contextvars.ContextVar[dict[str, "ToolInstance"] | None] = contextvars.ContextVar(
     "_auto_persist_overlay", default=None
 )
@@ -438,6 +519,8 @@ class ToolInstance:
     _tool_dir_cache: ClassVar[dict[str, Path] | None] = None
     _build_failures: ClassVar[dict[str, str]] = {}
     _env_build_locks: ClassVar[dict[str, threading.Lock]] = {}
+    # Qualified names already warned about running on a platform their env is not verified on.
+    _platform_warned: ClassVar[set[str]] = set()
 
     # ------------------------------------------------------------------
     # Factory
@@ -447,10 +530,11 @@ class ToolInstance:
         cls,
         toolkit: str,
         *,
+        backend: str = REFERENCE,
         instance_name: str | None = None,
         env_overrides: dict[str, str] | None = None,
     ) -> "ToolInstance":
-        """Return (or create) a ToolInstance for *toolkit*.
+        """Return (or create) a ToolInstance for *toolkit* on *backend*.
 
         Passing ``instance_name="K"`` registers the instance in the shared
         cache under ``"K"`` so later ``dispatch(..., instance="K")`` calls
@@ -461,9 +545,10 @@ class ToolInstance:
             toolkit (str): Worker-group folder name (e.g. ``"esm2"``, ``"progen2"``).
                 Accepts either a toolkit or a registered tool_key; tool_keys are
                 normalized to their toolkit.
+            backend (str): Backend whose worker the instance runs (see ``__init__``).
             instance_name (str | None): Explicit cache key. When None, the instance
-                is cached under *toolkit* so that different operations on the same
-                model share one worker.
+                is cached under its qualified name (see ``_qualified_name``) so that
+                different operations on the same model share one worker.
             env_overrides (dict[str, str] | None): Per-instance env vars passed
                 to the worker subprocess on spawn. Only applied when this call
                 actually creates the instance — if the cache already holds an
@@ -471,19 +556,24 @@ class ToolInstance:
                 ToolPool's CPU fan-out to pin per-worker thread budgets.
         """
         toolkit = cls._normalize_toolkit(toolkit)
-        key = instance_name if instance_name is not None else toolkit
+        backend = cls._resolve_backend_name(toolkit, backend)
+        key = instance_name if instance_name is not None else cls._qualified_name(toolkit, backend)
         with _lock:
             cache = _active_cache()
             if key in cache:
                 logger.debug("Returning cached ToolInstance for key=%r", key)
+                if instance_name is not None:  # the default key is the qualified name, so only a name can mismatch
+                    cls._check_instance_matches(cache[key], toolkit, backend)
                 return cache[key]
         # Create outside lock - __init__ is lightweight now (no venv build)
-        new_inst = cls(toolkit, env_overrides=env_overrides)
+        new_inst = cls(toolkit, backend=backend, env_overrides=env_overrides)
         with _lock:
             cache = _active_cache()
             # Double-check - another thread may have created it
             if key in cache:
                 logger.debug("Returning cached ToolInstance for key=%r", key)
+                if instance_name is not None:  # the default key is the qualified name, so only a name can mismatch
+                    cls._check_instance_matches(cache[key], toolkit, backend)
                 return cache[key]
             logger.debug("Creating new ToolInstance for %r (key=%r)", toolkit, key)
             cache[key] = new_inst
@@ -551,18 +641,20 @@ class ToolInstance:
                 (cached instance, persist-mode auto-create, or one-shot).
             script_path (Path | str | None): Override the default standalone script.
             config (BaseConfig | None): Tool configuration object. When provided,
-                verbose, timeout, and reload_on are derived automatically.
+                verbose, timeout, reload_on, and the backend are derived from it.
 
         Raises:
             ValueError: If ``instance`` is a string not present in
                 ``_instances`` and no persist context is active.
         """
         toolkit = cls._normalize_toolkit(toolkit)
+        # The @tool wrapper stamps the resolved backend on the config before the tool runs
+        backend = (config.backend if config is not None else None) or REFERENCE
         # Read effective_timeout() so tools can derive the cap from other fields.
         if config is not None:
             verbose = config.verbose
             timeout = config.effective_timeout()
-            reload_on = type(config).reload_fields()
+            reload_on = type(config).reload_fields(backend)
         else:
             verbose = 0
             timeout = DEFAULT_TIMEOUT
@@ -570,6 +662,7 @@ class ToolInstance:
         # Path 1: caller passed a ToolInstance object directly - use as-is.
         if isinstance(instance, ToolInstance):
             logger.debug("dispatch(%s): using provided ToolInstance", toolkit)
+            cls._check_instance_matches(instance, toolkit, backend)
             return instance.run(
                 input_dict,
                 script_path=script_path,
@@ -583,6 +676,7 @@ class ToolInstance:
             resolved = _resolve_instance_or_raise(instance, toolkit)
             if resolved is not None:
                 logger.debug("dispatch(%s): reusing cached instance (key=%r)", toolkit, instance)
+                cls._check_instance_matches(resolved, toolkit, backend)
                 return resolved.run(
                     input_dict,
                     script_path=script_path,
@@ -592,17 +686,18 @@ class ToolInstance:
                 )
             # Inside persist mode with an unresolved string: create + register under it.
             logger.debug("dispatch(%s): persist mode, auto-caching instance (key=%r)", toolkit, instance)
-            return cls.get(toolkit, instance_name=instance).run(
+            return cls.get(toolkit, backend=backend, instance_name=instance).run(
                 input_dict,
                 script_path=script_path,
                 verbose=verbose,
                 timeout=timeout,
                 reload_on=reload_on,
             )
-        # Path 3: instance is None - toolkit-keyed default.
-        cached = _lookup_instance(toolkit)
+        # Path 3: instance is None - the default key for this toolkit and backend.
+        key = cls._qualified_name(toolkit, backend)
+        cached = _lookup_instance(key)
         if cached is not None:
-            logger.debug("dispatch(%s): reusing cached instance (key=%r)", toolkit, toolkit)
+            logger.debug("dispatch(%s): reusing cached instance (key=%r)", toolkit, key)
             return cached.run(
                 input_dict,
                 script_path=script_path,
@@ -611,8 +706,8 @@ class ToolInstance:
                 reload_on=reload_on,
             )
         if _persist_mode.get():
-            logger.debug("dispatch(%s): persist mode, auto-caching instance (key=%r)", toolkit, toolkit)
-            return cls.get(toolkit).run(
+            logger.debug("dispatch(%s): persist mode, auto-caching instance (key=%r)", toolkit, key)
+            return cls.get(toolkit, backend=backend).run(
                 input_dict,
                 script_path=script_path,
                 verbose=verbose,
@@ -624,6 +719,7 @@ class ToolInstance:
         return cls._oneshot(
             toolkit,
             input_dict,
+            backend=backend,
             script_path=script_path,
             verbose=verbose,
             timeout=timeout,
@@ -635,6 +731,7 @@ class ToolInstance:
         toolkit: str,
         input_dict: dict[str, Any],
         *,
+        backend: str = REFERENCE,
         script_path: Path | str | None = None,
         verbose: int = 0,
         timeout: int | None = None,
@@ -647,16 +744,20 @@ class ToolInstance:
         Args:
             toolkit (str): Model-level folder name (e.g. ``"esm2"``).
             input_dict (dict[str, Any]): JSON-serializable input for the standalone script.
+            backend (str): Backend whose worker runs the call.
             script_path (Path | str | None): Override the default standalone script.
             verbose (int): Verbosity level on the 0/1/2/3 scale; see :class:`BaseConfig`.
             timeout (int | None): Maximum execution time in seconds.
         """
-        inst = cls(toolkit)
+        inst = cls(toolkit, backend=backend)
         effective_script = Path(script_path) if script_path else inst.script_path
         device = input_dict.get("device")
+        if device:
+            device = inst._resolve_device(device)
+            input_dict = {**input_dict, "device": device}
         pinned = _dispatch_pins_worker()
 
-        if device and device.startswith("cuda"):
+        if device and is_accelerator(device):
             dm = DeviceManager.get_instance()
             lease_timeout = float((timeout or DEFAULT_TIMEOUT) + 60)
             with dm.lease(toolkit, device=device, timeout=lease_timeout) as allocated:
@@ -683,6 +784,7 @@ class ToolInstance:
         cls,
         toolkit: str,
         *,
+        backend: str = REFERENCE,
         instance_name: str | None = None,
         env_overrides: dict[str, str] | None = None,
     ) -> Generator["ToolInstance", None, None]:
@@ -701,29 +803,32 @@ class ToolInstance:
             toolkit (str): Worker-group folder name (e.g. ``"esmfold"``).
                 Accepts either a toolkit or a registered tool_key; tool_keys are
                 normalized to their toolkit.
-            instance_name (str | None): Explicit cache key. When None, uses toolkit.
+            backend (str): Backend whose worker the instance runs (see ``__init__``).
+            instance_name (str | None): Explicit cache key. When None, uses the qualified name.
             env_overrides (dict[str, str] | None): Per-instance env vars passed
                 to the worker subprocess on spawn. Only applied when this call
                 creates the instance.
         """
         toolkit = cls._normalize_toolkit(toolkit)
+        backend = cls._resolve_backend_name(toolkit, backend)
         if instance_name is not None:
             # Named: always cache under the given name
-            inst = cls.get(toolkit, instance_name=instance_name, env_overrides=env_overrides)
+            inst = cls.get(toolkit, backend=backend, instance_name=instance_name, env_overrides=env_overrides)
             try:
                 yield inst
             finally:
                 cls.shutdown_instance(instance_name)
         else:
-            # Anonymous: atomically check-and-claim the toolkit slot
+            # Anonymous: atomically check-and-claim the default slot
+            key = cls._qualified_name(toolkit, backend)
             with _lock:
                 cache = _active_cache()
-                if toolkit not in cache:
-                    inst = cls(toolkit, env_overrides=env_overrides)
-                    cache[toolkit] = inst
+                if key not in cache:
+                    inst = cls(toolkit, backend=backend, env_overrides=env_overrides)
+                    cache[key] = inst
                     if not hasattr(inst, "_cache_keys"):
                         inst._cache_keys = set()
-                    inst._cache_keys.add(toolkit)
+                    inst._cache_keys.add(key)
                     owns_slot = True
                 else:
                     owns_slot = False
@@ -731,7 +836,7 @@ class ToolInstance:
                 try:
                     yield inst
                 finally:
-                    cls.shutdown_instance(toolkit)
+                    cls.shutdown_instance(key)
             else:
                 # Slot taken: don't cache (user must pass instance=)
                 logger.warning(
@@ -743,9 +848,9 @@ class ToolInstance:
                     "to give it a unique cache key. It runs a separate worker, "
                     "so unless GPU sharing is enabled it evicts the cached "
                     "instance's worker from a GPU they both want.",
-                    toolkit,
+                    key,
                 )
-                inst = cls(toolkit, env_overrides=env_overrides)
+                inst = cls(toolkit, backend=backend, env_overrides=env_overrides)
                 try:
                     yield inst
                 finally:
@@ -804,11 +909,29 @@ class ToolInstance:
             _persist_mode.reset(token)
 
     @classmethod
+    def _check_instance_matches(cls, instance: "ToolInstance", toolkit: str, backend: str) -> None:
+        """Validate that ``instance`` runs the worker for ``toolkit`` and ``backend``.
+
+        Raises:
+            ValueError: If ``instance`` belongs to a different toolkit or backend worker.
+        """
+        if instance.toolkit != toolkit:
+            raise ValueError(
+                f"ToolInstance toolkit mismatch: instance.toolkit={instance.toolkit!r} != outer toolkit={toolkit!r}"
+            )
+        if instance.backend != cls._env_backend(toolkit, backend):
+            raise ValueError(
+                f"ToolInstance backend mismatch: instance.backend={instance.backend!r} runs a different worker "
+                f"than backend={backend!r}; create the instance with backend={backend!r}"
+            )
+
+    @classmethod
     @contextmanager
     def _auto_persist_scope(
         cls,
         toolkit: str,
         *,
+        backend: str = REFERENCE,
         instance: "ToolInstance | None" = None,
     ) -> Generator[None, None, None]:
         """Internal: seed a thread-local overlay so preprocess + dispatch share one worker.
@@ -817,26 +940,25 @@ class ToolInstance:
         or an explicit ``instance=`` is passed. Inner same-toolkit dispatches
         find the seeded instance via ``dispatch`` Path 2 and reuse it.
 
-        No-op (nesting-safe) if *toolkit* is already visible via the overlay
-        or the shared cache. A caller-provided *instance* is seeded but not
-        shut down on exit (caller owns it); a fresh instance is created and
-        shut down on exit.
+        No-op (nesting-safe) if the instance for *toolkit* on *backend* is
+        already visible via the overlay or the shared cache. A caller-provided
+        *instance* is seeded but not shut down on exit (caller owns it); a fresh
+        instance is created and shut down on exit.
 
         Raises:
-            ValueError: If ``instance.toolkit`` does not match *toolkit*.
+            ValueError: If ``instance`` runs another toolkit, or another backend's worker.
         """
         toolkit = cls._normalize_toolkit(toolkit)
-        if instance is not None and instance.toolkit != toolkit:
-            raise ValueError(
-                f"ToolInstance toolkit mismatch: instance.toolkit={instance.toolkit!r} != outer toolkit={toolkit!r}"
-            )
-        if _lookup_instance(toolkit) is not None:
+        if instance is not None:
+            cls._check_instance_matches(instance, toolkit, backend)
+        key = cls._qualified_name(toolkit, backend)
+        if _lookup_instance(key) is not None:
             yield
             return
 
-        scoped_inst = instance if instance is not None else cls(toolkit)
+        scoped_inst = instance if instance is not None else cls(toolkit, backend=backend)
         overlay = _auto_persist_overlay.get() or {}
-        token = _auto_persist_overlay.set({**overlay, toolkit: scoped_inst})
+        token = _auto_persist_overlay.set({**overlay, key: scoped_inst})
         try:
             yield
         finally:
@@ -847,8 +969,8 @@ class ToolInstance:
                         cache = _active_cache()
                         if not hasattr(scoped_inst, "_cache_keys"):
                             scoped_inst._cache_keys = set()
-                        if cache.setdefault(toolkit, scoped_inst) is scoped_inst:
-                            scoped_inst._cache_keys.add(toolkit)
+                        if cache.setdefault(key, scoped_inst) is scoped_inst:
+                            scoped_inst._cache_keys.add(key)
                         else:
                             # Slot already claimed (e.g. a concurrent call) — drop ours.
                             scoped_inst.shutdown()
@@ -858,13 +980,16 @@ class ToolInstance:
     # ------------------------------------------------------------------
     # Init
     # ------------------------------------------------------------------
-    def __init__(self, toolkit: str, *, env_overrides: dict[str, str] | None = None) -> None:
+    def __init__(self, toolkit: str, *, backend: str = REFERENCE, env_overrides: dict[str, str] | None = None) -> None:
         """Initialize ToolInstance.
 
         Args:
             toolkit (str): Either a toolkit (folder name like ``"pyrosetta"``)
                 or a registered tool_key (``"pyrosetta-energy"``). Tool keys are
                 auto-normalized to their toolkit via the registry.
+            backend (str): Backend whose worker this instance runs. A backend
+                without its own ``standalone_<backend>/`` folder runs the
+                reference worker, so the instance is the reference instance.
             env_overrides (dict[str, str] | None): Per-instance env vars
                 forwarded to the worker subprocess on spawn (final layer,
                 wins over every other source). Used by ToolPool's CPU
@@ -873,22 +998,27 @@ class ToolInstance:
         # Accept either a toolkit or a tool_key for ergonomic flexibility.
         toolkit = self._normalize_toolkit(toolkit)
         self.toolkit = self._validate_toolkit(toolkit)
+        # The backend whose folder this instance runs, and the name it is cached and recorded under.
+        self.backend = self._env_backend(toolkit, self._resolve_backend_name(toolkit, backend))
+        self.qualified_name = self._qualified_name(toolkit, self.backend)
         self.device = "cpu"
 
         env_root = self._get_tool_envs_root()
         env_root.mkdir(parents=True, exist_ok=True)
 
-        env_def_dir, env_name = self._resolve_env_def(toolkit)
+        env_def_dir, env_name = self._resolve_env_def(toolkit, self.backend)
         self.env_name = env_name
         self.env_path = env_root / f"{env_name}_env"
         if len(str(self.env_path)) > MAX_ENV_PREFIX_LEN:
+            from proto_tools.utils.proto_home import tool_envs_dir_var
+
             raise RuntimeError(
                 f"Tool environment path is too long for conda's binary-relocation limit: "
                 f"{self.env_path} exceeds {MAX_ENV_PREFIX_LEN} chars and would corrupt env "
-                f"binaries. Set PROTO_HOME to a shorter path."
+                f"binaries. Set {tool_envs_dir_var()} to a shorter path."
             )
         self.setup_script = env_def_dir / "setup.sh"
-        self.script_path = self._find_script(toolkit)
+        self.script_path = self._find_script(toolkit, self.backend)
         self._tool_env_vars = _parse_env_vars_file(env_def_dir / "env_vars.txt")
         self._env_overrides = env_overrides
 
@@ -918,12 +1048,17 @@ class ToolInstance:
         Fails fast if this tool already failed to build in this process.
         On a cross-session failure (FAILED STATUS.txt from a previous run),
         logs a warning and retries the build.
+
+        Raises:
+            UnverifiedPlatformWarning: Under ``PROTO_STRICT_PLATFORMS=1``, when the env is not
+                verified on this platform.
         """
         self._purge_legacy_helper_copies()
         if getattr(self, "_env_ready", False):
             return
-        if self.toolkit in self._build_failures:
-            tail = self._build_failures[self.toolkit]
+        self._check_platform()
+        if self.qualified_name in self._build_failures:
+            tail = self._build_failures[self.qualified_name]
             sentinel = self._parse_asset_sentinel(tail)
             if sentinel is not None:
                 toolkit, asset_kind = sentinel
@@ -942,8 +1077,8 @@ class ToolInstance:
                 self._env_build_locks[self.env_name] = threading.Lock()
         with self._env_build_locks[self.env_name], self._env_build_process_lock():
             # Another thread may have recorded a failure before this one acquired the lock.
-            if self.toolkit in self._build_failures:
-                tail = self._build_failures[self.toolkit]
+            if self.qualified_name in self._build_failures:
+                tail = self._build_failures[self.qualified_name]
                 sentinel = self._parse_asset_sentinel(tail)
                 if sentinel is not None:
                     toolkit, asset_kind = sentinel
@@ -976,8 +1111,10 @@ class ToolInstance:
                                 _status_field(status, "Last failed error"),
                                 _status_field(status, "Last failed log"),
                             )
-                        # A CPU build being rebuilt for the GPU is reported by _create_env, which every rebuild runs
-                        elif unchanged and self._built_without_gpu_now_visible(status):
+                        # A rebuild for the GPU or this driver is reported by _create_env, which every rebuild runs
+                        elif unchanged and (
+                            self._built_without_gpu_now_visible(status) or self._driver_too_old_reason(status)
+                        ):
                             pass
                         elif problem is not None:
                             logger.info(
@@ -1014,17 +1151,42 @@ class ToolInstance:
                 try:
                     self._create_env()
                 except Exception as exc:
-                    # Store exception message as fallback if _create_env didn't populate _build_failures
-                    # Recording a failure makes every later call in this process fail without retrying, which
-                    # is right for a build that will fail the same way again. A transient OS error says
-                    # nothing about this toolkit, so it is raised without being remembered.
-                    if self.toolkit not in self._build_failures and not _is_transient_os_error(exc):
-                        self._build_failures[self.toolkit] = str(exc)
+                    # Cache persistent build failures so later calls fail fast, but don't cache
+                    # transient OS errors like ETXTBSY.
+                    if self.qualified_name not in self._build_failures and not _is_transient_os_error(exc):
+                        self._build_failures[self.qualified_name] = str(exc)
                     raise
             # Under the build lock, so a rebuild can't replace the env mid-read and processes starting together warm
             # it once: the rest find it cached.
             self._warm_shared_libraries()
         self._env_ready = True
+
+    def _check_platform(self) -> None:
+        """Warn or log once per toolkit and backend if this platform is unverified, or raise in strict mode.
+
+        Platforms marked incompatible in ``platforms.yaml`` emit a warning; untested platforms log
+        at INFO.
+
+        Raises:
+            UnverifiedPlatformWarning: Under ``PROTO_STRICT_PLATFORMS=1`` when the environment is
+                not verified on this platform.
+        """
+        strict = strict_platforms()
+        if not strict and self.qualified_name in self._platform_warned:
+            return
+        platforms_dir = toolkit_platforms_dir(self.toolkit, self.backend)
+        if (
+            platforms_dir is None
+            or (warning := unverified_platform_warning(self.qualified_name, platforms_dir)) is None
+        ):
+            return
+        if strict:
+            raise warning
+        self._platform_warned.add(self.qualified_name)
+        if incompatible_here(platforms_dir):
+            warnings.warn(warning, stacklevel=3)
+        else:
+            logger.info("%s", warning)
 
     def _warm_shared_libraries(self) -> None:
         """Pre-read this env's large shared libraries, where that is worth doing.
@@ -1047,7 +1209,7 @@ class ToolInstance:
 
     @contextmanager
     def _env_build_process_lock(self) -> Generator[None, None, None]:
-        """Hold the lock that serializes building this env across processes sharing ``PROTO_HOME``.
+        """Hold the lock that serializes building this env across processes sharing its envs root.
 
         The lock file sits beside the env rather than inside it, because a rebuild deletes the env
         directory. Logs when another process holds the lock, so a long wait does not look like a hang.
@@ -1146,23 +1308,23 @@ class ToolInstance:
                     cache.pop(k, None)
 
     def _device_manager_name(self) -> str:
-        """Return the name of this instance's DeviceManager allocation, fixing it on first use.
+        """Return this instance's fixed DeviceManager allocation name, assigning it on first use.
 
-        An instance owns at most one worker process, so it gets a dedicated allocation record: its
-        cache key when it has one, otherwise a unique ``<toolkit>#<n>``. Falling back to the
-        toolkit name would let an uncached instance (a nested ``persist_tool``, a direct
-        ``ToolInstance(toolkit)``) share a cached instance's record. DeviceManager would then
-        record one worker even though two workers use the GPU, so it would skip eviction.
-        On an ``Exclusive_Process`` GPU, the second worker would fail to create a CUDA context. The name never changes once
-        set, since the allocation is released under it at shutdown. Callers hold
-        ``_instance_lock``.
+        Each instance owns at most one worker process and needs its own allocation record: its
+        cache key if cached, or a unique ``<qualified_name>#<n>`` otherwise. Reusing the qualified
+        name for uncached instances (nested ``persist_tool`` or direct ``ToolInstance(toolkit)``)
+        would let two live workers share one record and skip eviction—breaking Exclusive_Process
+        GPUs. The name never changes once assigned so shutdown always releases the same key.
+        Callers must hold ``_instance_lock``.
 
         Returns:
-            str: The allocation name.
+            str: Allocation name registered with ``DeviceManager``.
         """
         if self._dm_name is None:
             self._dm_name = (
-                next(iter(self._cache_keys)) if self._cache_keys else f"{self.toolkit}#{next(_uncached_allocation_ids)}"
+                next(iter(self._cache_keys))
+                if self._cache_keys
+                else f"{self.qualified_name}#{next(_uncached_allocation_ids)}"
             )
         return self._dm_name
 
@@ -1184,6 +1346,7 @@ class ToolInstance:
         Returns:
             ToolInstance: Self, for method chaining.
         """
+        device = self._resolve_device(device)
         with self._instance_lock:
             instance_name = self._device_manager_name()
 
@@ -1373,6 +1536,8 @@ class ToolInstance:
             reload_on (set[str] | None): Config field names that trigger worker restart on change.
         """
         self._ensure_env()
+        if device := input_dict.get("device"):
+            input_dict = {**input_dict, "device": self._resolve_device(device)}
         sp = script_path or self.script_path
         # ``reload_on is None`` = caller isn't driving reload tracking; don't
         # compare against or overwrite the tracked state. Empty set still tracks.
@@ -1687,20 +1852,20 @@ class ToolInstance:
     # ------------------------------------------------------------------
     @staticmethod
     def _get_tool_envs_root() -> Path:
-        """Return ``PROTO_HOME/proto_tool_envs/``.
+        """Return the tool envs root, ``PROTO_HOME/proto_tool_envs/`` unless ``PROTO_TOOL_ENVS`` moves it.
 
-        Always uses ``PROTO_HOME`` regardless of install mode; raises if too deep
-        for conda's 255-byte binary-relocation limit (set a shorter ``PROTO_HOME``).
-        See :func:`~.proto_home.get_proto_home`.
+        Independent of install mode; raises if too deep for conda's 255-byte
+        binary-relocation limit. See :func:`~.proto_home.get_tool_envs_dir`.
         """
-        from proto_tools.utils.proto_home import get_proto_home
+        from proto_tools.utils.proto_home import get_tool_envs_dir, tool_envs_dir_var
 
-        root = get_proto_home() / "proto_tool_envs"
+        root = get_tool_envs_dir()
         if len(str(root)) > MAX_TOOL_ENVS_ROOT_LEN:
+            var = tool_envs_dir_var()
             raise RuntimeError(
-                f"PROTO_HOME is too deep for conda's binary-relocation limit: {root} "
+                f"{var} is too deep for conda's binary-relocation limit: {root} "
                 f"exceeds {MAX_TOOL_ENVS_ROOT_LEN} chars and would corrupt env binaries. "
-                f"Set PROTO_HOME to a shorter path."
+                f"Set {var} to a shorter path."
             )
         return root
 
@@ -1717,72 +1882,108 @@ class ToolInstance:
 
     @staticmethod
     def _configure_micromamba_root(mamba_root: Path) -> None:
-        """Configure proto-tools' private micromamba root."""
+        """Write proto-tools' micromamba config into ``mamba_root/condarc``, preserving other keys.
+
+        Sets ``always_copy: true`` on macOS so hardlinked binaries (such as ``uv``) are not resolved
+        back to the package cache where relative shared libraries are missing.
+
+        ``register_envs: false`` is written in hope rather than expectation: it is a conda setting
+        that micromamba does not implement, so it has no effect today and is kept only so it starts
+        working if micromamba ever adds it. What actually keeps proto-tools' envs out of the user's
+        ``conda env list`` is :meth:`_micromamba_create` deregistering each env after creating it.
+        """
         condarc = mamba_root / "condarc"
-        desired = "register_envs: false"
+        settings = {"register_envs": "false"}
+        if platform.system() == "Darwin":
+            settings["always_copy"] = "true"
         try:
             mamba_root.mkdir(parents=True, exist_ok=True)
-            if condarc.exists():
-                existing = condarc.read_text()
-                lines = existing.splitlines()
-                found = False
-                updated_lines = []
-                for line in lines:
-                    if line.lstrip().startswith("register_envs:"):
-                        updated_lines.append(desired)
-                        found = True
-                    else:
-                        updated_lines.append(line)
-                if not found:
-                    updated_lines.append(desired)
-                content = "\n".join(updated_lines) + "\n"
-            else:
-                existing = ""
-                content = f"{desired}\n"
-
+            existing = condarc.read_text() if condarc.exists() else ""
+            kept = [line for line in existing.splitlines() if line.split(":")[0].strip() not in settings]
+            content = "\n".join([*kept, *(f"{key}: {value}" for key, value in settings.items())]) + "\n"
             if content != existing:
                 condarc.write_text(content)
         except OSError as e:
             logger.warning("Could not configure micromamba root at %s: %s", mamba_root, e)
 
     @staticmethod
-    def _is_managed_env_registration(path: Path, managed_roots: tuple[Path, ...]) -> bool:
-        """Return whether ``path`` is under a proto-tools managed env root."""
+    def _registration_matches(path: Path, prefixes: frozenset[Path]) -> bool:
+        """Return whether ``path`` is one of ``prefixes`` or sits inside one of them."""
         try:
             resolved = path.expanduser().resolve(strict=False)
         except OSError:
             return False
-        return any(resolved == root or root in resolved.parents for root in managed_roots)
+        return any(resolved == prefix or prefix in resolved.parents for prefix in prefixes)
 
     @staticmethod
-    def _cleanup_registered_micromamba_envs() -> None:
-        """Remove proto-tools managed envs from conda's global registry."""
-        registry = Path.home() / ".conda" / "environments.txt"
+    def _micromamba_create(mamba_bin: Path, prefix: Path, specs: list[str], mamba_env: dict[str, str]) -> None:
+        """Create a micromamba env at ``prefix``, then take it back out of conda's global registry.
+
+        See :meth:`_deregister_micromamba_envs` for why the registration cannot be prevented and has
+        to be undone after the fact.
+
+        Raises:
+            subprocess.CalledProcessError: If micromamba cannot create the environment.
+        """
+        try:
+            subprocess.run(
+                [str(mamba_bin), "create", "-y", "-p", str(prefix), *specs, "-c", "conda-forge"],
+                check=True,
+                capture_output=True,
+                env=mamba_env,
+            )
+        finally:
+            # Also runs on failure: a partial create registers the prefix just the same.
+            ToolInstance._deregister_micromamba_envs(prefix)
+
+    @staticmethod
+    def _deregister_micromamba_envs(*prefixes: Path) -> None:
+        """Take ``prefixes``, and any env nested inside them, back out of conda's global registry.
+
+        micromamba registers every env it creates in ``~/.conda/environments.txt`` and offers no way
+        to opt out: ``register_envs`` is a conda setting it does not implement, and there is no flag
+        or variable for it. So each env is removed again once it has been created, which keeps the
+        user's ``conda env list`` clear of environments proto-tools manages on their behalf.
+
+        Only what this build just created is removed. Registrations it did not write are left alone,
+        proto-tools' own from earlier builds included, so nothing a user or another process owns is
+        ever at stake.
+
+        Best effort. This runs in a ``finally`` beside a build that may itself be failing, so a
+        registry it cannot read or write is reported and the build's own error is left intact.
+        """
+        try:
+            ToolInstance._drop_registry_entries(frozenset(prefixes))
+        except OSError as e:
+            logger.warning("Could not tidy the conda environment registry: %s", e)
+
+    @staticmethod
+    def _drop_registry_entries(prefixes: frozenset[Path]) -> None:
+        """Rewrite conda's global registry without the entries at or inside ``prefixes``.
+
+        Raises:
+            OSError: If the registry cannot be read or rewritten.
+        """
+        # Follow a symlinked registry so the rewrite replaces its target, not the link
+        registry = (Path.home() / ".conda" / "environments.txt").resolve(strict=False)
         if not registry.exists():
             return
 
-        # Registrations under these roots are envs proto-tools manages
-        managed_roots = (
-            ToolInstance._get_tool_envs_root().resolve(strict=False),
-            ToolInstance._get_foundation_env_path().resolve(strict=False),
-        )
         # Read the registry, keeping line endings so kept lines are written back unchanged
-        try:
-            lines = registry.read_text().splitlines(keepends=True)
-        except OSError as e:
-            logger.warning("Could not read conda environment registry at %s: %s", registry, e)
-            return
+        lines = registry.read_text().splitlines(keepends=True)
 
-        # Drop managed env registrations; keep comments, blank lines and every other env
+        # Drop this build's own registrations; keep comments, blank lines and every other env
         kept = []
         removed = 0
         for line in lines:
             stripped = line.strip()
-            if stripped and not stripped.startswith("#"):
-                env_path = Path(stripped)
-                if ToolInstance._is_managed_env_registration(env_path, managed_roots):
-                    removed += 1
-                    continue
+            if (
+                stripped
+                and not stripped.startswith("#")
+                and ToolInstance._registration_matches(Path(stripped), prefixes)
+            ):
+                removed += 1
+                continue
             kept.append(line)
 
         # Leave the file untouched when nothing was removed
@@ -1795,11 +1996,11 @@ class ToolInstance:
             tmp_registry.write_text("".join(kept))
             tmp_registry.replace(registry)
             logger.info("Removed %d proto-tools env registrations from %s", removed, registry)
-        except OSError as e:
-            logger.warning("Could not update conda environment registry at %s: %s", registry, e)
+        except OSError:
             # Remove the temp file if the write or rename failed
             with suppress(OSError):
                 tmp_registry.unlink()
+            raise
 
     @staticmethod
     @contextmanager
@@ -1848,12 +2049,9 @@ class ToolInstance:
         mamba_root = ToolInstance._get_micromamba_root()
         mamba_bin = mamba_root / "bin" / "micromamba"
 
-        # Executable, not merely present: a PROTO_HOME written before the binary was renamed into
-        # place can hold one that was never chmod'd, and trusting its existence would keep handing
-        # out a file nothing can run. Anything unusable is replaced below.
+        # Require execute permissions, not just file existence; replace broken binaries below.
         if os.access(mamba_bin, os.X_OK):
             ToolInstance._configure_micromamba_root(mamba_root)
-            ToolInstance._cleanup_registered_micromamba_envs()
             return mamba_bin
 
         # File lock prevents concurrent downloads from parallel processes
@@ -1864,13 +2062,10 @@ class ToolInstance:
         with lock:
             # Re-check after acquiring lock - another process may have installed it
             ToolInstance._configure_micromamba_root(mamba_root)
-            ToolInstance._cleanup_registered_micromamba_envs()
             if os.access(mamba_bin, os.X_OK):
                 return mamba_bin
 
-            # Holding the lock, so any staging directory left here belongs to a process that died
-            # before it could clean up (SIGKILL skips the ``finally``). Nothing reads these, but
-            # each holds a partial ~19 MB binary, so they are swept rather than left to pile up.
+            # Under the lock, any leftover staging dir is from a killed process; sweep it.
             for stale in mamba_root.glob(".staging.*"):
                 shutil.rmtree(stale, ignore_errors=True)
 
@@ -1921,9 +2116,7 @@ class ToolInstance:
                         )
                     logger.info("Micromamba installed successfully from %s", url)
                     return mamba_bin
-                # OSError and RuntimeError cover the staging step as well as curl/tar, so a publish that
-                # cannot complete still falls through to the fallback and the other URL instead of
-                # aborting the whole bootstrap.
+                # Catch staging and transfer errors alike so bootstrap falls through to fallback URLs.
                 except (subprocess.CalledProcessError, OSError, RuntimeError) as e:
                     logger.info("curl/tar download failed (%s), trying urllib fallback", e)
 
@@ -2042,28 +2235,12 @@ class ToolInstance:
             logger.info("Creating foundation environment at %s...", foundation_path)
             set_substatus("Setting up foundation environment (git, curl, gcc)")
 
-            # Pin to MIN_FOUNDATION_GCC as a floor - keeps the installed env at
-            # least as new as the threshold we accept on the host, so behavior
-            # matches whether tools fall through to the host or use this env.
+            # Pin gcc to at least MIN_FOUNDATION_GCC to match the host compiler floor.
             gcc_pin = f"gcc>={MIN_FOUNDATION_GCC}"
             gxx_pin = f"gxx>={MIN_FOUNDATION_GCC}"
             try:
-                subprocess.run(
-                    [
-                        str(mamba_bin),
-                        "create",
-                        "-y",
-                        "-p",
-                        str(foundation_path),
-                        *FOUNDATION_TOOLS.values(),
-                        gcc_pin,
-                        gxx_pin,
-                        "-c",
-                        "conda-forge",
-                    ],
-                    check=True,
-                    capture_output=True,
-                    env=mamba_env,
+                ToolInstance._micromamba_create(
+                    mamba_bin, foundation_path, [*FOUNDATION_TOOLS.values(), gcc_pin, gxx_pin], mamba_env
                 )
             except subprocess.CalledProcessError as e:
                 detail = ToolInstance._called_process_detail(e)
@@ -2521,13 +2698,177 @@ class ToolInstance:
         return Path(__file__).parent.parent / "shared_envs"
 
     @classmethod
-    def _standalone_override_dir(cls, toolkit: str) -> Path | None:
-        """Return a user override standalone dir from ``PROTO_<TOOLKIT>_STANDALONE_DIR``.
+    def _resolve_backend_name(cls, toolkit: str, backend: str) -> str:
+        """Resolve ``backend`` (or an alias) to its canonical backend name for ``toolkit``.
 
-        The variable lets a user replace a tool's packaged ``standalone/`` env
-        definition with an editable copy (see ``proto-tools
-        eject-standalone``), e.g. to patch ``setup.sh`` for a specific cluster or
-        project. Returns ``None`` when the variable is unset.
+        Args:
+            toolkit (str): Toolkit directory name.
+            backend (str): Backend name or alias.
+
+        Returns:
+            str: Canonical backend name.
+
+        Raises:
+            ValueError: If ``toolkit`` does not support ``backend``.
+        """
+        if backend == REFERENCE:
+            return REFERENCE
+        # Listing the toolkit's backends registers them, and their aliases with them
+        valid = cls._toolkit_backends(toolkit)
+        if (canonical := canonical_backend(backend)) not in valid:
+            raise ValueError(f"{toolkit}: {invalid_backend_reason(backend, valid)}")
+        return canonical
+
+    @classmethod
+    def _toolkit_device_tables(cls, toolkit: str) -> list[Mapping[str, AbstractSet[str]]]:
+        """Return ``supported_backend_devices`` tables for all tools in ``toolkit``.
+
+        Imports the toolkit package on demand if none of its tools are registered yet.
+        """
+        from proto_tools.tools.tool_registry import ToolRegistry
+
+        tool_dir = cls._find_tool_dir(cls._validate_toolkit(toolkit))
+        assert tool_dir is not None
+        tool_dir = tool_dir.resolve()
+
+        def tables() -> list[Mapping[str, AbstractSet[str]]]:
+            return [
+                spec.config_model.supported_backend_devices
+                for spec in ToolRegistry.list_all()
+                if spec.toolkit_dir.resolve() == tool_dir and hasattr(spec.config_model, "supported_backend_devices")
+            ]
+
+        found = tables()
+        package_root = Path(__file__).resolve().parent.parent.parent
+        if not found and tool_dir.is_relative_to(package_root):
+            importlib.import_module(".".join(tool_dir.relative_to(package_root).parts))
+            found = tables()
+        return found
+
+    @classmethod
+    def _toolkit_backends(cls, toolkit: str) -> list[str]:
+        """Return all backends implemented by any tool in ``toolkit``, with ``reference`` first."""
+        names = {backend for table in cls._toolkit_device_tables(toolkit) for backend in table}
+        return [name for name in backend_names() if name in names | {REFERENCE}]
+
+    @classmethod
+    def _device_kinds(cls, toolkit: str, backend: str) -> tuple[str, ...]:
+        """Return accelerator kinds supported by ``backend`` in ``toolkit``, in ``ACCELERATOR_KINDS`` order.
+
+        Args:
+            toolkit (str): Toolkit directory name.
+            backend (str): Backend name.
+
+        Returns:
+            tuple[str, ...]: Supported accelerator kinds (e.g., ``("cuda",)``), or empty if CPU-only.
+        """
+        listed = {kind for table in cls._toolkit_device_tables(toolkit) for kind in table.get(backend, ())}
+        return tuple(kind for kind in ACCELERATOR_KINDS if kind in listed)
+
+    def _resolve_device(self, device: str) -> str:
+        """Resolve a ``"gpu"`` request against accelerator kinds supported by this backend.
+
+        Calls through ``@tool`` wrappers arrive already resolved by ``BaseConfig.resolve_execution``;
+        this handles config-free paths such as ``run_in_env``, direct ``run()``, and device moves.
+
+        Args:
+            device (str): Device string (e.g., ``"gpu"``, ``"gpu:1"``, ``"mps"``, or ``"cpu"``).
+
+        Returns:
+            str: Concrete device string (non-``"gpu"`` forms pass through unchanged).
+
+        Raises:
+            ValueError: If this backend supports no GPU kind or none of its kinds is visible.
+        """
+        if parse_device_string(device).kind != "gpu":
+            return device
+        kinds = self._device_kinds(self.toolkit, self.backend)
+        if not kinds:
+            raise ValueError(
+                f"{self.toolkit}: backend {self.backend!r} runs on no GPU kind, so device={device!r} cannot "
+                "run; set device='cpu'"
+            )
+        return resolve_device(device, kinds=kinds)
+
+    @classmethod
+    def _env_backend(cls, toolkit: str, backend: str) -> str:
+        """Return which backend directory supplies the worker and env for ``(toolkit, backend)``.
+
+        Returns ``backend`` if ``standalone_<backend>/`` exists in the toolkit, otherwise
+        ``"reference"``.
+
+        Args:
+            toolkit (str): Toolkit directory name.
+            backend (str): Backend name.
+
+        Returns:
+            str: ``backend`` or ``"reference"``.
+        """
+        if backend == REFERENCE:
+            return REFERENCE
+        tool_dir = cls._find_tool_dir(toolkit)
+        return backend if tool_dir is not None and (tool_dir / standalone_dir_name(backend)).is_dir() else REFERENCE
+
+    @classmethod
+    def _qualified_name(cls, toolkit: str, backend: str = REFERENCE) -> str:
+        """Return the qualified instance name for ``(toolkit, backend)``.
+
+        Returns ``<toolkit>`` for the reference worker or ``<toolkit>__<backend>`` when the backend
+        has its own standalone folder. Used as the default cache key, env name, and override env-var
+        stem (backend names cannot contain underscores, so ``__`` never collides).
+
+        Args:
+            toolkit (str): Toolkit directory name.
+            backend (str): Backend name.
+
+        Returns:
+            str: ``<toolkit>`` or ``<toolkit>__<backend>``.
+        """
+        env_backend = cls._env_backend(toolkit, backend)
+        return toolkit if env_backend == REFERENCE else f"{toolkit}__{env_backend}"
+
+    @classmethod
+    def _standalone_override_var(cls, toolkit: str, backend: str = REFERENCE) -> str:
+        """Return the env var name that overrides the standalone folder for ``(toolkit, backend)``.
+
+        Args:
+            toolkit (str): Toolkit directory name.
+            backend (str): Backend name.
+
+        Returns:
+            str: ``PROTO_<TOOLKIT>_STANDALONE_DIR`` or ``PROTO_<TOOLKIT>__<BACKEND>_STANDALONE_DIR``.
+        """
+        # toolkit is the underscored folder name here, but sanitize hyphens
+        # defensively so the result is always a valid shell variable name.
+        return f"PROTO_{cls._qualified_name(toolkit, backend).upper().replace('-', '_')}_STANDALONE_DIR"
+
+    @classmethod
+    def _eject_command(cls, toolkit: str, backend: str = REFERENCE) -> str:
+        """Return the ``proto-tools eject-standalone`` command for ``(toolkit, backend)``.
+
+        Args:
+            toolkit (str): Toolkit directory name.
+            backend (str): Backend name.
+
+        Returns:
+            str: Ready-to-run CLI command string.
+        """
+        env_backend = cls._env_backend(toolkit, backend)
+        flag = "" if env_backend == REFERENCE else f" --backend {env_backend}"
+        return f"proto-tools eject-standalone {toolkit}{flag}"
+
+    @classmethod
+    def _standalone_override_dir(cls, toolkit: str, backend: str = REFERENCE) -> Path | None:
+        """Return a user override folder from the variable ``_standalone_override_var`` names.
+
+        The variable lets a user replace a backend's packaged env definition
+        (``standalone/`` or ``standalone_<backend>/``) with an editable copy (see
+        ``proto-tools eject-standalone``), e.g. to patch ``setup.sh`` for a
+        specific cluster or project. Returns ``None`` when the variable is unset.
+
+        Args:
+            toolkit (str): The toolkit's directory name.
+            backend (str): Backend name.
 
         Raises:
             ValueError: If the variable is set but the path is not an existing
@@ -2535,24 +2876,23 @@ class ToolInstance:
                 ``python_version.txt``). The message names the variable, the
                 resolved path, and how to produce a valid directory.
         """
-        # toolkit is the underscored folder name here, but sanitize hyphens
-        # defensively so the result is always a valid shell variable name.
-        var = f"PROTO_{toolkit.upper().replace('-', '_')}_STANDALONE_DIR"
+        var = cls._standalone_override_var(toolkit, backend)
         raw = os.environ.get(var)
         if not raw:
             return None
+        eject = cls._eject_command(toolkit, backend)
         path = Path(raw).expanduser()
         if not path.is_dir():
             raise ValueError(
                 f"{var}={raw!r} is set but no directory exists there. Create one with "
-                f"`proto-tools eject-standalone {toolkit}` and point {var} at it, or unset {var}."
+                f"`{eject}` and point {var} at it, or unset {var}."
             )
         missing = [f for f in ("setup.sh", "python_version.txt") if not (path / f).is_file()]
         if missing:
             raise ValueError(
                 f"{var} points to {path}, but a standalone override directory must contain "
                 f"setup.sh and python_version.txt (missing: {missing}). "
-                f"`proto-tools eject-standalone {toolkit}` produces a valid starting point."
+                f"`{eject}` produces a valid starting point."
             )
         # Report implementation files left by older ejects because editing them has no effect.
         stray = [f for f in ("run.py", "inference.py") if (path / f).is_file()]
@@ -2568,23 +2908,28 @@ class ToolInstance:
         return path.resolve()
 
     @classmethod
-    def _resolve_env_def(cls, toolkit: str) -> tuple[Path, str]:
-        """Resolve a tool's environment-definition directory and env name.
+    def _resolve_env_def(cls, toolkit: str, backend: str = REFERENCE) -> tuple[Path, str]:
+        """Resolve a backend's environment-definition directory and env name.
 
-        Honors a ``PROTO_<TOOLKIT>_STANDALONE_DIR`` override when set (validated by
+        Honors the backend's override variable when set (validated by
         ``_standalone_override_dir``); the override builds under an isolated env
-        name so it never clobbers the packaged env and per-project overrides do
-        not collide on disk. Otherwise delegates to ``_packaged_env_def``.
+        name, ``<qualified name>__override_<digest>``, so it never clobbers the
+        packaged env and per-project overrides do not collide on disk. Otherwise
+        delegates to ``_packaged_env_def``.
+
+        Args:
+            toolkit (str): The toolkit's directory name.
+            backend (str): Backend name.
 
         Returns:
             tuple[Path, str]: ``(env_def_dir, env_name)``. ``env_path`` is
                 ``env_root / f"{env_name}_env"``.
         """
-        override = cls._standalone_override_dir(toolkit)
+        override = cls._standalone_override_dir(toolkit, backend)
         if override is not None:
             digest = hashlib.sha256(str(override).encode()).hexdigest()[:8]
-            return override, f"{toolkit}__override_{digest}"
-        return cls._packaged_env_def(toolkit)
+            return override, f"{cls._qualified_name(toolkit, backend)}__override_{digest}"
+        return cls._packaged_env_def(toolkit, backend)
 
     # The only Python an override may carry: env config, not tool implementation.
     _EJECTABLE_PY = frozenset({"binary_config.py"})
@@ -2610,51 +2955,69 @@ class ToolInstance:
         return skipped
 
     @classmethod
-    def eject_standalone(cls, toolkit: str, dest_root: Path) -> Path:
-        """Copy a tool's packaged standalone env-def dir to ``dest_root/<toolkit>/``.
+    def eject_standalone(cls, toolkit: str, dest_root: Path, backend: str = REFERENCE) -> Path:
+        """Copy a backend's packaged env-def dir to ``dest_root/<qualified name>/``.
 
-        Gives the user an editable, working-directory copy of the files the tool's
-        environment is *built* from (``setup.sh``, ``python_version.txt``,
+        Gives the user an editable, working-directory copy of the files the
+        backend's environment is *built* from (``setup.sh``, ``python_version.txt``,
         ``requirements.txt``, ``env_vars.txt``, ``binary_config.py``, ...), as the
-        starting point for a ``PROTO_<TOOLKIT>_STANDALONE_DIR`` override. Always copies
-        the *packaged* definition (resolving shared envs and ``toolkit:`` references),
-        ignoring any active override.
+        starting point for an override (see ``_standalone_override_var``). Always
+        copies the *packaged* definition (resolving shared envs and ``toolkit:``
+        references), ignoring any active override.
 
         The override changes only the environment definition. Exclude tool
         implementation files such as ``run.py``, ``inference.py``, and their
         imports because editing copied versions would have no effect.
 
+        Args:
+            toolkit (str): Toolkit or tool identifier.
+            dest_root (Path): Directory the copy is placed in.
+            backend (str): Backend whose folder to copy.
+
         Returns:
-            Path: The destination directory (``dest_root/<toolkit>``).
+            Path: The destination directory (``dest_root/<qualified name>``).
 
         Raises:
             ValueError: If the toolkit is unknown.
             FileExistsError: If the destination already exists.
         """
         toolkit = cls._validate_toolkit(cls._normalize_toolkit(toolkit))
-        src, _ = cls._packaged_env_def(toolkit, follow_overrides=False)
-        dest = (Path(dest_root) / toolkit).resolve()
+        backend = cls._resolve_backend_name(cls._normalize_toolkit(toolkit), backend)
+        src, _ = cls._packaged_env_def(toolkit, backend, follow_overrides=False)
+        dest = (Path(dest_root) / cls._qualified_name(toolkit, backend)).resolve()
         if dest.exists():
             raise FileExistsError(f"{dest} already exists; remove it or pass a different --dir.")
         shutil.copytree(src, dest, ignore=cls._eject_ignore)
+        # A shared env def holds no platforms.yaml; keep the backend folder's own so the override stays verified
+        tool_dir = cls._find_tool_dir(toolkit)
+        folder = standalone_dir_name(cls._env_backend(toolkit, backend))
+        platforms = None if tool_dir is None else tool_dir / folder / PLATFORMS_FILE
+        if platforms is not None and platforms.is_file() and not (dest / PLATFORMS_FILE).exists():
+            shutil.copy2(platforms, dest / PLATFORMS_FILE)
         return dest
 
     @classmethod
-    def _packaged_env_def(cls, toolkit: str, *, follow_overrides: bool = True) -> tuple[Path, str]:
-        """Resolve the environment-definition directory and env name a toolkit ships with.
+    def _packaged_env_def(
+        cls, toolkit: str, backend: str = REFERENCE, *, follow_overrides: bool = True
+    ) -> tuple[Path, str]:
+        """Resolve the environment-definition directory and env name a toolkit ships with for a backend.
 
-        If the tool's standalone dir contains ``shared_env.txt``, the env def
-        comes from ``shared_envs/<name>/`` and the env name is ``<name>``;
-        multiple tools opting into the same shared env will share one physical
-        env on disk (see ``_shared_env_def`` for an out-of-tree toolkit's shared
-        envs and ``toolkit:`` references). Otherwise the env def is the tool's
-        ``standalone/`` directory and the env name is the tool's directory name,
-        with an ``__ext_{digest}`` suffix for an out-of-tree toolkit (see
-        ``_external_package``). The toolkit's ``PROTO_<TOOLKIT>_STANDALONE_DIR``
-        override is never consulted here.
+        The backend's folder is ``standalone/`` for ``reference`` and
+        ``standalone_<backend>/`` for a backend that has one; any other backend
+        uses ``standalone/`` (see ``_env_backend``). If the folder contains
+        ``shared_env.txt``, the env def comes from ``shared_envs/<name>/`` and the
+        env name is ``<name>``, whichever folder names it; multiple folders opting
+        into the same shared env share one physical env on disk (see
+        ``_shared_env_def`` for an out-of-tree toolkit's shared envs and
+        ``toolkit:`` references). Otherwise the env def is the folder itself and
+        the env name is the qualified name (see ``_qualified_name``), with an
+        ``__ext_{digest}`` suffix for an out-of-tree toolkit (see
+        ``_external_package``). The backend's override variable is never
+        consulted here.
 
         Args:
             toolkit (str): The tool's directory name (e.g. ``"esm3"``).
+            backend (str): Backend name.
             follow_overrides (bool): Whether a ``toolkit:<name>`` reference resolves to the env
                 ``<name>`` runs in, honoring its override, rather than the env ``<name>`` ships with.
 
@@ -2674,7 +3037,7 @@ class ToolInstance:
         if tool_dir is None:
             raise ValueError(f"Unknown tool {toolkit!r}; valid: {sorted(cls._get_tool_dirs())}")
 
-        standalone_dir = tool_dir / "standalone"
+        standalone_dir = tool_dir / standalone_dir_name(cls._env_backend(toolkit, backend))
         marker = standalone_dir / "shared_env.txt"
         local_setup = standalone_dir / "setup.sh"
 
@@ -2699,8 +3062,9 @@ class ToolInstance:
 
         if not local_setup.is_file():
             raise ValueError(f"No setup.sh found for tool {toolkit!r} (looked in {standalone_dir})")
+        name = cls._qualified_name(toolkit, backend)
         package = cls._external_package(toolkit, tool_dir)
-        return standalone_dir, toolkit if package is None else f"{toolkit}{cls._external_suffix(package)}"
+        return standalone_dir, name if package is None else f"{name}{cls._external_suffix(package)}"
 
     @classmethod
     def _shared_env_def(
@@ -2827,11 +3191,11 @@ class ToolInstance:
         return f"__ext_{hashlib.sha256(str(owner).encode()).hexdigest()[:8]}"
 
     @classmethod
-    def _find_script(cls, toolkit: str) -> Path:
-        """Find the main standalone script (inference.py or run.py)."""
+    def _find_script(cls, toolkit: str, backend: str = REFERENCE) -> Path:
+        """Locate the standalone worker script (``inference.py`` or ``run.py``) for ``(toolkit, backend)``."""
         tool_dir = cls._find_tool_dir(toolkit)
         if tool_dir is not None:
-            standalone_dir = tool_dir / "standalone"
+            standalone_dir = tool_dir / standalone_dir_name(cls._env_backend(toolkit, backend))
             # Prefer inference.py, then run.py
             for name in ("inference.py", "run.py"):
                 candidate = standalone_dir / name
@@ -2844,27 +3208,30 @@ class ToolInstance:
         raise ValueError(f"No standalone script found for tool {toolkit!r}")
 
     def _setup_hash(self) -> str:
-        """Short SHA-256 of setup.sh, requirements.txt, env_vars.txt, and the version files for change detection."""
+        """Return a short SHA-256 of the setup inputs and resolved versions for rebuild detection.
+
+        Hashes every non-hidden, non-Python file beside ``setup.sh`` (excluding
+        ``platforms.yaml``) plus resolved Python and per-tool ``uv`` versions so any dependency or
+        installer change triggers a rebuild. Python worker scripts are excluded because they run
+        directly from the checkout.
+        """
         h = hashlib.sha256()
-        h.update(self.setup_script.read_bytes())
-        req = self.setup_script.parent / "requirements.txt"
-        if req.exists():
-            h.update(req.read_bytes())
-        env_vars = self.setup_script.parent / "env_vars.txt"
-        if env_vars.exists():
-            h.update(env_vars.read_bytes())
-        python_version_file = self.setup_script.parent / "python_version.txt"
-        if python_version_file.exists():
-            h.update(python_version_file.read_bytes())
-            # Include the resolved version too - ensures the hash differs across
-            # platforms when keyed-form overrides are in use, even if the file
-            # content is identical (matters when PROTO_HOME is on shared storage).
+        folder = self.setup_script.parent
+        for path in sorted(folder.iterdir()):
+            if (
+                path.is_file()
+                and path.suffix != ".py"
+                and path.name != PLATFORMS_FILE
+                and not path.name.startswith(".")
+            ):
+                h.update(path.name.encode())
+                h.update(path.read_bytes())
+        # The resolved versions too: a keyed file resolves differently across platforms (PROTO_HOME may be shared).
+        if (folder / "python_version.txt").exists():
             h.update(self._get_python_version().encode())
         # Only a tool-specific override rebuilds its env; bumping UV_VERSION does not, since uv
         # runs only while an env is built and a finished env does not depend on it.
-        uv_version_file = self.setup_script.parent / "uv_version.txt"
-        if uv_version_file.exists():
-            h.update(uv_version_file.read_bytes())
+        if (folder / "uv_version.txt").exists():
             h.update(self._get_uv_version().encode())
         return h.hexdigest()[:16]
 
@@ -2924,9 +3291,7 @@ class ToolInstance:
                     return toolkit.strip(), asset_kind.strip()
         return None
 
-    # Object-store and transfer errors that indicate an incomplete clone rather
-    # than a bad package. Paired with the wrapper text uv adds so a tool that runs
-    # git itself does not get pointed at uv's cache.
+    # Incomplete-clone signatures paired with uv's git wrapper text so unrelated git errors aren't matched.
     _GIT_CACHE_CORRUPTION_SIGNATURES: ClassVar[tuple[str, ...]] = (
         "unable to read tree",
         "unpack-objects failed",
@@ -2967,13 +3332,13 @@ class ToolInstance:
 
     def _fix_env_hint(self) -> str:
         """Guidance appended to env-build failures, pointing at the ``fix-env`` skill."""
-        var = f"PROTO_{self.toolkit.upper().replace('-', '_')}_STANDALONE_DIR"
+        var = self._standalone_override_var(self.toolkit, self.backend)
         return (
-            f"\n\nThis is an environment-build failure: {self.toolkit}'s standalone setup "
+            f"\n\nThis is an environment-build failure: {self.qualified_name}'s standalone setup "
             "(setup.sh, etc.) is fully editable to match any hardware/software. "
             "Use the proto-tools `fix-env` skill — eject, patch, and iterate until it builds:\n"
-            f"  proto-tools eject-standalone {self.toolkit}\n"
-            f'  export {var}="$PWD/proto_standalone/{self.toolkit}"\n'
+            f"  {self._eject_command(self.toolkit, self.backend)}\n"
+            f'  export {var}="$PWD/proto_standalone/{self.qualified_name}"\n'
             "  # re-run with PROTO_ENV_VERBOSE=1, edit setup.sh, re-run."
         )
 
@@ -3012,8 +3377,36 @@ class ToolInstance:
             stale = any(self.env_path.glob("lib/python*/site-packages/torch-*+cpu.dist-info"))
         return stale
 
+    def _driver_too_old_reason(self, status: str) -> str | None:
+        """Return why this machine's NVIDIA driver is too old for the env, or None if compatible.
+
+        Flags an env only when this host's driver is older than the build driver and below the
+        minimum required by an installed torch or JAX CUDA build. Returns None when compatibility
+        cannot be determined (no GPU, unreadable driver, or unrecorded build).
+
+        Args:
+            status (str): Contents of the env's ``STATUS.txt``.
+
+        Returns:
+            str | None: Incompatibility reason, or None if the env can run here.
+        """
+        from proto_tools.utils import compute_deps
+
+        now = compute_deps.detect_compute_environment()
+        built_on = _status_field(status, "Driver")
+        if now["DETECTED_COMPUTE_PLATFORM"] != "cuda" or built_on is None:
+            return None
+        driver = int(now["DETECTED_DRIVER_VERSION"])
+        if driver == 0 or driver >= int(built_on):
+            return None
+        for build in (_status_field(status, "Torch CUDA build"), _status_field(status, "JAX CUDA build")):
+            needs = compute_deps.min_driver_for(build) if build else None
+            if needs is not None and driver < needs:
+                return f"it was built for {build}, which needs NVIDIA driver {needs}+, and this machine has driver {driver}"
+        return None
+
     def _is_env_ok(self) -> bool:
-        """Check STATUS.txt, the Python executable, the setup hash, the compute platform, and the weights."""
+        """Return True if ``STATUS.txt``, the Python binary, setup hash, compute build, and weights are valid."""
         status_file = self.env_path / "STATUS.txt"
         if not status_file.exists():
             return False
@@ -3035,7 +3428,7 @@ class ToolInstance:
             # Compare stored hash to current setup files
             if _status_field(status, "Setup hash") != self._setup_hash():
                 return False
-            if self._built_without_gpu_now_visible(status):
+            if self._built_without_gpu_now_visible(status) or self._driver_too_old_reason(status):
                 return False
             # Weights setup.sh downloaded may have been deleted since (e.g. a scratch purge)
             return weights_problem(self.env_path) is None
@@ -3102,6 +3495,8 @@ class ToolInstance:
                         "Rebuilding %s for the GPU: it was built where no GPU was visible, so it has CPU-only packages",
                         self.toolkit,
                     )
+                elif reason := self._driver_too_old_reason(status):
+                    logger.warning("Rebuilding %s: %s", self.toolkit, reason)
                 logger.info("Moving environment at %s aside to %s while it rebuilds", self.env_path, previous)
                 shutil.rmtree(previous, ignore_errors=True)
                 self.env_path.rename(previous)
@@ -3148,7 +3543,7 @@ class ToolInstance:
             shutil.copy2(self.env_path / "setup.log", previous / restored_log.name)
             log_line = [f"Last failed log: {restored_log}"]
         # The last line of the build's output usually names the error
-        detail = self._build_failures.get(self.toolkit) or str(exc)
+        detail = self._build_failures.get(self.qualified_name) or str(exc)
         error = next((line.strip() for line in reversed(detail.splitlines()) if line.strip()), type(exc).__name__)
         status_file = previous / "STATUS.txt"
         kept = [line for line in status_file.read_text().splitlines() if not line.startswith("Last failed ")]
@@ -3175,6 +3570,8 @@ class ToolInstance:
         env on PATH, and writes STATUS.txt to record success or failure.
         """
         status_file = self.env_path / "STATUS.txt"
+        if (platforms_dir := toolkit_platforms_dir(self.toolkit, self.backend)) and (note := build_note(platforms_dir)):
+            logger.warning("Building %s's environment: %s", self.toolkit, note)
 
         # Ensure micromamba is available
         mamba_bin = self._ensure_micromamba()
@@ -3184,27 +3581,15 @@ class ToolInstance:
 
         # Create fresh micromamba environment
         set_substatus(f"Setting up environment for {self.toolkit}")
-        # Set MAMBA_ROOT_PREFIX to the .micromamba dir (same filesystem as
-        # tool_envs/) so the package cache lives alongside the envs and
-        # micromamba can hardlink instead of copying.
-        mamba_env = {**os.environ, "MAMBA_ROOT_PREFIX": str(mamba_bin.parent.parent)}
+        # Keep MAMBA_ROOT_PREFIX on the same filesystem as tool_envs/ so micromamba can hardlink
+        # packages (macOS always copies).
+        mamba_env = {**os.environ, "MAMBA_ROOT_PREFIX": str(self._get_micromamba_root())}
         try:
-            subprocess.run(
-                [
-                    str(mamba_bin),
-                    "create",
-                    "-y",
-                    "-p",
-                    str(self.env_path),
-                    f"python={python_version}",
-                    "pip",
-                    f"uv={self._get_uv_version()}",
-                    "-c",
-                    "conda-forge",
-                ],
-                check=True,
-                capture_output=True,
-                env=mamba_env,
+            self._micromamba_create(
+                mamba_bin,
+                self.env_path,
+                [f"python={python_version}", "pip", f"uv={self._get_uv_version()}"],
+                mamba_env,
             )
         except subprocess.CalledProcessError as e:
             detail = self._called_process_detail(e)
@@ -3214,7 +3599,7 @@ class ToolInstance:
                 e.returncode,
                 detail,
             )
-            self._build_failures[self.toolkit] = detail
+            self._build_failures[self.qualified_name] = detail
             raise RuntimeError(
                 f"{self.toolkit}: micromamba create failed (exit {e.returncode}): "
                 f"{detail or '<no output>'}{self._fix_env_hint()}"
@@ -3226,27 +3611,25 @@ class ToolInstance:
             subprocess.run(["chmod", "+x", str(self.setup_script)], check=True, capture_output=True)
         except subprocess.CalledProcessError as e:
             detail = self._called_process_detail(e)
-            self._build_failures[self.toolkit] = detail
+            self._build_failures[self.qualified_name] = detail
             raise RuntimeError(
                 f"{self.toolkit}: failed to chmod +x {self.setup_script} (exit {e.returncode}): "
                 f"{detail or '<no output>'}{self._fix_env_hint()}"
             ) from e
 
-        # Ensure foundation environment (provides git, curl, gcc, g++).
-        # Returns None when the host already provides these - see
-        # foundation_env.host_has_foundation_tools for the contract.
+        # Provision foundation env (git, curl, gcc, g++); returns None if host already has them.
         foundation_path = self._ensure_foundation_env()
 
+        # [no_passthrough] only applies to workers; setup.sh keeps parent LD_LIBRARY_PATH so host
+        # build tools (e.g., module-loaded git) keep their libraries.
         env = _build_subprocess_env(
             self.device,
             tool_env_path=self.env_path,
-            tool_env_vars=self._tool_env_vars,
+            tool_env_vars={**self._tool_env_vars, "no_passthrough": []},
             toolkit=self.toolkit,
         )
 
-        # Prepend foundation env bin/ so setup scripts always have access to
-        # git, curl, gcc. Priority: tool_env/bin > foundation_env/bin > rest.
-        # Skipped when foundation_path is None (host satisfies the contract).
+        # Prepend foundation bin/ when needed; priority is tool_env/bin > foundation_env/bin > host.
         if foundation_path is not None:
             foundation_bin = str(foundation_path / "bin")
             path_parts = env["PATH"].split(":")
@@ -3264,6 +3647,9 @@ class ToolInstance:
         env["PYTHON_EXE"] = str(self.env_path.absolute() / "bin" / "python")
         env["PIP_EXE"] = str(self.env_path.absolute() / "bin" / "pip")
         env["MAMBA_BIN"] = str(mamba_bin.absolute())
+        # setup.sh's own micromamba calls share proto's package cache beside the envs, so they hardlink
+        # and get the archive cleanup, instead of falling back to the user's default root
+        env["MAMBA_ROOT_PREFIX"] = str(self._get_micromamba_root())
         env["PROTO_INSTALL_BINARY"] = str(Path(__file__).parent.absolute() / "install_binary.py")
         # proto_resolve_weights_dir appends each weights folder setup.sh fills here
         record = self.env_path / RECORD_NAME
@@ -3274,19 +3660,22 @@ class ToolInstance:
         if env_caps is not None:
             env["UV_CONSTRAINT"] = env["PIP_CONSTRAINT"] = str(env_caps)
 
-        returncode, combined_output = _run_setup_script(
-            self.setup_script,
-            cwd=self.setup_script.parent,
-            env=env,
-            log_path=self.env_path / "setup.log",
-            toolkit=self.toolkit,
-        )
+        try:
+            returncode, combined_output = _run_setup_script(
+                self.setup_script,
+                cwd=self.setup_script.parent,
+                env=env,
+                log_path=self.env_path / "setup.log",
+                toolkit=self.qualified_name,
+            )
+        finally:
+            # setup.sh creates nested envs of its own with MAMBA_BIN, and those register too.
+            self._deregister_micromamba_envs(self.env_path)
 
         if returncode == 0:
             write_manifest(self.env_path, self.toolkit)
             status_file.write_text(
-                f"SUCCESS\nSetup hash: {self._setup_hash()}\n"
-                f"Compute platform: {env.get('DETECTED_COMPUTE_PLATFORM', 'cpu')}\n"
+                f"SUCCESS\nSetup hash: {self._setup_hash()}\n{_build_status_lines(env, self.env_path)}"
             )
             logger.debug("Environment setup completed for %s", self.toolkit)
             self._clean_package_archives(mamba_bin)
@@ -3309,11 +3698,9 @@ class ToolInstance:
                 f"Timestamp: {datetime.datetime.now()}\n\n"
                 f"OUTPUT:\n{combined_output or ''}\n"
             )
-            self._build_failures[self.toolkit] = tail
+            self._build_failures[self.qualified_name] = tail
 
-            # Asset-not-provisioned signalled by the setup.sh sentinel:
-            # raise the typed exception so the test layer converts it to a skip
-            # instead of a hard failure.
+            # Surface setup.sh's missing-asset sentinel as a typed exception (tests skip on it).
             sentinel = self._parse_asset_sentinel(combined_output)
             if sentinel is not None:
                 toolkit, asset_kind = sentinel

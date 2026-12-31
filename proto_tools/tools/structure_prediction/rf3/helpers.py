@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+from dataclasses import dataclass
 from logging import getLogger
 from typing import Any
 
@@ -52,12 +53,64 @@ def build_chain_a3m_paths(
             input for those chains.
     """
     chain_a3m_paths: dict[str, str] = {}
-    written: dict[str, tuple[str, MSA]] = {}
-    sent_msas: dict[int, MSA] = {}
+    written: dict[str, str] = {}
     sent: dict[int, SentMSA] = {}
     if complex_msas is None:
         return chain_a3m_paths, sent
-    sequences: dict[int, str] = {}
+    chains = rf3_chain_msas(sp_complex, complex_msas)
+    for chain in chains:
+        seq = chain.sequence
+        if seq not in written:
+            msa_dir = os.path.join(temp_dir, "msas")
+            os.makedirs(msa_dir, exist_ok=True)
+            written[seq] = os.path.join(msa_dir, f"{hashlib.sha256(seq.encode()).hexdigest()}.a3m")
+            chain.msa.to_a3m_file(written[seq])
+        chain_a3m_paths[chain.chain_id] = written[seq]
+        if verbose:
+            logger.info("Assigned MSA to chain %s (%d sequences)", chain.chain_id, len(chain.msa))
+    # RF3 (atomworks) pairs rows across distinct chain sequences that share a TaxID= value;
+    # identical chains are a homomer, which it leaves unpaired.
+    tax_ids = {chain.sequence: _tax_ids(chain.msa) for chain in chains}
+    for chain in chains:
+        own = tax_ids[chain.sequence]
+        shared = any(own & ids for seq, ids in tax_ids.items() if seq != chain.sequence)
+        sent[chain.index] = SentMSA(rows=len(chain.msa), paired=shared)
+    return chain_a3m_paths, sent
+
+
+@dataclass(frozen=True)
+class RF3ChainMSA:
+    """Per-chain MSA prepared for RoseTTAFold3.
+
+    Attributes:
+        chain_id (str): Chain ID in the input job.
+        index (int): Chain index in the complex.
+        sequence (str): Chain amino acid sequence.
+        msa (MSA): Alignment rows for this chain.
+    """
+
+    chain_id: str
+    index: int
+    sequence: str
+    msa: MSA
+
+
+def rf3_chain_msas(sp_complex: Complex, complex_msas: ComplexMSAs) -> list[RF3ChainMSA]:
+    """Select each aligned protein chain's MSA for RoseTTAFold3.
+
+    Uses each chain's deep unpaired MSA when available (otherwise its primary MSA) for maximum
+    per-chain depth. Identical sequences share the first chain's alignment; chains without
+    alignments are omitted and fold from their query alone.
+
+    Args:
+        sp_complex (Complex): Target complex.
+        complex_msas (ComplexMSAs): Per-chain MSA bundle.
+
+    Returns:
+        list[RF3ChainMSA]: One entry per aligned protein chain, in chain order.
+    """
+    shared: dict[str, MSA] = {}
+    result: list[RF3ChainMSA] = []
     for chain in protein_chain_msas(sp_complex.chains, complex_msas):
         msa = chain.unpaired or chain.primary
         if msa is None:
@@ -67,26 +120,9 @@ def build_chain_a3m_paths(
                 chain.chain_id,
             )
             continue
-        # Feed the deep per-chain unpaired MSA when present for full per-chain depth. RF3
-        # re-pairs across chains only by TaxID= in the a3m headers, which ColabFold rows lack.
-        seq = sequences[chain.index] = chain.chain.sequence
-        if seq not in written:
-            msa_dir = os.path.join(temp_dir, "msas")
-            os.makedirs(msa_dir, exist_ok=True)
-            a3m_path = os.path.join(msa_dir, f"{hashlib.sha256(seq.encode()).hexdigest()}.a3m")
-            msa.to_a3m_file(a3m_path)
-            written[seq] = (a3m_path, msa)
-        chain_a3m_paths[chain.chain_id], sent_msas[chain.index] = written[seq]
-        if verbose:
-            logger.info("Assigned MSA to chain %s (%d sequences)", chain.chain_id, len(sent_msas[chain.index]))
-    # RF3 (atomworks) pairs rows across distinct chain sequences that share a TaxID= value;
-    # identical chains are a homomer, which it leaves unpaired.
-    tax_ids = {sequences[i]: _tax_ids(msa) for i, msa in sent_msas.items()}
-    for index, msa in sent_msas.items():
-        own = tax_ids[sequences[index]]
-        shared = any(own & ids for seq, ids in tax_ids.items() if seq != sequences[index])
-        sent[index] = SentMSA(rows=len(msa), paired=shared)
-    return chain_a3m_paths, sent
+        sequence = chain.chain.sequence
+        result.append(RF3ChainMSA(chain.chain_id, chain.index, sequence, shared.setdefault(sequence, msa)))
+    return result
 
 
 def complex_to_rf3_json(

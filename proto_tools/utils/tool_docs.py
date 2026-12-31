@@ -1,11 +1,14 @@
 """Programmatic access to tool READMEs and Pydantic model docs.
 
 Each toolkit ships a ``README.md`` with a canonical three-section structure
-(``## Overview``, ``## Background``, ``## Tools``) plus an optional toolkit-wide
-``## Toolkit Notes`` section. Inside ``## Tools``, every registered tool is its
-own H3 subsection with an intro paragraph, ``#### Applications``, and
-``#### Usage Tips``. The structure is enforced by the README consistency tests
-(see ``tests/style_consistency_tests/test_readme_consistency.py``).
+(``## Overview``, ``## Background``, ``## Tools``), followed by a ``## Hardware Compatibility``
+section that ``scripts/generate_hardware_tables.py`` generates. Inside ``## Tools``, every
+registered tool is its own H3 subsection with an intro paragraph and ``#### Applications``.
+
+Guidance aimed at agents lives beside it in ``AGENTS.md`` (``CLAUDE.md`` links to it): a
+toolkit-wide ``## Toolkit Notes`` section, then ``## Tools`` with one H3 of usage tips per tool,
+under the same heading as in the README. The structure is enforced by the README and AGENTS.md
+consistency tests (see ``tests/style_consistency_tests/``).
 
 This module exposes that structure to agents, MCP servers, and any other
 non-notebook consumer that needs typed access to the prose. Notebook display
@@ -14,12 +17,12 @@ extractors.
 
 Three surfaces:
 
-1. **README extraction** — ``get_readme`` / ``get_readme_sections`` /
-   ``get_readme_section`` / ``get_tool_docs`` return raw or structured
-   slices of a toolkit's README. ``get_tool_docs`` also attaches the parsed
-   ``license.yaml`` by default (the human-facing License callout above
-   ``## Overview`` is not a parsed section; structured license metadata is
-   the agent-facing source of truth).
+1. **README extraction** — ``get_readme``, ``get_readme_sections``,
+   ``get_readme_section``, and ``get_tool_docs`` return raw or structured slices
+   of a toolkit's ``README.md``. ``get_readme_sections`` and ``get_tool_docs``
+   also merge usage tips and toolkit notes from ``AGENTS.md``; ``get_tool_docs``
+   attaches parsed ``license.yaml`` metadata by default (the human-facing License
+   callout above ``## Overview`` is not parsed).
 2. **Pydantic model docs** — ``get_model_doc`` returns a normalized view of
    a model's class docstring plus per-field name / type / default /
    description / required flag.
@@ -43,7 +46,7 @@ from docstring_parser import DocstringStyle
 from docstring_parser import parse as parse_docstring
 from pydantic import BaseModel, Field
 
-from proto_tools.utils.tool_io import Directionality, Metrics, _extra_dict
+from proto_tools.utils.tool_io import Directionality, Metrics, _extra_dict, chooses_primary_metric
 
 logger = logging.getLogger(__name__)
 
@@ -65,12 +68,12 @@ class ToolReadmeEntry(BaseModel):
     )
     usage_tips: str | None = Field(
         default=None,
-        description="Body of the '#### Usage Tips' H4, if present.",
+        description="The tool's H3 body in the toolkit's AGENTS.md, if present.",
     )
     toolkit_notes: str | None = Field(
         default=None,
         description=(
-            "Body of the toolkit-level '## Toolkit Notes' section. Populated "
+            "Body of the '## Toolkit Notes' section of the toolkit's AGENTS.md. Populated "
             "by ``get_tool_docs`` when ``include_toolkit_notes=True`` so "
             "agents see toolkit-wide guidance alongside per-tool tips."
         ),
@@ -87,7 +90,7 @@ class ToolReadmeEntry(BaseModel):
 
 
 class ReadmeSections(BaseModel):
-    """Structured view of a toolkit README."""
+    """Structured view of a toolkit README, with the usage tips and toolkit notes from its AGENTS.md."""
 
     title: str = Field(description="Plain text of the README's H1 heading.")
     overview: str = Field(description="Body of the '## Overview' section.")
@@ -104,7 +107,7 @@ class ReadmeSections(BaseModel):
     )
     toolkit_notes: str = Field(
         default="",
-        description="Body of the '## Toolkit Notes' section. Empty when the section is not present.",
+        description="Body of the '## Toolkit Notes' section of AGENTS.md. Empty when it is not present.",
     )
     other_sections: dict[str, str] = Field(
         default_factory=dict,
@@ -205,7 +208,7 @@ _H1_RE = re.compile(r"^#\s+(.+)$", re.MULTILINE)
 _H2_RE = re.compile(r"^##\s+(.+)$", re.MULTILINE)
 
 # Canonical H2s become typed fields on ReadmeSections; everything else lands in other_sections.
-_CANONICAL_H2: frozenset[str] = frozenset({"Overview", "Background", "Tools", "Toolkit Notes"})
+_CANONICAL_H2: frozenset[str] = frozenset({"Overview", "Background", "Tools"})
 
 
 def resolve_toolkit_dir(tool: str) -> Path:
@@ -320,6 +323,12 @@ def _read_readme(tool: str) -> str:
     return (resolve_toolkit_dir(tool) / "README.md").read_text()
 
 
+def _read_agents_md(tool: str) -> str:
+    """Read the toolkit's ``AGENTS.md`` from disk, or an empty string when it has none."""
+    path = resolve_toolkit_dir(tool) / "AGENTS.md"
+    return path.read_text() if path.exists() else ""
+
+
 def _section_bounds(md: str) -> list[tuple[str, int, int]]:
     """Return ``(heading_text, body_start, body_end)`` for each H2 in order.
 
@@ -347,7 +356,7 @@ _BADGE_ANCHOR_RE = re.compile(
 def _linkify_badges(text: str) -> str:
     """Replace shields.io ``<a><img></a>`` badge HTML with plain markdown links.
 
-    Badge rows (e.g. the guide badges in a toolkit's ``## Toolkit Notes``)
+    Badge rows (e.g. the guide badges at the top of a toolkit's ``## Tools``)
     render correctly on GitHub and the docs site, but as *extracted text* for
     an agent or reader they contain unnecessary HTML. Each badge anchor becomes
     ``[alt text](href)``, preserving its label and destination as Markdown.
@@ -364,9 +373,8 @@ def _h2_body(md: str, heading: str) -> str:
     return ""
 
 
-# Background may carry an optional `### Learning Resources` subsection: external
-# explainers (blog posts, talks) aimed at human readers. It is excluded from
-# agent-facing Background pulls by default; opt in with include_learning_resources=True.
+# Optional `### Learning Resources` under Background is human-facing and excluded by default
+# unless include_learning_resources=True.
 _LEARNING_RESOURCES_HEADING = "Learning Resources"
 _LEARNING_RESOURCES_RE = re.compile(
     rf"^###\s+{re.escape(_LEARNING_RESOURCES_HEADING)}\s*$.*?(?=^###\s|\Z)",
@@ -385,12 +393,11 @@ _INLINE_CODE_RE = re.compile(r"`([^`]+)`")
 
 
 def _parse_tool_entries(tools_body: str) -> list[ToolReadmeEntry]:
-    """Parse the body of the ``## Tools`` section into per-tool entries.
+    """Parse the body of a ``## Tools`` section into per-tool entries.
 
-    Each H3 inside the section becomes one entry. ``#### Applications`` and
-    ``#### Usage Tips`` H4s populate the matching fields. Anything else under
-    the H3 (the intro paragraph, plus any other H4s) is concatenated into
-    ``intro``.
+    Each H3 inside the section becomes one entry, and the text before its first H4 is
+    ``intro``. A ``#### Applications`` H4 populates ``applications``. In ``AGENTS.md``, whose
+    tool H3s have no H4s, ``intro`` is the tool's whole usage-tips body.
     """
     h3_matches = list(_H3_RE.finditer(tools_body))
     entries: list[ToolReadmeEntry] = []
@@ -411,26 +418,12 @@ def _parse_tool_entries(tools_body: str) -> list[ToolReadmeEntry]:
         intro = block[:intro_end].strip()
 
         applications: str | None = None
-        usage_tips: str | None = None
         for j, h4 in enumerate(h4_matches):
-            h4_end = h4.end()
             section_end = h4_matches[j + 1].start() if j + 1 < len(h4_matches) else len(block)
-            body = block[h4_end:section_end].strip()
-            name = h4.group(1).strip().lower()
-            if name == "applications":
-                applications = body
-            elif name == "usage tips":
-                usage_tips = body
+            if h4.group(1).strip().lower() == "applications":
+                applications = block[h4.end() : section_end].strip()
 
-        entries.append(
-            ToolReadmeEntry(
-                key=key,
-                label=label,
-                intro=intro,
-                applications=applications,
-                usage_tips=usage_tips,
-            )
-        )
+        entries.append(ToolReadmeEntry(key=key, label=label, intro=intro, applications=applications))
 
     return entries
 
@@ -489,8 +482,9 @@ def get_readme_sections(tool: str, *, include_learning_resources: bool = False) 
             Set True to keep it.
 
     Returns:
-        ReadmeSections: Parsed structure with overview / background / tools /
-            toolkit_notes plus any non-canonical H2s in ``other_sections``.
+        ReadmeSections: Parsed structure with overview / background / tools plus any
+            non-canonical H2s in ``other_sections``, with each tool's ``usage_tips`` and the
+            ``toolkit_notes`` taken from the toolkit's ``AGENTS.md``.
     """
     md = _read_readme(tool)
     # Collapse badge HTML once up front so every parsed slice inherits clean text.
@@ -502,7 +496,6 @@ def get_readme_sections(tool: str, *, include_learning_resources: bool = False) 
     other: dict[str, str] = {}
     overview = ""
     background = ""
-    toolkit_notes = ""
     tools: list[ToolReadmeEntry] = []
 
     for heading, start, end in _section_bounds(md):
@@ -513,10 +506,13 @@ def get_readme_sections(tool: str, *, include_learning_resources: bool = False) 
             background = body if include_learning_resources else _strip_learning_resources(body)
         elif heading == "Tools":
             tools = _parse_tool_entries(body)
-        elif heading == "Toolkit Notes":
-            toolkit_notes = body
         else:
             other[heading] = body
+
+    agents_md = _read_agents_md(tool)
+    toolkit_notes = _h2_body(agents_md, "Toolkit Notes")
+    tips = {entry.key: entry.intro for entry in _parse_tool_entries(_h2_body(agents_md, "Tools"))}
+    tools = [entry.model_copy(update={"usage_tips": tips.get(entry.key) or None}) for entry in tools]
 
     return ReadmeSections(
         title=title,
@@ -534,7 +530,7 @@ def get_tool_docs(
     include_toolkit_notes: bool = True,
     include_license: bool = True,
 ) -> ToolReadmeEntry | None:
-    """Return one specific tool's H3 subsection from its toolkit README.
+    """Return one specific tool's H3 subsection from its toolkit README, with its usage tips.
 
     Args:
         tool (str): Any tool identifier form — registry key, run-function
@@ -543,8 +539,8 @@ def get_tool_docs(
             ``"esm2"`` for the four-tool ESM2 toolkit) raise ``ValueError``
             because the lookup is ambiguous. See ``_normalize_tool_key``.
         include_toolkit_notes (bool): When True (default), also populate the
-            returned entry's ``toolkit_notes`` field from the toolkit's
-            ``## Toolkit Notes`` section. The notes apply to every tool in the
+            returned entry's ``toolkit_notes`` field from the ``## Toolkit Notes`` section
+            of the toolkit's ``AGENTS.md``. The notes apply to every tool in the
             toolkit, so attaching them by default gives agents the full
             relevant context with one call.
         include_license (bool): When True (default), also populate the
@@ -667,10 +663,16 @@ def _clean_docstring(obj: Any) -> str:
 
 
 def _build_metric_specs(metrics_class: type[Metrics]) -> tuple[list[MetricSpecDoc], str | None]:
-    """Build the metric-spec table and primary-metric name from a Metrics subclass."""
+    """Build the metric-spec table and primary-metric name from a Metrics subclass.
+
+    A class that picks its headline per run has no fixed primary to report, so none is
+    named and no row is flagged; each metric's ``availability`` says when it appears.
+    """
     primary = (
         metrics_class.model_fields["primary_metric"].default if "primary_metric" in metrics_class.model_fields else None
     )
+    if chooses_primary_metric(metrics_class):
+        primary = None
     specs = [
         MetricSpecDoc(
             name=name,

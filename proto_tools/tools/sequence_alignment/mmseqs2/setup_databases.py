@@ -25,7 +25,7 @@ Usage::
 
 Prerequisites:
     The script auto-resolves ``mmseqs`` from the ``mmseqs2`` toolkit's
-    micromamba env at ``$PROTO_HOME/proto_tool_envs/mmseqs2_env/bin/mmseqs``,
+    micromamba env at ``<tool envs root>/mmseqs2_env/bin/mmseqs``,
     building the env on first run if needed (no PATH setup required by the
     caller). ``zstd`` (for ``.zst``-distributed datasets) is still expected on
     PATH where applicable.
@@ -153,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     # Provisioning reports progress through logging; show it on the terminal.
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    # Toolkit-bundled mmseqs is at $PROTO_HOME/proto_tool_envs/mmseqs2_env/bin/mmseqs; building the env on first run (matches tests/dummy_data/create_mini_mmseqs_db.py) so recipes find `mmseqs` via PATH without caller setup.
+    # Toolkit-bundled mmseqs is at <tool envs root>/mmseqs2_env/bin/mmseqs; building the env on first run (matches tests/dummy_data/create_mini_mmseqs_db.py) so recipes find `mmseqs` via PATH without caller setup.
     _ensure_mmseqs_on_path()
 
     targets = _resolve_targets(args)

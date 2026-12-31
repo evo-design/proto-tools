@@ -15,6 +15,7 @@ from proto_tools.tools import (
     run_borzoi_gradient,
 )
 from proto_tools.tools.sequence_scoring.borzoi.borzoi_prediction import BORZOI_CONTEXT, BORZOI_OUTPUT
+from tests._gpu_mocks import fake_gpus
 from tests.conftest import benchmark_twice, make_persistent_fixture
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
@@ -72,6 +73,7 @@ def test_borzoi_gradient_input_normalizes_a_single_candidate():
 # ── Dispatch contract ─────────────────────────────────────────────────────────
 
 
+@fake_gpus(1)
 def test_borzoi_gradient_dispatch_contract(monkeypatch):
     """The payload carries one item per candidate plus the shared objective and relaxation."""
     captured: dict[str, Any] = {}
@@ -140,15 +142,6 @@ def test_borzoi_gradient_dispatch_contract(monkeypatch):
     # A track can be a target or an off-target, so the tool declines to guess a direction
     with pytest.raises(ValueError, match="needs an explicit goal"):
         result.results[0].compose()
-
-
-def test_borzoi_gradient_rejects_flash_attention_on_cpu():
-    """The human model needs CUDA for FlashAttention; fail before dispatching."""
-    with pytest.raises(ValueError, match="Must run on GPU"):
-        run_borzoi_gradient(
-            BorzoiGradientInput(inputs=_candidate()),
-            BorzoiGradientConfig(species="human", device="cpu"),
-        )
 
 
 # ── Integration ───────────────────────────────────────────────────────────────

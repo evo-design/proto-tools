@@ -16,7 +16,6 @@ from proto_tools.tools.rna_splicing.pangolin import (
 )
 from proto_tools.tools.rna_splicing.pangolin.shared_data_models import PANGOLIN_FLANK
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_dna_sequences
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 
 _persistent_tool = make_persistent_fixture("pangolin")
 
@@ -64,8 +63,6 @@ def _run_score_variants_and_check(device: str) -> None:
     assert len(effect.gain_scores) == len(effect.loss_scores)
     assert len(effect.gain_scores) == 2 * 50 + 1
     assert isinstance(effect.increase_score, float)
-
-    assert_metrics_in_spec(result)
 
 
 # ── Validator coverage ─────────────────────────────────────────────────────────
@@ -198,13 +195,13 @@ def test_pangolin_score_variants_cpu() -> None:
 @pytest.mark.uses_gpu
 def test_pangolin_predict_gpu() -> None:
     """Test Pangolin prediction on GPU."""
-    _run_predict_and_check(device="cuda")
+    _run_predict_and_check(device="gpu")
 
 
 @pytest.mark.uses_gpu
 def test_pangolin_score_variants_gpu() -> None:
     """Test Pangolin variant scoring on GPU."""
-    _run_score_variants_and_check(device="cuda")
+    _run_score_variants_and_check(device="gpu")
 
 
 @pytest.mark.uses_env
@@ -413,4 +410,3 @@ def test_pangolin_score_variants_benchmark(request: pytest.FixtureRequest) -> No
         assert len(effect.gain_scores) == 2 * distance + 1
         assert len(effect.gain_scores) == len(effect.loss_scores)
         assert isinstance(effect.increase_score, float)
-    assert_metrics_in_spec(result)

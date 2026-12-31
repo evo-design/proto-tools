@@ -17,7 +17,7 @@ from pydantic import Field, ValidationError
 from proto_tools.cli import _summary_line
 from proto_tools.mcp import tools as impl
 from proto_tools.tools.tool_registry import ToolRegistry, tool
-from proto_tools.utils import BaseConfig, ConfigField, Outage, OutageError
+from proto_tools.utils import BaseConfig, ConfigField, GPUToolConfig, Outage, OutageError
 from proto_tools.utils.tool_io import BaseToolInput
 from tests.tool_infra_tests.test_export_functionality import MockToolOutputBase
 
@@ -33,8 +33,11 @@ class _OutageInput(BaseToolInput):
 class _OutageConfig(BaseConfig):
     """Config with one mode that an outage can target."""
 
-    device: str = ConfigField(default="cpu", title="Device", description="Device to run on")
     use_upstream: bool = ConfigField(default=False, title="Use Upstream", description="Reach the affected upstream")
+
+
+class _OutageGPUConfig(GPUToolConfig, _OutageConfig):
+    """The same config for the ``uses_gpu=True`` registration."""
 
 
 class _OutageOutput(MockToolOutputBase):
@@ -55,7 +58,7 @@ def _register(key: str, outage: Outage, calls: list[str], *, uses_gpu: bool = Fa
         label="Outage Probe",
         category="testing",
         input_class=_OutageInput,
-        config_class=_OutageConfig,
+        config_class=_OutageGPUConfig if uses_gpu else _OutageConfig,
         output_class=_OutageOutput,
         description="Stand-in tool for outage tests",
         uses_gpu=uses_gpu,
@@ -147,11 +150,11 @@ def test_outage_is_refused_before_remote_dispatch(monkeypatch):
     )
     try:
         with pytest.raises(OutageError):
-            ToolRegistry.get(key).function(_OutageInput(), _OutageConfig(device="modal"))
+            ToolRegistry.get(key).function(_OutageInput(), _OutageGPUConfig(device="modal"))
         assert dispatched == []
         # The same call past the outage does reach the endpoint, so the refusal above is the check's doing.
         monkeypatch.setenv("PROTO_IGNORE_OUTAGES", "1")
-        ToolRegistry.get(key).function(_OutageInput(), _OutageConfig(device="modal"))
+        ToolRegistry.get(key).function(_OutageInput(), _OutageGPUConfig(device="modal"))
         assert dispatched == [key]
     finally:
         ToolRegistry._registry.pop(key, None)
@@ -235,7 +238,7 @@ def test_mcp_surfaces_show_the_outage_before_a_run(degraded_tool):
 
 @pytest.mark.parametrize(
     ("scopes", "marker"),
-    [(None, ""), ([None], " (OFFLINE)"), (["include_msa"], " (DEGRADED: include_msa)"), (["a", None], " (OFFLINE)")],
+    [(None, ""), ([None], " (OFFLINE)"), (["include_pae"], " (DEGRADED: include_pae)"), (["a", None], " (OFFLINE)")],
 )
 def test_cli_summary_marks_outages(scopes, marker):
     """A whole-tool outage outranks scoped ones; scoped ones name the affected modes."""

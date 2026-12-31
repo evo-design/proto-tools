@@ -19,6 +19,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from proto_tools.utils.platforms import UnverifiedPlatformWarning
 from proto_tools.utils.tool_io import BaseToolInput, BaseToolOutput, MissingAssetError
 
 logger = logging.getLogger(__name__)
@@ -65,10 +66,10 @@ def is_fatal_dispatch_error(exc: BaseException) -> bool:
         bool: True when the failure should surface immediately, whatever the partial-failure
             setting says.
     """
-    # MissingAssetError is documented as always propagating, and the pytest skip hook depends on
-    # catching the real type to turn an unprovisioned asset into a skip. Absorbing it into a
-    # placeholder would break both.
-    if isinstance(exc, (ImportError, NotImplementedError, PermissionError, MissingAssetError)):
+    # The pytest skip hooks need MissingAssetError and a strict-mode UnverifiedPlatformWarning unwrapped
+    if isinstance(
+        exc, (ImportError, NotImplementedError, PermissionError, MissingAssetError, UnverifiedPlatformWarning)
+    ):
         return True
     from proto_tools.modal import ModalDispatchError
 

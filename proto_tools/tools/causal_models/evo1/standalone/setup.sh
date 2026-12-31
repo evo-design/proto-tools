@@ -1,6 +1,7 @@
 #!/bin/bash
 # Setup script for Evo1 standalone environment
 set -euo pipefail
+source standalone_helpers.sh
 
 echo "Setting up Evo1 standalone environment..."
 
@@ -10,7 +11,6 @@ uv cache clean flash-attn 2>/dev/null || true
 
 # ============================================================================
 # Install CUDA toolkit via micromamba (needed for flash-attn source builds)
-# Micromamba is provided via $MAMBA_BIN environment variable
 # ============================================================================
 # Determine CUDA toolkit version to install.
 # DETECTED_CUDA_VERSION is injected by compute_deps.py (e.g., "12" or "13").
@@ -24,90 +24,39 @@ else
     echo "Detected CUDA ${DETECTED_CUDA_MAJOR} — using CUDA toolkit ${CUDA_TOOLKIT_VERSION}"
 fi
 
-# Pin cuda-version so the solver cannot pull CUDA 13 sub-packages next to the 12.x toolkit.
-echo "Installing CUDA toolkit ${CUDA_TOOLKIT_VERSION} locally via micromamba..."
-if ! "$MAMBA_BIN" create -y -p "$VENV_PATH/cuda_env" -c nvidia -c conda-forge \
-    "cuda-version=${CUDA_TOOLKIT_VERSION}" \
-    "cuda-toolkit=${CUDA_TOOLKIT_VERSION}" \
-    "cuda-nvcc=${CUDA_TOOLKIT_VERSION}" \
-    "cuda-cudart-dev=${CUDA_TOOLKIT_VERSION}" \
-    "gcc=12.*" "gxx=12.*" "sysroot_linux-64=2.17"; then
-    echo "ERROR: evo1 setup: micromamba CUDA toolkit install failed (network/availability of CUDA ${CUDA_TOOLKIT_VERSION}/disk space)" >&2
-    exit 1
+# flash-attn wheels need the exact torch they were built for (2.7.1). On an index without 2.7 (cu130),
+# use its first torch.
+EVO1_TORCH_SPEC=$(proto_torch_spec "torch==2.7.1")
+FLASH_ATTN_VERSION="2.8.0.post2"
+# On cu130 flash-attn builds from source, which needs CUDA 13 and a release that builds with it.
+if [[ "${RECOMMENDED_TORCH_INDEX:-}" == */cu130 ]]; then
+    CUDA_TOOLKIT_VERSION="13.0"
+    FLASH_ATTN_VERSION="2.8.3.post2"
 fi
 
-export CUDA_HOME="$VENV_PATH/cuda_env"
-echo "Using local CUDA installation at: $CUDA_HOME"
-
-# ============================================================================
-# Create header symlinks and set compilation env vars
-# ============================================================================
-# Auto-detect CUDA target directory (e.g., x86_64-linux, aarch64-linux, sbsa-linux)
-CUDA_TARGET=$(ls "$CUDA_HOME/targets/" 2>/dev/null | head -1)
-if [ -z "$CUDA_TARGET" ]; then
-    echo "ERROR: evo1 setup: no CUDA target directory under $CUDA_HOME/targets/" >&2
-    exit 1
-fi
-echo "Detected CUDA target: $CUDA_TARGET"
-
-# Symlink all CUDA headers from targets/ into include/
-# PyTorch's cpp_extension only looks in CUDA_HOME/include for JIT compilation
-CUDA_TARGETS_DIR="$CUDA_HOME/targets/${CUDA_TARGET}/include"
-if [ -d "$CUDA_TARGETS_DIR" ]; then
-    for item in "$CUDA_TARGETS_DIR"/*; do
-        name=$(basename "$item")
-        if [ ! -e "$CUDA_HOME/include/$name" ]; then
-            ln -s "$item" "$CUDA_HOME/include/$name"
-        fi
-    done
-    echo "Symlinked CUDA headers from $CUDA_TARGETS_DIR"
-fi
-
-# Fix broken libcudart.so symlink (micromamba may install different version)
-if [ -L "$CUDA_HOME/lib/libcudart.so" ] && [ ! -e "$CUDA_HOME/lib/libcudart.so" ]; then
-    rm -f "$CUDA_HOME/lib/libcudart.so"
-    ACTUAL_CUDART=$(ls "$CUDA_HOME/lib"/libcudart.so.12* 2>/dev/null | head -1)
-    if [ -n "$ACTUAL_CUDART" ]; then
-        ln -s "$(basename "$ACTUAL_CUDART")" "$CUDA_HOME/lib/libcudart.so"
-        echo "Fixed libcudart.so symlink -> $(basename "$ACTUAL_CUDART")"
-    fi
-fi
-
-# Set compilation environment variables
-export PATH="$VENV_PATH/bin:$CUDA_HOME/bin:$PATH"
-CUDA_TARGETS_INCLUDE="$CUDA_HOME/targets/${CUDA_TARGET}/include"
-export CPATH="${CPATH:+$CPATH:}$CUDA_HOME/include:$CUDA_TARGETS_INCLUDE"
-export CXXFLAGS="${CXXFLAGS:-} -I$CUDA_HOME/include -I$CUDA_TARGETS_INCLUDE"
-export LDFLAGS="${LDFLAGS:-} -L$CUDA_HOME/lib"
-export LIBRARY_PATH="${LIBRARY_PATH:+$LIBRARY_PATH:}$CUDA_HOME/lib"
-export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$CUDA_HOME/lib"
-
-echo "NVCC: $(which nvcc) ($(nvcc --version | tail -1))"
-echo "CC: $(which gcc) ($(gcc --version | head -1))"
+# torch's wheels bring their own cudnn
+proto_install_cuda_toolkit "$CUDA_TOOLKIT_VERSION" --no-cudnn "cuda-nvcc=${CUDA_TOOLKIT_VERSION}" "gcc=12.*" "gxx=12.*" "sysroot_linux-64=2.17"
+proto_cuda_build_env
 
 # ============================================================================
 # Install Python packages
 # ============================================================================
 echo "Installing torch..."
-# Pin torch to 2.7.1: flash-attn pre-built wheels are ABI-sensitive and only
-# work with the exact torch version they were compiled against.
-uv pip install torch==2.7.1 --extra-index-url "${RECOMMENDED_TORCH_INDEX}" --refresh
+uv pip install "${EVO1_TORCH_SPEC}" --extra-index-url "${RECOMMENDED_TORCH_INDEX}" --refresh
 
-# flash-attn's setup.py imports psutil/packaging at build time but doesn't declare
-# them as build deps. We build flash-attn with --no-build-isolation (below), so the
-# build reads from this env — they must be installed here first.
-uv pip install psutil packaging
+# flash-attn's build (--no-build-isolation, below) imports psutil and packaging from this env without
+# declaring them. ninja makes a source build compile in parallel.
+uv pip install psutil packaging ninja
 
 echo "Installing dependencies from requirements.txt..."
-# Use --no-build-isolation-package for flash-attn to ensure it uses the installed torch
-# and doesn't download a different version during build
-uv pip install -r requirements.txt --extra-index-url "${RECOMMENDED_TORCH_INDEX}" --no-build-isolation-package flash-attn --refresh
+# Build flash-attn against the installed torch, and pin it, or evo-model pulls the newest.
+uv pip install -r requirements.txt "flash-attn==${FLASH_ATTN_VERSION}" --extra-index-url "${RECOMMENDED_TORCH_INDEX}" --no-build-isolation-package flash-attn --refresh
 
-# Validate flash-attn ABI compatibility — check the C++ extension actually loads
-if ! python -c "import flash_attn_2_cuda" 2>/dev/null; then
+# Check flash-attn's extension loads. It links torch's libraries, so import torch first.
+if ! python -c "import torch, flash_attn_2_cuda" 2>/dev/null; then
     echo "WARNING: flash-attn wheel has ABI mismatch (flash_attn_2_cuda import failed)"
     echo "Rebuilding from source... This can take 30+ minutes."
-    uv pip install --no-build-isolation --no-binary flash-attn --reinstall-package flash-attn flash-attn==2.8.0.post2
+    uv pip install --no-build-isolation --no-binary flash-attn --reinstall-package flash-attn "flash-attn==${FLASH_ATTN_VERSION}"
 fi
 
 echo "If installation fails, follow upstream setup guide:"

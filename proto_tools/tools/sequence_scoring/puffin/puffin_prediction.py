@@ -12,10 +12,9 @@ from pydantic import BaseModel, Field, field_validator
 from proto_tools.tools.sequence_scoring.shared_data_models import validate_dna_sequence
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
-    ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -134,19 +133,12 @@ class PuffinPredictionResult(BaseModel):
     )
 
 
-class PuffinPredictionConfig(BaseConfig):
+class PuffinPredictionConfig(GPUToolConfig):
     """Configuration for Puffin prediction.
 
     Attributes:
         device (str): Device used for inference.
     """
-
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
-    )
 
 
 class PuffinPredictionOutput(BaseToolOutput):

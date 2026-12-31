@@ -7,6 +7,11 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   workflow_dispatch:
 
+env:
+  # A repository variable, set only where versions are bumped at release rather than per change; unset, the
+  # versions.yaml hash check runs (see notes/versioning.md).
+  PROTO_TOOLS_SKIP_VERSION_HASH_CHECK: ${{ vars.SKIP_VERSION_HASH_CHECK }}
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -30,7 +35,10 @@ jobs:
         python-version: "3.12"
     - name: Install dependencies
       run: uv pip install --system ".[dev]"
-    - run: pytest --cpu-only --no-envs -q --override-ini="log_cli=false" --durations=20 --cov --cov-report=term-missing
+    # Coverage adds about a minute, so pull requests skip it and the push to main checks the threshold.
+    - run: >-
+        pytest --cpu-only --no-envs -q --override-ini="log_cli=false" --durations=20
+        ${{ github.event_name != 'pull_request' && '--cov --cov-report=term-missing' || '' }}
 
   test-python-310:
     if: >-
@@ -85,7 +93,7 @@ jobs:
       run: '"$RUNNER_TEMP/venv/bin/python" -I "$GITHUB_WORKSPACE/scripts/smoke_installed_package.py"'
 
   test-macos:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     name: Run Unit Tests (macOS)
     runs-on: macos-latest
     steps:

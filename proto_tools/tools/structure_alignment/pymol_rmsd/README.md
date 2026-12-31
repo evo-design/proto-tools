@@ -24,6 +24,8 @@ Open-Source PyMOL exposes two distinct alignment routines that this toolkit invo
 
 ## Tools
 
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+
 ### PyMOL RMSD Alignment (`pymol-rmsd-alignment`)
 
 Aligns two `Structure` inputs with Open-Source PyMOL and returns the post-alignment RMSD together with method-specific alignment statistics. The `method` configuration field selects between the CE-based `cealign` and the sequence-aware `align` routine. It also returns a `superposition` transform (rotation + translation) that superposes the mobile structure onto the target, so the two structures can be overlaid. Set the `include_superimposed_pdb` config option to also return a multi-model PDB of the overlay for download.
@@ -32,18 +34,13 @@ Aligns two `Structure` inputs with Open-Source PyMOL and returns the post-alignm
 
 This tool is appropriate for any analysis that needs a pairwise structural superposition of two proteins. Representative applications include scoring designed structures against a reference template, quantifying conformational drift across molecular dynamics snapshots, comparing predicted poses against experimental structures, and evaluating backbone or side-chain changes introduced by mutation.
 
-#### Usage Tips
+## Hardware Compatibility
 
-- **`method` selects the alignment routine and should match the expected sequence relationship between the two inputs.** The default `cealign` runs the Combinatorial Extension algorithm and is appropriate for proteins with low sequence similarity. `align` performs a sequence alignment followed by structural superposition and iterative outlier rejection, and is more appropriate when the two inputs share substantial sequence identity.
-- **`cealign` and `align` populate different metric fields.** A `cealign` call returns `rmsd` and `aligned_length` (the length of the CE alignment in CA atoms, equivalent to aligned residues since `cealign` operates only on CA atoms). An `align` call returns `rmsd` (after refinement), `aligned_atoms`, `alignment_cycles`, `alignment_score`, `pre_refinement_rmsd`, `pre_refinement_aligned_atoms`, and `aligned_residues`. Metric fields that do not apply to the selected method are returned as `None`.
-- **`target_selection` and `mobile_selection` accept arbitrary PyMOL selection strings.** The defaults select the full target and mobile objects. Pass a refined selection such as `"target and name CA"` or `"target and chain A"` to restrict the alignment to a specific residue subset, chain, or atom set. Selection syntax follows the standard PyMOL grammar documented on the [PyMOL Wiki](https://pymolwiki.org/index.php/Selection_Algebra).
-- **A failed alignment returns `failure_rmsd` rather than raising an exception.** When PyMOL cannot align the two structures (for example, when the structures are too dissimilar for CE to converge), the call returns the configured `failure_rmsd` value (default `999.0`) and attaches the underlying error message to the result metadata as `alignment_error`. This sentinel-value approach lets calling code distinguish a failed alignment from a near-zero RMSD between two essentially identical structures.
+<table>
+<tr><th align="left">Platform</th><th>Compatible</th><th align="left" width="100%">Notes</th></tr>
+<tr><td>Linux&nbsp;x86_64</td><td align="center">✓</td><td></td></tr>
+<tr><td>Linux&nbsp;aarch64</td><td align="center">✓</td><td></td></tr>
+<tr><td>macOS&nbsp;arm64</td><td align="center">–</td><td></td></tr>
+</table>
 
-## Toolkit Notes
-
-<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
-
-These apply to every PyMOL RMSD tool in this toolkit (`pymol-rmsd-alignment`).
-
-- **Outputs are returned as typed metric objects.** Each `PyMOLRMSDMetrics` result carries the post-alignment `rmsd` together with the method-specific metrics described under Usage Tips, and the output's `superposition` field carries the rotation/translation that overlays the mobile structure onto the target (`None` if PyMOL returned no object matrix). The headline `primary_metric` is `rmsd`, and results can be exported to JSON through the standard export method.
-- **Inputs accept a `Structure` object, a file path, or raw PDB or mmCIF content.** Each input is normalised to a `Structure` before scoring, and the corresponding PDB text is passed to PyMOL through a temporary file.
+– not yet tested on this platform. ✗ incompatible with this platform.

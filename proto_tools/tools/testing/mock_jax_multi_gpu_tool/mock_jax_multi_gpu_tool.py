@@ -13,10 +13,10 @@ from pydantic import Field
 
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -40,7 +40,7 @@ class MockJAXMultiGPUToolInput(BaseToolInput):
     )
 
 
-class MockJAXMultiGPUToolConfig(BaseConfig):
+class MockJAXMultiGPUToolConfig(GPUToolConfig):
     """Config for mock JAX multi-GPU tool.
 
     Attributes:
@@ -50,11 +50,15 @@ class MockJAXMultiGPUToolConfig(BaseConfig):
     """
 
     device: str = ConfigField(
-        default="cudax2",
+        default="gpux2",
         title="Device",
-        description="Device spec for 2 GPUs (cudax2, cuda:0,1)",
+        description="Device spec for 2 GPUs (gpux2, gpu:0,1)",
         include_in_key=False,
     )
+
+    def cpu_warning(self) -> str | None:
+        """Return None to suppress CPU warnings in tests."""
+        return None
 
     hidden_size: int = ConfigField(
         default=128,

@@ -179,7 +179,7 @@ class ParadeStabilityGradientConfig(RelaxationConfig, ParadeCheckpointConfig):
     )
     device: str = ConfigField(
         title="Device",
-        default="cuda",
+        default="gpu",
         description="Device to run the model on",
         include_in_key=False,
     )

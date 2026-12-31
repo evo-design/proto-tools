@@ -9,19 +9,13 @@ from typing import Any, ClassVar, Literal, cast
 from pydantic import ValidationError, field_validator
 from pydantic_core import InitErrorDetails, core_schema
 
-from proto_tools.utils import BaseConfig, BaseToolInput, ConfigField, InputField
+from proto_tools.utils import BaseToolInput, ConfigField, GPUToolConfig, InputField
 from proto_tools.utils.device import RemoteDevice
 from proto_tools.utils.sequence import return_invalid_nucleotide_chars
 from proto_tools.utils.tool_io import Metrics, MetricSpec
 
-# PARADE's queryable cell-line panel per UTR construct type -- the lines the upstream tutorial
-# predicts on. Each code identifies a human cell line (see ``PARADE_CELL_LINE_NAMES``); the codes
-# remain the canonical identifiers the model is conditioned on, while callers may select a line by
-# either its code or its name. These are a subset of the model's trained condition channels: the
-# vendored ``CELLTYPE_CODES_UTR3`` map also has ``c10`` (an extra, unnamed channel) which the
-# checkpoint conditions on but the upstream pipeline never queries, so it is intentionally omitted
-# from the queryable panel here. The model still conditions on all its trained channels via
-# broadcast one-hot inputs.
+# Queryable cell-line panel per UTR type (codes stay canonical; names resolve at input).
+# Intentionally omits unnamed trained channel c10, which upstream never queries.
 ParadeConstructType = Literal["utr5", "utr3"]
 ParadeCellType = Literal["c1", "c2", "c4", "c6", "c17", "c13"]
 PARADE_CELL_TYPES: dict[str, tuple[ParadeCellType, ...]] = {
@@ -29,10 +23,8 @@ PARADE_CELL_TYPES: dict[str, tuple[ParadeCellType, ...]] = {
     "utr3": ("c1", "c2", "c4", "c6", "c17", "c13"),
 }
 
-# Human-readable identities for the queryable panel codes. The upstream PARADE release and paper
-# refer to these conditions only by anonymized code; naming them lets callers select a cell line by
-# name (e.g. ``"HepG2"``) instead of the opaque code. Codes stay canonical -- a name is resolved to
-# its code at the input boundary and the model is always addressed by code. ``c13`` is 3'UTR-only.
+# Friendly names for PARADE's anonymized panel codes (resolved to canonical codes at validation;
+# c13 is 3'UTR-only).
 PARADE_CELL_LINE_NAMES: dict[ParadeCellType, str] = {
     "c1": "MDA-MB-231",
     "c2": "HepG2",
@@ -162,7 +154,7 @@ def require_https_checkpoint_url(value: str) -> str:
 def _looks_like_checkpoint_url(value: str) -> bool:
     """True if ``value`` is a download link — ``http(s)://…`` or a schemeless ``host.tld/path``.
 
-    A bare filename or local path (``model.ckpt``, ``sub/x.ckpt``, ``/oak/x.ckpt``, ``./x``) is not a
+    A bare filename or local path (``model.ckpt``, ``sub/x.ckpt``, ``/data/x.ckpt``, ``./x``) is not a
     link. A schemeless ``huggingface.co/user/model.ckpt`` is (and is normalized to ``https://`` on use).
     """
     if not value:
@@ -195,7 +187,7 @@ def local_checkpoint_on_remote(model_checkpoint: str, device: str) -> str | None
         return None
     return (
         f"model_checkpoint points to a local file not available on device='{device}'. Use the bundled "
-        "model 'parade' or an https link, or run locally with device='cuda' or device='cpu'."
+        "model 'parade' or an https link, or run locally with device='gpu' or device='cpu'."
     )
 
 
@@ -259,9 +251,8 @@ class _SafeCheckpointUrlConfigMixin:
                     if "model_checkpoint" in location:
                         line_error["input"] = "<redacted-checkpoint>"
                     elif not location:
-                        # Top-level error: input is the whole config (dict) or a bare scalar. A bare
-                        # string might be a credentialed URL, so redact it — under a NEUTRAL label,
-                        # since at this depth we can't tell it's a checkpoint_url (safety over clarity).
+                        # Top-level input may be a raw credentialed URL string; redact under a
+                        # neutral label since field context isn't available here.
                         if isinstance(error_input, (str, bytes, bytearray)):
                             line_error["input"] = "<redacted>"
                         else:
@@ -349,7 +340,7 @@ class ParadeSequenceInput(BaseToolInput):
         return len(self.sequences)
 
 
-class ParadeCheckpointConfig(_SafeCheckpointUrlConfigMixin, BaseConfig):
+class ParadeCheckpointConfig(_SafeCheckpointUrlConfigMixin, GPUToolConfig):
     """Shared checkpoint-provisioning fields for PARADE predictors.
 
     Attributes:
@@ -362,12 +353,6 @@ class ParadeCheckpointConfig(_SafeCheckpointUrlConfigMixin, BaseConfig):
         batch_size (int): Number of sequences to run per GPU batch.
     """
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run PARADE inference on.",
-        include_in_key=False,
-    )
     model_checkpoint: str = ConfigField(
         title="Model / Checkpoint",
         default="parade",

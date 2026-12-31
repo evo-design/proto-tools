@@ -3,11 +3,12 @@
 import logging
 import platform
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import Any, ClassVar, Literal, get_args
 
 import pytest
 from pydantic import ValidationError
 
+from proto_tools.backends import REFERENCE, BackendDevices
 from proto_tools.databases import DatasetRegistry, MMseqs2DatabaseEntry, dataset_slug, get_dataset_dir
 from proto_tools.databases.provision import is_provisioned
 from proto_tools.tools.sequence_alignment.mmseqs2 import (
@@ -25,6 +26,7 @@ from proto_tools.tools.sequence_alignment.mmseqs2.homology_search import (
 from proto_tools.tools.sequence_alignment.mmseqs2.remote_search import _parse_pair_a3m
 from proto_tools.utils import ConfigField
 from proto_tools.utils.tool_instance import ToolInstance
+from tests._gpu_mocks import fake_gpus
 from tests.conftest import make_persistent_fixture
 
 _persistent_tool = make_persistent_fixture("mmseqs2")
@@ -230,6 +232,28 @@ def test_local_cuda_device_is_honoured() -> None:
     assert cfg.gpus_per_instance == 1
 
 
+@pytest.mark.skipif(platform.system() != "Linux", reason="GPU validation is Linux-only")
+@fake_gpus(1)
+def test_local_gpu_device_selects_gpu_search() -> None:
+    """A generic gpu device selects MMseqs2-GPU once a call resolves it to cuda."""
+    cfg = Mmseqs2HomologySearchConfig(search_mode="local", device="gpu")
+    resolved = cfg.resolve_execution(cfg.device, cpu_fallback=False).device
+    assert cfg.model_copy(update={"device": resolved}).uses_gpu_search is True
+
+
+class _CpuOnlySearchConfig(Mmseqs2HomologySearchConfig):
+    """MMseqs2's search with a cpu-only reference backend."""
+
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu"}}
+
+
+def test_remote_mode_ignores_the_device() -> None:
+    """Remote search ignores the device: a kind no backend runs on constructs; local refuses."""
+    _CpuOnlySearchConfig(search_mode="remote", device="mps")
+    with pytest.raises(ValidationError, match="not mps"):
+        _CpuOnlySearchConfig(search_mode="local", device="mps")
+
+
 def test_gpus_per_instance_zero_when_cpu() -> None:
     """A local CPU-mode config reports zero GPU usage."""
     cfg = Mmseqs2HomologySearchConfig(search_mode="local", device="cpu")
@@ -430,7 +454,7 @@ def test_e2e_search_against_provisioned_protein_dataset(dataset_name: str) -> No
 
     inp = Mmseqs2HomologySearchInput(queries=[(UBIQUITIN, "ubiquitin")])
     cfg = Mmseqs2HomologySearchConfig(
-        search_mode="local", dataset=dataset_name, device="cuda", timeout=_E2E_SEARCH_TIMEOUT_S
+        search_mode="local", dataset=dataset_name, device="gpu", timeout=_E2E_SEARCH_TIMEOUT_S
     )
     result = run_mmseqs2_homology_search(inp, cfg)
 
@@ -475,10 +499,10 @@ def test_local_metagenomic_search_deepens_msa() -> None:
     MSA must be at least as deep — and for this query, strictly deeper. This is the
     end-to-end check that the local ``--db3`` / ``--use-env 1`` wiring actually runs.
 
-    Marked ``extensive`` (run with ``--ext``): a full UniRef30 + ~650 GB envdb search
+    Marked ``extensive`` (run with ``--with-ext``): a full UniRef30 + ~650 GB envdb search
     takes many minutes. Requires both DBs provisioned with GPU indexes — point
     ``PROTO_DATABASES_DIR`` at wherever they live (e.g. scratch) — and enough RAM to
-    hold the sequence DBs; below that the search mmaps and ``--ext`` alone is not a
+    hold the sequence DBs; below that the search mmaps and ``--with-ext`` alone is not a
     strong enough gate for the hours that follow.
     """
     if reason := _low_memory_skip_reason("uniref30-2302", "colabfold-envdb-202108"):
@@ -486,7 +510,7 @@ def test_local_metagenomic_search_deepens_msa() -> None:
 
     inp = Mmseqs2HomologySearchInput(queries=[(UBIQUITIN, "ubiquitin")])
     # Generous timeout: UniRef30 + 650 GB envdb is I/O-bound even when it fits in RAM.
-    base = {"search_mode": "local", "device": "cuda", "timeout": 21600}
+    base = {"search_mode": "local", "device": "gpu", "timeout": 21600}
 
     uniref_only = run_mmseqs2_homology_search(inp, Mmseqs2HomologySearchConfig(**base, use_metagenomic_db=False))
     with_env = run_mmseqs2_homology_search(inp, Mmseqs2HomologySearchConfig(**base, use_metagenomic_db=True))
@@ -1055,3 +1079,10 @@ def test_remote_search_live_homooligomer_broadcasts_paired_msa() -> None:
     # Paired output is row-aligned: all per-chain MSAs share the same depth.
     depths = {m.num_sequences for m in grp.paired_msas}
     assert len(depths) == 1 and depths.pop() > 1
+
+
+@fake_gpus(0, nvidia_smi=False)
+def test_remote_mode_resolves_an_explicit_gpu_without_a_gpu() -> None:
+    """Remote search ignores the device, so an explicit gpu resolves on a machine without one."""
+    config = Mmseqs2HomologySearchConfig(search_mode="remote", device="gpu")
+    assert config.resolve_execution("gpu", cpu_fallback=False).device == "cpu"

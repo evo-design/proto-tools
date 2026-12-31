@@ -26,10 +26,19 @@ Tools with PyTorch/JAX dependencies use **centralized hardware detection** (`uti
 | `DETECTED_DRIVER_VERSION` | `"570"` | NVIDIA driver major version |
 | `DETECTED_CUDA_VERSION` | `"12"` | CUDA toolkit major version |
 | `RECOMMENDED_TORCH_SPEC` | `"torch>=2.8,<3"` | PyTorch version constraint for detected driver |
+| `RECOMMENDED_TORCH_INDEX` | `"https://download.pytorch.org/whl/cu128"` | PyTorch wheel index for detected driver and CPU architecture |
 | `RECOMMENDED_JAX_SPEC` | `"jax[cuda12]>=0.4.20,<1"` | JAX version constraint with CUDA plugin |
 | `RECOMMENDED_JAX_VARIANT` | `"cuda12"` | JAX CUDA variant (cuda12, cuda13) |
+| `RECOMMENDED_TORCH_FLOOR` | `"2.9.1"` | Minimum torch version available on an index that omits older releases (currently cu130) |
+| `FLASH_ATTN_CUDA_ARCHS` | `"120"` | `linux-aarch64` only: restricts `flash-attn` source builds to the detected GPU architecture |
+
+Because `flash-attn` does not publish prebuilt wheels on platforms like `linux-aarch64`, setup builds it from source there. By default its build ignores `TORCH_CUDA_ARCH_LIST` and compiles kernels for four architectures; setting `FLASH_ATTN_CUDA_ARCHS` to the detected GPU family avoids the extra compile time. Listing `FLASH_ATTN_CUDA_ARCHS` under `[passthrough]` in `env_vars.txt` lets a caller override the detected value.
 
 Every tool env is created with `pip` and `uv` (pinned by `UV_VERSION` in `proto_tools/utils/tool_instance.py`, or by the tool's optional `uv_version.txt`, as described in [uv Version Override](#uv-version-override)), so `setup.sh` calls `uv pip install` directly and never installs uv itself.
+
+The PyTorch wheel index depends on both CPU architecture and driver version. On `linux-aarch64`, for example, `cu128`/`cu129` wheels cannot JIT-compile kernels for newer GPU architectures, so `compute_deps.py` consults a per-architecture table first and selects `cu130` (PyTorch 2.9+) on `linux-aarch64` with driver 580+. `proto_install_cuda_toolkit` matches the CUDA toolkit major version to the selected torch build so CUDA extensions compile with a matching `nvcc`.
+
+Triton compiles kernels with the `ptxas` bundled in its wheel, which rejects newer GPU architectures if it lags behind the toolkit. `proto_use_cuda_env_ptxas` points Triton at the env's own `ptxas` via `TRITON_PTXAS_PATH` (respecting any caller-set value), and `proto_install_cuda_toolkit` calls it automatically for CUDA 13 + `cu130` builds. Envs that install their own CUDA toolkit can call it directly.
 
 ### Standard PyTorch Setup Pattern
 
@@ -97,10 +106,15 @@ Some tools have hard version pins for ABI compatibility with pre-built wheels (f
 - `evo2`: `torch==2.11.0+cu129` (vLLM 0.26.0 CUDA 12.9 wheel compatibility)
 - `borzoi`: `torch==2.7.1` (flash-attn wheel compatibility)
 
+Wrap hard pins in `$(proto_torch_spec "torch==2.7.1")`. It leaves the pin unchanged unless
+`RECOMMENDED_TORCH_FLOOR` is set and newer than the pin (in which case it bumps to `torch==<floor>`).
+Only exact `==X.Y.Z` and `==X.Y.*` pins are adjusted; ranges pass through unchanged.
+
 PyTorch prunes old wheels from `download.pytorch.org/whl/<variant>`, so a pinned torch can stop
 resolving even when this repository has not changed. uv's default `first-index` strategy will not fall back to PyPI.
 Affected pins pass `--index-strategy unsafe-best-match` on the install line.
-`tests/tool_infra_tests/test_torch_index_pruning.py` dry-runs every pin against each variant daily.
+`tests/tool_infra_tests/test_torch_index_pruning.py` dry-runs every pin against each variant when run with
+`--with-network`, which the Integration Tests workflow does.
 
 ### Dependency Caps
 
@@ -121,6 +135,20 @@ or using the environment on another machine does not rebuild it.
 `$MAMBA_BIN install` lines are not constrained.
 
 A break in a single tool is capped in that tool's `setup.sh` instead, as Mol-1 does with `triton<3.9`. Add such constraints to `UV_CONSTRAINT`: a `--constraint` flag replaces it, which drops the caps.
+
+### Overriding a Package's Own Pins
+
+Because `uv` strictly enforces package metadata, an overly tight upper bound on `torch` or a
+platform-missing transitive dependency can block installation. Use `proto_uv_override_file` to
+override package constraints (or drop a dependency with a never-matching marker):
+
+```bash
+uv pip install -r requirements.txt --override "$(proto_uv_override_file torch 'tensorflow-cpu; sys_platform == "never"')"
+```
+
+It writes one requirement per argument into the env and prints the file path. `--override` composes
+with `UV_CONSTRAINT` (so global caps still apply and conflicting overrides fail), and ejected
+setups (`PROTO_<TOOLKIT>_STANDALONE_DIR`) source the same helper.
 
 ### Compatibility Matrices
 
@@ -203,7 +231,9 @@ When `ToolInstance._create_env()` runs `standalone/setup.sh` to build a tool's v
 
 Regardless of either flag, the combined output is always written to `<env_path>/setup.log` during setup, so you can inspect it after the fact from any env that still has its files on disk.
 
-A working env whose setup files changed (or that was built without a GPU and now sees one) is moved to `<env_path>.previous` while it rebuilds. If the rebuild fails, the working env is restored and the failure is recorded in it: the failed build's log is kept as `<env_path>/failed_setup.log`, and STATUS.txt gains `Last failed rebuild`, `Last failed setup hash`, `Last failed error` and `Last failed log` lines. The next session that rebuilds with the same setup files warns that they previously failed. A successful rebuild starts from a fresh env, so both are dropped.
+Setup records the build driver and installed PyTorch/JAX CUDA builds in `STATUS.txt` (`Driver: 580`, `Torch CUDA build: cu130`, `JAX CUDA build: cuda13`). If an env on shared storage is later opened on a host whose driver is too old for the installed CUDA build, proto-tools warns and rebuilds it (skipping the check when no GPU is present, the driver is unreadable, or the record predates this format), producing an env that works on both the older and newer nodes.
+
+The setup hash covers every file next to `setup.sh` (by name and content), excluding Python sources, `platforms.yaml`, dotfiles, and subdirectories, so auxiliary files read by `setup.sh` (pinned releases, constraints) must live beside it. When setup files change—or the env was built without a GPU / for a newer driver—the existing env is moved to `<env_path>.previous` during rebuild. If the rebuild fails, the working env is restored, the failed log is saved to `<env_path>/failed_setup.log`, and `STATUS.txt` records `Last failed rebuild`, `Last failed setup hash`, `Last failed error`, and `Last failed log` so subsequent attempts warn. A successful rebuild starts clean and clears those records.
 
 Both variables default to off, so setup output stays quiet unless a caller opts in. See `tests/tool_infra_tests/test_tool_instance.py::test_run_setup_script_*` for the behavior contract.
 
@@ -211,8 +241,8 @@ Both variables default to off, so setup output stays quiet unless a caller opts 
 
 When a tool's packaged `standalone/` setup does not work on your machine (a cluster needs a different CUDA wheel, a pinned version has to change, an install step needs patching) you can override the whole env definition without editing the installed package. This works identically whether proto-tools was installed editable (`pip install -e`) or as a regular wheel, since the override points at a directory you control rather than at the package. Use the following command and environment variable together.
 
-- `proto-tools eject-standalone <toolkit> [--dir DIR]` copies the tool's packaged env-def directory (resolving shared envs) into `DIR/<toolkit>/` (default `./proto_standalone/<toolkit>/`), giving you an editable copy of every file the env is built from (`setup.sh`, `python_version.txt`, `requirements.txt`, `env_vars.txt`, `binary_config.py`, ...). It always copies the packaged baseline, ignoring any active override.
-- `PROTO_<TOOLKIT>_STANDALONE_DIR=<path>` makes `ToolInstance._resolve_env_def` use `<path>` as the env-def dir instead of the packaged one. `<TOOLKIT>` is the toolkit's **folder name** uppercased (e.g. `esm2` → `PROTO_ESM2_STANDALONE_DIR`), not a tool registration key like `esm2-embed`. `eject-standalone` accepts either form and prints the exact variable to export. The override builds under an isolated env name (`<toolkit>__override_<hash>_env`), so it never overwrites the packaged environment and two projects pointing at different override dirs get separate envs on disk. Editing the override's files triggers the usual setup-hash rebuild. An out-of-tree toolkit's env is likewise namespaced, as `<toolkit>__ext_<hash>_env` (see `external-toolkits.md`).
+- `proto-tools eject-standalone <toolkit> [--dir DIR] [--backend BACKEND]` copies the tool's packaged env-def directory (resolving shared envs) into `DIR/<toolkit>/` (default `./proto_standalone/<toolkit>/`), or a backend folder's into `DIR/<toolkit>__<backend>/`, giving you an editable copy of every file the env is built from (`setup.sh`, `python_version.txt`, `requirements.txt`, `env_vars.txt`, `binary_config.py`, ...). It always copies the packaged baseline, ignoring any active override.
+- `PROTO_<TOOLKIT>_STANDALONE_DIR=<path>` makes `ToolInstance._resolve_env_def` use `<path>` as the env-def dir instead of the packaged one. `<TOOLKIT>` is the toolkit's **folder name** uppercased (e.g. `esm2` → `PROTO_ESM2_STANDALONE_DIR`), not a tool registration key like `esm2-embed`. `eject-standalone` accepts either form and prints the exact variable to export. The override builds under an isolated env name (`<toolkit>__override_<hash>_env`), so it never overwrites the packaged environment and two projects pointing at different override dirs get separate envs on disk. Editing the override's files triggers the usual setup-hash rebuild. A backend folder `standalone_<backend>/` takes `PROTO_<TOOLKIT>__<BACKEND>_STANDALONE_DIR` and builds as `<toolkit>__<backend>__override_<hash>_env`. An out-of-tree toolkit's env is likewise namespaced, as `<toolkit>__ext_<hash>_env` (see `external-toolkits.md`).
 
 **What the override changes.** The override changes *how the environment is built* (which wheels, which CUDA build, which install steps), never what the tool computes. `run.py`, `inference.py`, and the modules they import are not ejected and are always loaded from the installed package, so a tool's results stay attributable to the version of proto-tools that produced them. `binary_config.py` is the one Python file that is ejected, because it configures the binary install rather than the computation. If an override directory left over from an older release still contains `run.py` or `inference.py`, proto-tools logs a warning that the file is ignored.
 
@@ -231,7 +261,15 @@ This works whether proto-tools is run from a clone or pip-installed, editable or
 
 ## Conda Environment Registration
 
-Proto-tools writes `register_envs: false` to `PROTO_HOME/.micromamba/condarc` so micromamba-managed tool environments do not appear in the user's global `conda env list`. During micromamba setup, `ToolInstance` also removes existing registry entries under the current `PROTO_HOME/proto_tool_envs/` and `PROTO_HOME/.foundation_env/` roots from `~/.conda/environments.txt`. Unrelated conda environments are left untouched.
+micromamba records every environment it creates in `~/.conda/environments.txt`, and offers no way to opt out: `register_envs` is a conda setting micromamba does not implement, and there is no flag or variable for it. So proto-tools removes each environment it creates from that registry immediately afterwards, and removes anything nested inside it once `setup.sh` has run, since a `setup.sh` that builds environments of its own with `MAMBA_BIN` registers those too.
+
+Only the environment a build just created is removed. Registrations proto-tools did not write in that build are left alone, its own from earlier builds included, so an entry that is already in the file stays there. The registry is a convenience listing, and an environment missing from it still works, so nothing is gained by reaching further.
+
+An environment a `setup.sh` builds outside the environment it is setting up, such as one in a scratch directory it makes itself, is not removed, so build nested environments under `VENV_PATH`. A nested environment also stays registered for as long as `setup.sh` runs, since the removal happens when it finishes; a build killed partway leaves that entry behind. The removal rewrites the file whole, so an entry another program appends between the read and the rewrite is lost, which can drop an environment registered at that moment from `conda env list`. The environment itself is unaffected, and conda and micromamba take no lock on this file either.
+
+On macOS the same `condarc` also sets `always_copy: true` so micromamba copies rather than hardlinks packages into each env. Without this, the macOS dynamic loader can resolve a hardlinked binary back to the package cache where `@loader_path` libraries don't exist, causing intermittent `Library not loaded` crashes.
+
+`setup.sh` gets `MAMBA_ROOT_PREFIX=PROTO_HOME/.micromamba` beside `MAMBA_BIN`, so its own `$MAMBA_BIN create` calls (a CUDA toolkit, a `--platform` prefix) use the same root as the env itself. Their packages come from the one package cache beside the envs, hardlinked rather than copied (except on macOS), and the archive cleanup after a build covers them. Without it they fall back to the user's default micromamba root, which may sit on another filesystem. Do not set `MAMBA_ROOT_PREFIX` in `setup.sh`.
 
 ## Architecture and `--platform` Forcing
 
@@ -246,14 +284,14 @@ When a package genuinely has no build for the host arch, give it a separate inte
 Each tool's `standalone/env_vars.txt` supports three sections:
 - `[passthrough]`: Variable names copied from the parent environment (e.g., `HF_TOKEN`)
 - `[set]`: Literal `KEY=VALUE` assignments, with `${VENV_PATH}` interpolation
-- `[no_passthrough]`: Variable names whose parent value is **blocked** from leaking into the subprocess. For `LD_LIBRARY_PATH` this also skips the `$CONDA_PREFIX/lib` append, though the host directory containing `libcuda.so.1` is still added so GPU init works, and `[set]` entries still apply. Use this for tools whose pip-bundled libs (e.g. JAX's RPATH'd CUDA wheels) get ABI-shadowed by the parent's libs.
+- `[no_passthrough]`: Variable names whose parent value is **blocked** from leaking into the subprocess. For `LD_LIBRARY_PATH` this also skips the `$CONDA_PREFIX/lib` append, though the host directory containing `libcuda.so.1` is still added so GPU init works, and `[set]` entries still apply. Use this for tools whose pip-bundled libs (e.g. JAX's RPATH'd CUDA wheels) get ABI-shadowed by the parent's libs. It applies to the worker only. `setup.sh` runs with the same environment a toolkit that lists nothing here already gets, parent `LD_LIBRARY_PATH` and `$CONDA_PREFIX/lib` included, since host tools such as a cluster's module-loaded `git` may need them to build.
 
-**Always passed through** (`_BASE_PASSTHROUGH` in `persistent_worker.py`): identity, locale, temp dirs, Hugging Face and proto paths, package caches, network proxies, and TLS trust (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, `PIP_CERT`). Everything else is blocked unless a tool lists it under `[passthrough]`. If HTTPS fetches in `setup.sh` fail certificate verification, for example `git` reporting `error setting certificate file: /etc/pki/tls/certs/ca-bundle.crt` inside a container whose CA bundle lives elsewhere than where the host's `git` was built to look, export the matching variable before running, e.g. `GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt`.
+**Always passed through** (`_BASE_PASSTHROUGH` in `persistent_worker.py`): identity, locale, temp dirs, Hugging Face and proto paths, `PROTO_HIDDEN_ACCELERATORS`, the PyTorch MPS settings (`PYTORCH_ENABLE_MPS_FALLBACK`, `PYTORCH_MPS_HIGH_WATERMARK_RATIO`), package caches, network proxies, and TLS trust (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, `PIP_CERT`). Everything else is blocked unless a tool lists it under `[passthrough]`. If HTTPS fetches in `setup.sh` fail certificate verification, for example `git` reporting `error setting certificate file: /etc/pki/tls/certs/ca-bundle.crt` inside a container whose CA bundle lives elsewhere than where the host's `git` was built to look, export the matching variable before running, e.g. `GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt`.
 
 **Auto-set environment variables** (always injected by `_build_subprocess_env()`):
 - `CONDA_PREFIX`: set to the **tool env path** (not the parent conda env) so uv/pip install into the correct environment
 - `VIRTUAL_ENV`: set to the **tool env path** for uv >=0.10 compatibility
-- `PATH`: `tool_env/bin` > `cuda/bin` (GPU) > parent PATH entries > system dirs > `foundation_env/bin` (when the foundation env is in use)
+- `PATH`: `tool_env/bin` > `cuda/bin` (cuda workers) > parent PATH entries > system dirs > `foundation_env/bin` (when the foundation env is in use)
 - `JAX_COMPILATION_CACHE_DIR`: a per-toolkit directory beside the model weights, so JAX tools reuse compiled programs across processes (see [storage.md](storage.md#jax-compilation-cache)). A tool opts out with an empty `JAX_COMPILATION_CACHE_DIR=` under `[set]`
 - `LD_LIBRARY_PATH`: tool-specific `[set]` paths > parent `LD_LIBRARY_PATH` entries > `$CONDA_PREFIX/lib` (the latter two are skipped when `LD_LIBRARY_PATH` is in `[no_passthrough]`, in which case just the host's `libcuda.so.1` dir is appended)
 
@@ -280,8 +318,9 @@ Tools that JIT-compile CUDA C++ extensions install a compatible GCC from conda-f
 **Why sysroot 2.17 for GCC 12 tools:** conda-forge GCC packages pull in the latest sysroot by default, but sysroot 2.34+ adds `_Float32`/`_Float16` typedefs in `<stdlib.h>` that nvcc 12.1's EDG parser rejects, so pinning to glibc 2.17 avoids this.
 
 **Pattern:**
-1. Add `gcc`/`gxx` (+ `sysroot_linux-64` if needed) to the micromamba create command
-2. For runtime JIT tools (protenix), also set `CC`/`CXX` in `sitecustomize.py`
+1. Pass `cuda-nvcc` (pinned to the toolkit version: `cuda-version` alone does not hold it) and `gcc`/`gxx` (+ `sysroot_linux-64` if needed) as extra packages to `proto_install_cuda_toolkit`, with the toolkit version pinned
+2. Call `proto_cuda_build_env`. It exports `CUDA_HOME` and `CUDA_TARGETS_INCLUDE`, links the `targets/<arch>/include` headers into `$CUDA_HOME/include` (the only place torch's `cpp_extension` looks), repairs a dangling `libcudart.so`, and puts the env's `nvcc`, headers and libraries on the build paths
+3. If the tool also compiles CUDA code at runtime, set `CC`/`CXX` to the env's compilers in `sitecustomize.py`. Otherwise the runtime build uses the system gcc, which nvcc may reject
 
 ## Cache Management for ABI-Sensitive Packages
 
@@ -371,6 +410,49 @@ default: 0.11.33
 
 It uses the same keyed format and platform lookup as `python_version.txt`; values must be `major.minor.patch`. The file's content and resolved version are part of the setup hash, so adding or editing it rebuilds that tool's env. Bumping `UV_VERSION` itself rebuilds nothing: uv runs only while an env is built, so a finished env does not depend on it. Parser unit tests live in `tests/tool_infra_tests/test_uv_version_files.py`.
 
+## Verified platforms
+
+Each backend folder (`standalone/` for `reference`, or `standalone_<backend>/`) can include an optional `platforms.yaml` listing the platforms (`linux-x86_64`, `linux-aarch64`, `darwin-arm64`) where that toolkit and backend are verified. An omitted file defaults to `linux-x86_64` only. Toolkits using a shared env keep their own `platforms.yaml` next to `shared_env.txt` (shared env directories never contain one), because two models sharing an env may not support the same platforms. Ejected override directories supersede the packaged file. Mock toolkits under `tools/testing/` list all three platforms.
+
+```yaml
+linux-x86_64:
+linux-aarch64:
+  build_note: Compiles flash-attn from source. Creating the environment may take longer on this platform.
+darwin-arm64:
+  incompatible: Needs vmatch, which is closed source and only distributed for Linux x86_64.
+```
+
+- **Verified:** maps to empty, or to a `build_note` logged as a warning whenever the env starts building on that platform. Keep build notes user-facing and general—name what is compiled, end with `Creating the environment may take longer on this platform.`, and omit timings or host names.
+- **Incompatible:** maps to an `incompatible` reason for genuine platform limitations that cannot be fixed in setup (fix build bugs instead of marking them incompatible). Incompatible platforms count as unverified.
+
+On an incompatible platform, `ToolInstance` emits `UnverifiedPlatformWarning` once per `(toolkit, backend folder)` per process before building or launching (captured in logs and `output.warnings`); on other unverified platforms it logs the same message at `INFO` and still proceeds. Setting `PROTO_STRICT_PLATFORMS=1` raises `UnverifiedPlatformWarning` before building regardless of `PROTO_CAPTURE_ERRORS` (checked only by `ToolInstance`, never inside workers).
+
+During automatic backend resolution, verified backends are tried ahead of unverified ones (`toolkit_platforms_dir` in `proto_tools/utils/platforms.py`); tools without standalone envs are verified everywhere. To verify a new platform, run tests with `--try-unverified-platforms` (see `notes/testing.md`), update `platforms.yaml`, and regenerate toolkit READMEs with `scripts/generate_hardware_tables.py` (enforced by `test_platforms_files.py` and `test_hardware_tables.py`).
+
+## Backend Folders
+
+Backends run from `standalone/` (`reference`) or `standalone_<backend>/` (when a backend needs its own worker or env; otherwise it shares `standalone/`). Every backend folder follows the same layout:
+
+- A worker script (`inference.py` or `run.py`).
+- An optional `platforms.yaml`.
+- Either standalone env files (`setup.sh`, `python_version.txt`, and optional `requirements.txt`, `uv_version.txt`, `env_vars.txt`, `binary_config.py`) or a `shared_env.txt` naming a [shared env](#shared-environments)—never both.
+
+```
+mock_mps_tool/
+├── standalone/                 # reference: torch env, mock_mps_tool_env
+│   ├── inference.py
+│   ├── setup.sh
+│   ├── python_version.txt
+│   └── platforms.yaml
+└── standalone_mock_metal/      # mock_metal: its own small env, mock_mps_tool__mock_metal_env
+    ├── inference.py
+    ├── setup.sh
+    ├── python_version.txt
+    └── platforms.yaml
+```
+
+Envs are named `<toolkit>_env` (`standalone/`) or `<toolkit>__<backend>_env` (`standalone_<backend>/`); shared envs keep their shared name. Override a backend folder with `PROTO_<TOOLKIT>__<BACKEND>_STANDALONE_DIR` (producing `<toolkit>__<backend>__override_<hash>_env`). `test_backend_folders.py` rejects `standalone_<name>/` folders that don't match a registered backend, and toolkit source hashes cover all backend folders (see `notes/versioning.md`).
+
 ## Shared Environments
 
 Multiple tools may rely on the same dependencies. For example, ESM3 and ESM C, which both come from `Biohub/esm`, can share a single micromamba environment on disk, which avoids duplicating environments when adding a sibling model.
@@ -396,7 +478,7 @@ proto_tools/
                 └── inference.py     # ESM C-specific dispatch
 ```
 
-**How it resolves:** When a tool's `standalone/` contains a `shared_env.txt` marker, `ToolInstance._resolve_env_def()` reads the marker, looks up `proto_tools/shared_envs/<name>/`, and uses that directory's `setup.sh` / `requirements.txt` / `python_version.txt` / `env_vars.txt` for env construction. The on-disk env path becomes `PROTO_HOME/proto_tool_envs/<name>_env/` so all tools opting into the same shared env collide on the same physical directory and skip redundant setup.
+**How it resolves:** When a backend folder (`standalone/` or `standalone_<backend>/`) contains a `shared_env.txt` marker, `ToolInstance._resolve_env_def()` reads the marker, looks up `proto_tools/shared_envs/<name>/`, and uses that directory's `setup.sh` / `requirements.txt` / `python_version.txt` / `env_vars.txt` for env construction. The on-disk env path becomes `<tool envs root>/<name>_env/` so all tools opting into the same shared env collide on the same physical directory and skip redundant setup.
 
 **`inference.py` always lives per-tool.** Only env-construction inputs are shared, and each tool ships its own dispatch logic.
 
@@ -408,7 +490,9 @@ proto_tools/
 
 **Concurrency:** Before checking or rebuilding an environment, `ToolInstance`
 takes a lock file beside it (`.<env dir name>.build.lock`), shared by every tool
-that uses the environment and every process using the same `PROTO_HOME`.
+that uses the environment and every process resolving the same tool envs root
+(`PROTO_HOME/proto_tool_envs/`, or `PROTO_TOOL_ENVS` where set). Processes with
+different envs roots share no environments and so take different locks.
 If another process holds the lock, the waiting process logs a message. After
 acquiring the lock, it checks the environment again and reuses the finished build.
 
@@ -421,7 +505,7 @@ acquiring the lock, it checks the environment again and reuses the finished buil
 
 **Out-of-tree toolkits:** a toolkit defined by a downstream package can also name a shared env in its package's `shared_envs/` directory (next to its `tools/`), built as `<name>__ext_<hash>_env`, or borrow a packaged toolkit's env with `toolkit:<name>` in `shared_env.txt`. Packaged toolkits share only through `shared_envs/`. See `external-toolkits.md`.
 
-**Migration note:** When a tool adopts a shared env (e.g. `esm3` migrated to `biohub_esm`), its on-disk env directory changes from `<toolkit>_env/` to `<shared_name>_env/`. The old directory is orphaned but harmless, and users can manually delete `PROTO_HOME/proto_tool_envs/<old_name>_env/` to reclaim disk.
+**Migration note:** When a tool adopts a shared env (e.g. `esm3` migrated to `biohub_esm`), its on-disk env directory changes from `<toolkit>_env/` to `<shared_name>_env/`. The old directory is orphaned but harmless, and users can manually delete `<tool envs root>/<old_name>_env/` to reclaim disk.
 
 ## Binary Installation
 
@@ -442,6 +526,14 @@ The downloader streams chunks with a per-read socket timeout, validates the fina
 
 Tools distributed as C/C++ source compile during `setup.sh`, so no `binary_config.py` or `requirements.txt` is needed. The script just checks for the compiler (`g++`), clones the source, compiles into the venv's `bin/`, and cleans up. Use `BUILD_DIR` (not `TMPDIR`) for the temporary clone directory. See TMalign/USalign (`tools/structure_alignment/`) as canonical examples.
 
+Some upstream repos ship prebuilt `x86_64`-only helper binaries. Two setup helpers replace the common
+ones on other architectures using isolated prefixes (leaving the env's main solve and PyRosetta's
+`zlib 1.2.13` pin intact): `proto_install_mkdssp <link>` symlinks conda-forge's DSSP 4.6.0 `mkdssp`,
+and `proto_build_dalphaball <dest>` compiles DAlphaBall (Rosetta's BUNS SASA helper) with a
+`DT_RPATH` pointing at its `gfortran`/`gmp` prefix. Binder-design toolkits (`bindcraft`, `germinal`,
+`freebindcraft`) call them on `linux-aarch64` so setup fails cleanly instead of shipping an unusable
+`x86_64` binary.
+
 ## Standalone Helpers for CLI Subprocess Device Routing
 
 For tools that spawn CLI subprocesses (Boltz2, RFDiffusion3, Protenix, AlphaFold3), `get_subprocess_device_env()` ensures correct device routing when the parent process has `CUDA_VISIBLE_DEVICES` set.
@@ -453,7 +545,7 @@ For tools that spawn CLI subprocesses (Boltz2, RFDiffusion3, Protenix, AlphaFold
 ```python
 from standalone_helpers import get_subprocess_device_env
 
-env = get_subprocess_device_env("cuda:2")  # Maps to physical GPU
+env = get_subprocess_device_env("cuda:2")  # Maps to physical GPU; "mps" returns the env unchanged
 subprocess.run(cmd, env=env)
 ```
 
@@ -485,7 +577,7 @@ def to_device(device: str) -> dict:
         return {"success": True, "device": device}
     return {"success": True, "device": device, "note": "model not loaded yet"}
 ```
-The wrapper's `.to_device()` uses `move_model_to_device()` from `standalone_helpers`. It calls `model.to()`, frees CUDA memory via `torch.cuda.empty_cache()` when moving off GPU, and makes the new GPU current (`set_current_cuda_device`), so later `.cuda()` calls and Triton kernels follow the model. A movable tool's worker sees every GPU, so it must also *load* on the leased device: see the routing rules in `notes/device-management.md`. On an Exclusive_Process host these tools are pinned too, and respawn instead of moving.
+The wrapper's `.to_device()` uses `move_model_to_device()` from `standalone_helpers`. It calls `model.to()`, frees the old GPU's cache (`empty_cache`, for cuda or mps) when moving off it, and makes the new GPU current (`set_current_cuda_device`), so later `.cuda()` calls and Triton kernels follow the model. A movable tool's worker sees every GPU, so it must also *load* on the leased device: see the routing rules in `notes/device-management.md`. On an Exclusive_Process host these tools are pinned too, and respawn instead of moving.
 
 **JAX tools** (AlphaFold2, ProteinMPNN, AlphaGenome, …) do **not** implement `to_device()`. A JAX runtime initializes a context on *every* visible GPU, so these tools set `pin_visible_devices=True` on the `@tool` registration. The worker is then spawned with `CUDA_VISIBLE_DEVICES` restricted to its assigned physical GPU(s), which it addresses as local `cuda:0..N-1`, and the model is placed on its sole visible GPU at load — there is nothing to move. Because `CUDA_VISIBLE_DEVICES` is fixed for a process, a JAX worker cannot reach another GPU in-process, so DeviceManager **respawns** it on a device change (and kills it on eviction). The user-facing `device=` selection is unchanged; the logical→physical mapping is internal. See `notes/device-management.md`.
 

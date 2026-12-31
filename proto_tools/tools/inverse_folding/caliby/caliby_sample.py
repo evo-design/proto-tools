@@ -19,9 +19,9 @@ from proto_tools.tools.inverse_folding.shared_data_models import (
 from proto_tools.tools.inverse_folding.structure_staging import staged_ensemble
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -415,7 +415,7 @@ class CalibySampleInput(BaseToolInput):
     )
 
 
-class CalibySampleConfig(BaseConfig):
+class CalibySampleConfig(GPUToolConfig):
     """Configuration for Caliby sequence design.
 
     Attributes:
@@ -484,13 +484,6 @@ class CalibySampleConfig(BaseConfig):
         default=True,
         description="Take residue identities from the primary conformer (ensemble design only).",
     )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on, e.g. 'cuda', 'cuda:0' or 'cpu'.",
-        include_in_key=False,
-        examples=["cuda", "cpu"],
-    )
 
     @field_validator("excluded_amino_acids", mode="before")
     @classmethod
@@ -509,7 +502,7 @@ class CalibySampleConfig(BaseConfig):
         if self.model_checkpoint.endswith(".ckpt"):
             return (
                 f"model_checkpoint points to a local .ckpt file not available on device='{device}'. "
-                "Use a bundled checkpoint name, or run locally with device='cuda'."
+                "Use a bundled checkpoint name, or run locally with device='gpu'."
             )
         return None
 

@@ -30,10 +30,10 @@ from proto_tools.entities.complex import Complex, chain_label
 from proto_tools.entities.structures import Structure, detect_structure_format
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -746,7 +746,7 @@ class RFdiffusion3SamplerTuning(BaseModel):
         return {f"inference_sampler.{key}": value for key, value in self.model_dump(exclude_none=True).items()}
 
 
-class RFdiffusion3Config(BaseConfig):
+class RFdiffusion3Config(GPUToolConfig):
     """Configuration for RFdiffusion3 structure design.
 
     Choose the number of designs, diffusion parameters, and execution settings.
@@ -897,12 +897,6 @@ class RFdiffusion3Config(BaseConfig):
         title="Output Directory",
         default=None,
         description="Optional output directory for local execution outputs",
-        include_in_key=False,
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on (e.g., 'cuda', 'cpu')",
         include_in_key=False,
     )
 

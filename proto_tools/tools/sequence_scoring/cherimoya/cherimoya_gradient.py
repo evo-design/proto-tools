@@ -31,6 +31,7 @@ from proto_tools.utils import (
     BatchedNucleotideGradientInput,
     ConfigField,
     DifferentiableTerm,
+    GPUToolConfig,
     GradientConfig,
     GradientMetadata,
     GradientOutput,
@@ -150,7 +151,7 @@ class CherimoyaGradientInput(BatchedNucleotideGradientInput):
     """
 
 
-class CherimoyaGradientConfig(GradientConfig):
+class CherimoyaGradientConfig(GPUToolConfig, GradientConfig):
     """Configuration for differentiable Cherimoya objectives.
 
     The model input is ``context_left + designed segment + context_right``, which must be
@@ -177,16 +178,14 @@ class CherimoyaGradientConfig(GradientConfig):
         device (str): Device used for inference and backpropagation.
     """
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run Cherimoya on",
-        include_in_key=False,
-    )
     TERMS: ClassVar[TermCatalog] = {
         "log_counts": CherimoyaLogCountsTerm,
         "log_target_counts": CherimoyaLogTargetCountsTerm,
     }
+
+    def cpu_warning(self) -> str | None:
+        """Return None because Cherimoya models are small enough to run on CPU."""
+        return None
 
     collection: CherimoyaCollectionKey = ConfigField(
         title="Collection",

@@ -13,10 +13,10 @@ from proto_tools.entities.structures import BFactorType, Structure
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
     AminoAcid,
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -126,51 +126,48 @@ class FreeBindCraftMetrics(Metrics):
 
     metric_spec: ClassVar[dict[str, MetricSpec]] = {
         # AlphaFold2 confidence
-        "avg_plddt": {"type": "float", "min": 0.0, "max": 1.0, "unit": "fraction", "better_values_are": "higher"},
-        "avg_ptm": {"type": "float", "min": 0.0, "max": 1.0, "unit": "fraction", "better_values_are": "higher"},
-        "avg_iptm": {"type": "float", "min": 0.0, "max": 1.0, "unit": "fraction", "better_values_are": "higher"},
-        "avg_pae": {"type": "float", "min": 0.0, "unit": "Å", "better_values_are": "lower"},
+        "avg_plddt": {"type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
+        "avg_ptm": {"type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
+        "avg_iptm": {"type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
+        "avg_pae": {"type": "float", "min": 0.0, "max": 32.0, "unit": "Å", "better_values_are": "lower"},
         "avg_ipae": {"type": "float", "min": 0.0, "unit": "Å", "better_values_are": "lower"},
-        "avg_ipsae": {"type": "float", "min": 0.0, "max": 1.0, "unit": "fraction", "better_values_are": "higher"},
-        "avg_iplddt": {"type": "float", "min": 0.0, "max": 1.0, "unit": "fraction", "better_values_are": "higher"},
-        "avg_ss_plddt": {"type": "float", "min": 0.0, "max": 1.0, "unit": "fraction", "better_values_are": "higher"},
+        "avg_ipsae": {"type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
+        "avg_iplddt": {"type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
+        "avg_ss_plddt": {"type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "avg_binder_plddt": {
             "type": "float",
             "min": 0.0,
             "max": 1.0,
-            "unit": "fraction",
             "better_values_are": "higher",
         },
-        "avg_binder_ptm": {"type": "float", "min": 0.0, "max": 1.0, "unit": "fraction", "better_values_are": "higher"},
+        "avg_binder_ptm": {"type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "avg_binder_pae": {"type": "float", "min": 0.0, "unit": "Å", "better_values_are": "lower"},
         # Surface / interface geometry (FreeSASA + Biopython + sc-rs)
-        "dSASA": {"type": "float", "min": 0.0, "unit": "Å^2", "better_values_are": "context-dependent"},
+        "dSASA": {"type": "float", "min": 0.0, "unit": "Å²", "better_values_are": "context-dependent"},
         "interface_sasa_pct": {
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         "interface_hydrophobicity": {
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         "surface_hydrophobicity": {
             "type": "float",
             "min": 0.0,
             "max": 1.0,
-            "unit": "fraction",
             "better_values_are": "lower",
         },
         "shape_complementarity": {
             "type": "float",
             "min": 0.0,
             "max": 1.0,
-            "unit": "fraction",
             "better_values_are": "higher",
         },
         "n_interface_residues": {
@@ -184,42 +181,42 @@ class FreeBindCraftMetrics(Metrics):
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         "binder_betasheet_pct": {
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         "binder_loop_pct": {
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         "interface_helix_pct": {
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         "interface_betasheet_pct": {
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         "interface_loop_pct": {
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         # RMSDs
@@ -365,7 +362,7 @@ class FreeBindCraftInput(BaseToolInput):
 # ============================================================================
 
 
-class FreeBindCraftConfig(BaseConfig):
+class FreeBindCraftConfig(GPUToolConfig):
     """User-facing FreeBindCraft settings.
 
     Defaults match upstream BindCraft's pinned ``default_4stage_multimer.json``
@@ -650,12 +647,6 @@ class FreeBindCraftConfig(BaseConfig):
             raise ValueError(f"max_trajectories must be False or a positive int, got {mt!r}.")
         return self
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the tool on.",
-        include_in_key=False,
-    )
     # FreeBindCraft campaigns run hours-to-days; truncating mid-run wastes compute (default: no cap).
     timeout: int | None = ConfigField(
         title="Timeout",

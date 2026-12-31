@@ -30,7 +30,6 @@ from proto_tools.tools import (
 )
 from proto_tools.tools.rna_splicing.spliceai2.spliceai2_score import upstream_columns
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_dna_sequences
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _persistent_tool = make_persistent_fixture("spliceai2")
@@ -267,7 +266,6 @@ def test_spliceai2_score_hbb_variants() -> None:
     assert result.success is True, f"SpliceAI2 score failed: {result}"
     assert result.tool_id == "spliceai2-score"
     assert len(result.results) == 2
-    assert_metrics_in_spec(result)
 
     donor_site, cryptic_acceptor = result.results
     assert donor_site.metrics["summary_score"] > 0.5
@@ -342,7 +340,6 @@ def test_spliceai2_score_benchmark(request: pytest.FixtureRequest) -> None:
 
     result = benchmark_twice(request, "spliceai2", lambda: run_spliceai2_score(inputs, config))
     validate_output(result)
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "spliceai2-score"
     assert len(result.results) == n

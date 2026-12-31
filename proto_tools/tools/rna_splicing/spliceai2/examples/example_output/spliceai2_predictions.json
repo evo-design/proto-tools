@@ -1,8 +1,9 @@
 {
   "tool_id": "spliceai2-predict",
-  "tool_version": "1.0.1",
-  "execution_time": 8.79845142364502,
-  "timestamp": "2026-11-08T21:05:02.595994",
+  "tool_version": "0.0.1+dirty",
+  "backend": "reference",
+  "execution_time": 8.325109243392944,
+  "timestamp": "2026-12-28T16:58:43.402554",
   "success": true,
   "warnings": [],
   "errors": [],
@@ -7236,82 +7237,82 @@
         {
           "donor": 536,
           "acceptor": 1032,
-          "probability": 0.051393572241067886
+          "probability": 0.05139404907822609
         },
         {
           "donor": 536,
           "acceptor": 1272,
-          "probability": 0.01001904159784317
+          "probability": 0.010019159875810146
         },
         {
           "donor": 561,
           "acceptor": 1032,
-          "probability": 0.13016916811466217
+          "probability": 0.13016964495182037
         },
         {
           "donor": 561,
           "acceptor": 1272,
-          "probability": 0.03775367885828018
+          "probability": 0.03775389492511749
         },
         {
           "donor": 628,
           "acceptor": 1032,
-          "probability": 0.022069446742534637
+          "probability": 0.022069750353693962
         },
         {
           "donor": 872,
           "acceptor": 1032,
-          "probability": 0.047149546444416046
+          "probability": 0.047149866819381714
         },
         {
           "donor": 1105,
           "acceptor": 1272,
-          "probability": 0.030196497216820717
+          "probability": 0.030196813866496086
         },
         {
           "donor": 1127,
           "acceptor": 1272,
-          "probability": 0.05624416843056679
+          "probability": 0.056244608014822006
         },
         {
           "donor": 1143,
           "acceptor": 1272,
-          "probability": 0.7493510842323303
+          "probability": 0.7493515014648438
         },
         {
           "donor": 1143,
           "acceptor": 1300,
-          "probability": 0.014815938659012318
+          "probability": 0.014816182665526867
         },
         {
           "donor": 1143,
           "acceptor": 1360,
-          "probability": 0.02536689303815365
+          "probability": 0.025367209687829018
         },
         {
           "donor": 1147,
           "acceptor": 1272,
-          "probability": 0.02194751799106598
+          "probability": 0.02194778434932232
         },
         {
           "donor": 1155,
           "acceptor": 1272,
-          "probability": 0.020252631977200508
+          "probability": 0.020252840593457222
         },
         {
           "donor": 1361,
           "acceptor": 2345,
-          "probability": 0.010190900415182114
+          "probability": 0.010191040113568306
         },
         {
           "donor": 1496,
           "acceptor": 2074,
-          "probability": 0.045354291796684265
+          "probability": 0.04535477235913277
         },
         {
           "donor": 1496,
           "acceptor": 2300,
-          "probability": 0.019588423892855644
+          "probability": 0.019588785246014595
         },
         {
           "donor": 1496,
@@ -7321,22 +7322,22 @@
         {
           "donor": 1496,
           "acceptor": 2394,
-          "probability": 0.018980709835886955
+          "probability": 0.018981030210852623
         },
         {
           "donor": 1496,
           "acceptor": 2409,
-          "probability": 0.011801057495176792
+          "probability": 0.011801264248788357
         },
         {
           "donor": 1496,
           "acceptor": 2414,
-          "probability": 0.015610596165060997
+          "probability": 0.0156108308583498
         },
         {
           "donor": 2201,
           "acceptor": 2345,
-          "probability": 0.030733993276953697
+          "probability": 0.030734313651919365
         }
       ],
       "transcripts": [

@@ -3,41 +3,24 @@
 Tests for DeviceManager configuration and device pool discovery.
 """
 
-import os
-from unittest.mock import patch
-
 import pytest
 
 from proto_tools.utils.device_manager import DeviceManager, OffloadStrategy
+from tests._gpu_mocks import fake_gpus
 
 # ── Configuration tests ────────────────────────────────────────────────────
 
 
-def test_env_var_overrides():
+# Not Exclusive_Process, whose auto-escalation would override allow_multiple
+@fake_gpus(3)
+def test_env_var_overrides(monkeypatch):
     """Test environment variable configuration overrides."""
     DeviceManager.reset_instance()
 
-    with (
-        patch(
-            "proto_tools.utils.device_manager.number_of_visible_gpus",
-            return_value=3,
-        ),
-        # Pin compute mode so this test isolates env-var parsing from the
-        # Exclusive_Process auto-escalation that overrides allow_multiple.
-        patch(
-            "proto_tools.utils.device_manager.is_exclusive_process_mode",
-            return_value=False,
-        ),
-        patch.dict(
-            os.environ,
-            {
-                "BIO_TOOLS_MANAGED_DEVICES": "cuda:0,cuda:1,cuda:2",
-                "BIO_TOOLS_OFFLOAD_STRATEGY": "restart",
-                "BIO_TOOLS_ALLOW_MULTI_DEVICE": "true",
-            },
-        ),
-    ):
-        dm = DeviceManager.get_instance()
+    monkeypatch.setenv("BIO_TOOLS_MANAGED_DEVICES", "cuda:0,cuda:1,cuda:2")
+    monkeypatch.setenv("BIO_TOOLS_OFFLOAD_STRATEGY", "restart")
+    monkeypatch.setenv("BIO_TOOLS_ALLOW_MULTI_DEVICE", "true")
+    dm = DeviceManager.get_instance()
 
     assert dm._managed_devices == [
         "cuda:0",
@@ -50,18 +33,13 @@ def test_env_var_overrides():
     DeviceManager.reset_instance()
 
 
-def test_env_var_managed_devices_mixed_format():
+@fake_gpus(3)
+def test_env_var_managed_devices_mixed_format(monkeypatch):
     """Test that BIO_TOOLS_MANAGED_DEVICES accepts mixed formats."""
     DeviceManager.reset_instance()
 
-    with (
-        patch(
-            "proto_tools.utils.device_manager.number_of_visible_gpus",
-            return_value=3,
-        ),
-        patch.dict(os.environ, {"BIO_TOOLS_MANAGED_DEVICES": "0,cuda:1,2"}),
-    ):
-        dm = DeviceManager.get_instance()
+    monkeypatch.setenv("BIO_TOOLS_MANAGED_DEVICES", "0,cuda:1,2")
+    dm = DeviceManager.get_instance()
 
     # All should be normalized to cuda:N format
     assert dm._managed_devices == [
@@ -89,27 +67,29 @@ def test_managed_devices_override(device_manager):
     assert devices == ["cuda:1"], "Should only manage explicitly configured devices"
 
 
-def test_managed_devices_validation_invalid_device(mock_2_gpus):
+@fake_gpus(2)
+def test_managed_devices_validation_invalid_device(monkeypatch):
     """Test that specifying invalid devices in BIO_TOOLS_MANAGED_DEVICES raises ValueError."""
     DeviceManager.reset_instance()
 
     # Try to configure more devices than available (only 2 GPUs exist: cuda:0, cuda:1)
-    with patch.dict(os.environ, {"BIO_TOOLS_MANAGED_DEVICES": "cuda:0,cuda:1,cuda:2"}):
-        dm = DeviceManager.get_instance()
-        with pytest.raises(ValueError, match=r"BIO_TOOLS_MANAGED_DEVICES has invalid device\(s\)"):
-            dm._get_available_devices()
+    monkeypatch.setenv("BIO_TOOLS_MANAGED_DEVICES", "cuda:0,cuda:1,cuda:2")
+    dm = DeviceManager.get_instance()
+    with pytest.raises(ValueError, match=r"BIO_TOOLS_MANAGED_DEVICES has invalid device\(s\)"):
+        dm._get_available_devices()
 
     DeviceManager.reset_instance()
 
 
-def test_managed_devices_validation_no_gpus(mock_0_gpus):
+@fake_gpus(0)
+def test_managed_devices_validation_no_gpus(monkeypatch):
     """Test that specifying devices when no GPUs exist raises ValueError."""
     DeviceManager.reset_instance()
 
-    with patch.dict(os.environ, {"BIO_TOOLS_MANAGED_DEVICES": "cuda:0"}):
-        dm = DeviceManager.get_instance()
-        with pytest.raises(ValueError, match="no GPUs are available"):
-            dm._get_available_devices()
+    monkeypatch.setenv("BIO_TOOLS_MANAGED_DEVICES", "cuda:0")
+    dm = DeviceManager.get_instance()
+    with pytest.raises(ValueError, match="no GPUs are available"):
+        dm._get_available_devices()
 
     DeviceManager.reset_instance()
 
@@ -117,21 +97,19 @@ def test_managed_devices_validation_no_gpus(mock_0_gpus):
 # ── Exclusive_Process auto-escalation ──────────────────────────────────────
 
 
-def test_exclusive_process_env_var_allow_multi_device_overridden():
+@fake_gpus(1, exclusive=True)
+def test_exclusive_process_env_var_allow_multi_device_overridden(monkeypatch):
     """BIO_TOOLS_ALLOW_MULTI_DEVICE=true gets force-disabled under Exclusive_Process."""
     DeviceManager.reset_instance()
-    with (
-        patch("proto_tools.utils.device_manager.number_of_visible_gpus", return_value=1),
-        patch("proto_tools.utils.device_manager.is_exclusive_process_mode", return_value=True),
-        patch.dict(os.environ, {"BIO_TOOLS_ALLOW_MULTI_DEVICE": "true"}),
-    ):
-        dm = DeviceManager.get_instance()
-        assert dm._allow_multiple_per_device is False, (
-            "BIO_TOOLS_ALLOW_MULTI_DEVICE=true must not survive Exclusive_Process auto-escalation"
-        )
+    monkeypatch.setenv("BIO_TOOLS_ALLOW_MULTI_DEVICE", "true")
+    dm = DeviceManager.get_instance()
+    assert dm._allow_multiple_per_device is False, (
+        "BIO_TOOLS_ALLOW_MULTI_DEVICE=true must not survive Exclusive_Process auto-escalation"
+    )
     DeviceManager.reset_instance()
 
 
+@fake_gpus(1, exclusive=True)
 def test_exclusive_process_eviction_fires_after_auto_disable():
     """End-to-end: requesting cuda twice with allow_multiple=True actually evicts.
 
@@ -140,27 +118,23 @@ def test_exclusive_process_eviction_fires_after_auto_disable():
     is shut down via the RESTART eviction callback before the second succeeds.
     """
     DeviceManager.reset_instance()
-    with (
-        patch("proto_tools.utils.device_manager.number_of_visible_gpus", return_value=1),
-        patch("proto_tools.utils.device_manager.is_exclusive_process_mode", return_value=True),
-    ):
-        dm = DeviceManager.get_instance()
-        dm.configure(allow_multiple_per_device=True)
+    dm = DeviceManager.get_instance()
+    dm.configure(allow_multiple_per_device=True)
 
-        evicted: list[str] = []
+    evicted: list[str] = []
 
-        def first_cb(action: str) -> None:
-            evicted.append(action)
+    def first_cb(action: str) -> None:
+        evicted.append(action)
 
-        def second_cb(action: str) -> None:
-            pass
+    def second_cb(action: str) -> None:
+        pass
 
-        dm.request_device("alphafold2", "alphafold2", device="cuda", eviction_callback=first_cb)
-        dm.request_device("ablang", "ablang", device="cuda", eviction_callback=second_cb)
+    dm.request_device("alphafold2", "alphafold2", device="cuda", eviction_callback=first_cb)
+    dm.request_device("ablang", "ablang", device="cuda", eviction_callback=second_cb)
 
-        assert evicted == ["shutdown"], (
-            f"Expected RESTART eviction of first worker before second allocation, got {evicted!r}"
-        )
-        assert "alphafold2" not in dm._allocations, "First allocation must be removed by eviction"
-        assert "ablang" in dm._allocations, "Second allocation must take the device"
+    assert evicted == ["shutdown"], (
+        f"Expected RESTART eviction of first worker before second allocation, got {evicted!r}"
+    )
+    assert "alphafold2" not in dm._allocations, "First allocation must be removed by eviction"
+    assert "ablang" in dm._allocations, "Second allocation must take the device"
     DeviceManager.reset_instance()

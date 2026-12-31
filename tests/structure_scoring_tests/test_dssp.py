@@ -65,6 +65,16 @@ def test_export_dssp_output_csv_and_json(tmp_path: Path) -> None:
     assert json_rows == [{"helix_pct": 50.0, "sheet_pct": 25.0, "loop_pct": 25.0, "chain_id": "A"}]
 
 
+@pytest.mark.uses_env
+def test_dssp_assigns_secondary_structure() -> None:
+    """A real structure is read by mkdssp, which needs the residue dictionary its package installs."""
+    result = run_dssp_secondary_structure(DSSPSecondaryStructureInput(inputs=FIXTURE))  # type: ignore[arg-type]
+
+    (metrics,) = result.results
+    assert metrics.helix_pct > 0
+    assert metrics.helix_pct + metrics.sheet_pct + metrics.loop_pct == pytest.approx(100, abs=0.1)
+
+
 # ── Benchmark ─────────────────────────────────────────────────────────────────
 
 _BENCH_RENIN_PDB = Path(__file__).parent.parent / "dummy_data" / "renin_af3.pdb"

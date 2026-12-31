@@ -131,9 +131,9 @@ Edit the **ejected copy** (local fix) or the repo's `standalone/setup.sh` (contr
 **Contributed fix:** rebuild the packaged env and run the tests:
 ```bash
 rm -rf tool_envs/{tool}_env
-pytest -k "tool_key" --all -sv
+pytest -k "tool_key" --with-slow -sv
 pytest --cpu-only --skip-ci
-pytest --gpu-only --all  # if GPU available
+pytest --gpu-only --with-slow  # if GPU available
 ```
 
 ### 7. Document What You Changed

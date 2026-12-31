@@ -30,8 +30,6 @@ from proto_tools.tools.database_retrieval.alphafold_db.alphafold_db_fetch import
     _fetch_prediction,
 )
 from proto_tools.tools.tool_registry import _make_error_output
-from proto_tools.utils import OutageError
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 
 
 def _mock_session(payload, status_code=200):
@@ -112,13 +110,6 @@ def test_fetch_prediction_retries_connection_reset(monkeypatch):
     assert session.calls == 3
 
 
-def test_include_msa_is_refused_by_the_declared_outage_without_a_request(monkeypatch):
-    """AFDB's MSA restriction is declared, so include_msa=True fails fast instead of on a 403."""
-    monkeypatch.setattr(alphafold_db_fetch, "build_http_session", lambda **kw: pytest.fail("opened an HTTP session"))
-    with pytest.raises(OutageError, match="affects include_msa"):
-        run_alphafold_db_fetch(AlphaFoldDBFetchInput(uniprot_id="P04637"), AlphaFoldDBFetchConfig(include_msa=True))
-
-
 # ---------------------------------------------------------------------------
 # CSV manifest + sidecar export tests (mock-only, no live API)
 # ---------------------------------------------------------------------------
@@ -155,7 +146,6 @@ _DEFAULT = object()
 def _make_full_output(
     *,
     structure=_DEFAULT,
-    msa_a3m: str | None = ">P04637\nMEEPQSDPSVE\n",
     raw_entry: dict | None = None,
 ) -> AlphaFoldDBFetchOutput:
     """Build a fully populated success Output for export-tests."""
@@ -173,7 +163,6 @@ def _make_full_output(
         plddt_doc_url="https://example/plddt.json",
         pae_image_url="https://example/pae.png",
         structure=_make_structure() if structure is _DEFAULT else structure,
-        msa_a3m=msa_a3m,
         source_url="https://example/api",
         raw_entry={"modelEntityId": "AF-P04637-F1", "extra": "value"} if raw_entry is None else raw_entry,
     )
@@ -190,22 +179,20 @@ def _read_csv_row(csv_path: Path) -> dict[str, str]:
 
 @pytest.mark.parametrize("structure_format", ["pdb", "cif"])
 def test_csv_export_writes_manifest_with_basename_path_columns(structure_format):
-    """Happy path: 3 sidecars written; structure suffix follows ``structure_format``; paths are basenames."""
+    """Happy path: 2 sidecars written; structure suffix follows ``structure_format``; paths are basenames."""
     output = _make_full_output(structure=_make_structure(structure_format=structure_format))
     with tempfile.TemporaryDirectory() as tmp:
         output.export(name="result", export_path=tmp, file_format="csv")
         d = Path(tmp)
         assert {p.name for p in d.iterdir()} == {
-            "result.a3m",
             f"result.{structure_format}",
             "result.csv",
             "result_raw.json",
         }
         row = _read_csv_row(d / "result.csv")
         assert row["structure_path"] == f"result.{structure_format}"
-        assert row["msa_path"] == "result.a3m"
         assert row["raw_path"] == "result_raw.json"
-        for col in ("structure_path", "msa_path", "raw_path"):
+        for col in ("structure_path", "raw_path"):
             assert "/" not in row[col] and "\\" not in row[col]
 
 
@@ -213,7 +200,6 @@ def test_csv_export_writes_manifest_with_basename_path_columns(structure_format)
     "kwargs,absent_file,empty_col",
     [
         ({"structure": None}, "result.pdb", "structure_path"),
-        ({"msa_a3m": None}, "result.a3m", "msa_path"),
         ({"raw_entry": {}}, "result_raw.json", "raw_path"),
     ],
 )
@@ -227,13 +213,12 @@ def test_csv_export_omits_sidecar_when_field_unset(kwargs, absent_file, empty_co
 
 
 def test_csv_export_round_trips_blob_bodies():
-    """Sidecar contents equal the source fields exactly (PDB / A3M byte-for-byte; raw_entry JSON-equal)."""
+    """Sidecar contents equal the source fields exactly (PDB byte-for-byte; raw_entry JSON-equal)."""
     output = _make_full_output()
     with tempfile.TemporaryDirectory() as tmp:
         output.export(name="result", export_path=tmp, file_format="csv")
         d = Path(tmp)
         assert (d / "result.pdb").read_text(encoding="utf-8") == output.structure.structure
-        assert (d / "result.a3m").read_text(encoding="utf-8") == output.msa_a3m
         with (d / "result_raw.json").open(encoding="utf-8") as f:
             assert json.load(f) == output.raw_entry
 
@@ -243,6 +228,7 @@ def test_csv_export_on_failed_output_writes_metadata_only():
     failed = _make_error_output(
         output_class=AlphaFoldDBFetchOutput,
         key="alphafold-db-fetch",
+        config=AlphaFoldDBFetchConfig(),
         start_time=0.0,
         exception=ValueError("no prediction"),
         traceback_str="",
@@ -252,7 +238,7 @@ def test_csv_export_on_failed_output_writes_metadata_only():
         d = Path(tmp)
         assert sorted(p.name for p in d.iterdir()) == ["result.csv"]
         row = _read_csv_row(d / "result.csv")
-        assert row["structure_path"] == row["msa_path"] == row["raw_path"] == ""
+        assert row["structure_path"] == row["raw_path"] == ""
 
 
 def test_json_export_unchanged_after_sidecar_addition():
@@ -263,7 +249,6 @@ def test_json_export_unchanged_after_sidecar_addition():
         d = Path(tmp)
         assert sorted(p.name for p in d.iterdir()) == ["result.json"]
         payload = json.loads((d / "result.json").read_text(encoding="utf-8"))
-        assert payload["msa_a3m"] == output.msa_a3m
         assert payload["raw_entry"] == output.raw_entry
         assert payload["structure"] is not None
 
@@ -298,31 +283,6 @@ def test_alphafold_db_fetch_csv_export_against_live_api_yields_usable_sidecars()
         )
         chain_seqs = rehydrated.get_chain_sequences()
         assert chain_seqs[next(iter(chain_seqs))] == row["sequence"]
-
-
-@pytest.mark.uses_env
-@pytest.mark.xfail(
-    strict=True,
-    raises=requests.HTTPError,
-    reason="AFDB restricted MSA downloads (google-deepmind/alphafold#1137); declared as an Outage",
-)
-@pytest.mark.network
-def test_alphafold_db_msa_outage_recovery_probe(monkeypatch):
-    """Recovery probe for the declared MSA outage: fetches the MSA past the declaration.
-
-    Expected to fail with AFDB's 403 while the outage lasts. Once AFDB restores access this
-    passes, strict xfail turns that into a failure, and the fix is to delete the Outage from
-    ``alphafold_db_fetch.py`` along with this xfail marker.
-    """
-    monkeypatch.setenv("PROTO_IGNORE_OUTAGES", "1")
-    output = run_alphafold_db_fetch(
-        AlphaFoldDBFetchInput(uniprot_id="P04637"),
-        AlphaFoldDBFetchConfig(include_msa=True),
-    )
-    a3m_lines = (output.msa_a3m or "").splitlines()
-    assert a3m_lines[0].startswith(">")
-    a3m_query = "".join(c for c in a3m_lines[1] if c.isalpha() and c.isupper())
-    assert a3m_query == output.sequence
 
 
 @pytest.mark.network
@@ -362,21 +322,17 @@ def test_alphafold_db_fetch_full_p04637_record(caplog):
     assert first_atom[17:20].strip() == "MET"  # TP53 starts with methionine
 
     # pLDDT array must align 1:1 with the sequence and live on structure.metrics
-    plddt_per_residue = output.structure.metrics["plddt_per_residue"]
-    assert len(plddt_per_residue) == output.sequence_length
-    assert all(0 <= v <= 100 for v in plddt_per_residue)
+    per_residue_plddt = output.structure.metrics["per_residue_plddt"]
+    assert len(per_residue_plddt) == output.sequence_length
+    assert all(0 <= v <= 1 for v in per_residue_plddt)
     # Mean of the array equals the reported global mean (within float tolerance)
-    derived_mean = sum(plddt_per_residue) / len(plddt_per_residue)
-    assert derived_mean == pytest.approx(output.structure.metrics["avg_plddt"], abs=0.5)
-    # avg_plddt on the Structure mirrors the top-level mean_plddt metadata
-    assert output.structure.metrics["avg_plddt"] == pytest.approx(output.mean_plddt, abs=1e-6)
+    derived_mean = sum(per_residue_plddt) / len(per_residue_plddt)
+    assert derived_mean == pytest.approx(output.structure.metrics["avg_plddt"], abs=0.005)
+    # avg_plddt reports AFDB's mean_plddt metadata on proto-tools' 0-1 scale
+    assert output.structure.metrics["avg_plddt"] == pytest.approx(output.mean_plddt / 100.0, abs=1e-6)
 
-    # PAE and MSA are opt-in
+    # PAE is opt-in
     assert "pae" not in output.structure.metrics
-    assert output.msa_a3m is None
-
-    # Spec contract: every always-available metric is present, typed, and in-range
-    assert_metrics_in_spec(output)
 
     # Multi-record warning must name the canonical record so callers know which one was selected
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
@@ -394,6 +350,8 @@ def test_alphafold_db_fetch_full_p04637_record(caplog):
     assert derived is not None
     assert len(derived) == output.sequence_length
     assert all(0.0 <= v <= 1.0 for v in derived)
+    # The B-factor column and the metric now agree, both on 0-1.
+    assert derived == pytest.approx(per_residue_plddt, abs=0.005)
 
 
 @pytest.mark.network
@@ -412,9 +370,6 @@ def test_alphafold_db_fetch_with_pae_returns_square_matrix():
     assert all(len(row) == n for row in pae)
     # Diagonal entries are conventionally near-zero (a residue's error against itself)
     assert all(pae[i][i] < 5.0 for i in range(0, n, 50))
-
-    # With include_pae=True, pae is now also a spec-validated metric
-    assert_metrics_in_spec(output)
 
 
 @pytest.mark.network
@@ -487,8 +442,8 @@ def test_workflow_uniprot_then_afdb_yields_consistent_template():
     # 4. KRAS Switch I + Switch II loops are well-defined; nucleotide-binding pocket
     #    residues should be high-confidence. Confirm pLDDT is informative (not flat).
     assert afdb.structure is not None
-    plddt = afdb.structure.metrics["plddt_per_residue"]
-    assert max(plddt) - min(plddt) > 30, "pLDDT array is suspiciously flat for KRAS"
+    plddt = afdb.structure.metrics["per_residue_plddt"]
+    assert max(plddt) - min(plddt) > 0.30, "pLDDT array is suspiciously flat for KRAS"
 
 
 @pytest.mark.network
@@ -502,16 +457,15 @@ def test_alphafold_db_fetch_metadata_only_skips_payload_downloads():
     """
     output = run_alphafold_db_fetch(
         AlphaFoldDBFetchInput(uniprot_id="P04637"),
-        AlphaFoldDBFetchConfig(include_structure=False, include_pae=False, include_msa=False),
+        AlphaFoldDBFetchConfig(include_structure=False, include_pae=False),
     )
     assert output.success
     assert output.entry_id == "AF-P04637-F1"
     assert output.mean_plddt is not None  # always in the metadata
     # All URLs are still populated regardless of which payloads were skipped
     assert output.pdb_url and output.cif_url and output.plddt_doc_url and output.pae_doc_url
-    # Heavy payloads are skipped — no Structure, no MSA
+    # Heavy payloads are skipped — no Structure
     assert output.structure is None
-    assert output.msa_a3m is None
 
 
 @pytest.mark.network

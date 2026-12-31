@@ -166,12 +166,12 @@ This phase is **sequential** — no subagents. The orchestrator writes this dire
 2. Write the core tool file `proto_tools/tools/{category}/{toolkit}/{tool_key_snake}.py` with:
    - Proper imports
    - Input class extending `BaseToolInput` (or shared base) with `Field()` — `extra="forbid"`
-   - Config class extending `BaseConfig` (or shared base) with `ConfigField()` — `extra="forbid"`. Use `reload_on_change=True` on fields that require worker restart (model checkpoint, etc.). Use `include_in_key=False` on fields that don't affect computation results (device, verbose, timeout are already excluded on `BaseConfig`; tool-level overrides of `device` must also set `include_in_key=False`). `include_in_key` defaults to `True`. Use `xor_group="<slug>"` to mark mutually exclusive sibling fields (see "Mutual-exclusion fields (XOR groups)" below).
+   - Config class extending `GPUToolConfig` for a `uses_gpu=True` tool, else `BaseConfig` (or a shared base); registration enforces this pairing, with `ConfigField()` — `extra="forbid"`. Use `reload_on_change=True` on fields that require worker restart (model checkpoint, etc.). Use `include_in_key=False` on fields that don't affect computation results (device, verbose, timeout are already excluded on `BaseConfig`; tool-level overrides of `device` must also set `include_in_key=False`). `include_in_key` defaults to `True`. Use `xor_group="<slug>"` to mark mutually exclusive sibling fields (see "Mutual-exclusion fields (XOR groups)" below).
    - Output class extending `BaseToolOutput` (or shared base) with `Field()` — `extra="ignore"` (set by `BaseToolOutput`; the base also emits a warning for unexpected fields so computed-field JSON round-trips can validate cleanly)
    - `@tool()` decorator with the 7 required kwargs (key, label, category, input_class, config_class, output_class, description) plus conventionally set `uses_gpu`. Optional: `example_input`, `example_config` (the config values the example needs when the default config cannot run it), `device_count`, `cacheable`, `stochastic`, `iterable_input_fields` (a list — `["sequences"]` for an ordinary iterable, or an index-parallel group like `["complexes", "msas"]`), `iterable_output_field`, `metrics_class`, `gpu_only`, `post_process_iterable`
    - `run_*()` function that calls `ToolInstance.dispatch()`
    - If category has shared data models, use type aliases (e.g., `ToolInput = InverseFoldingInput`)
-   - **Metrics**: if the tool emits scalar metric-like values (plDDT, perplexity, scores, etc.), route them through a `Metrics` subclass (from `proto_tools/utils/tool_io.py`). Prefer a shared per-category class (`MaskedModelScoringMetrics`, `InverseFoldingScoringMetrics`, `CausalModelScoringMetrics`, etc.) when the metric set matches siblings. Otherwise declare a per-tool `<Tool>Metrics(Metrics)` subclass in the tool file with a `metric_spec: ClassVar[dict[str, MetricSpec]]` documenting type/range and a `better_values_are` direction (`"higher"`, `"lower"`, `"in-range"`, or `"context-dependent"`) for each metric — `test_metric_spec_consistency.py` requires a valid `better_values_are` on every metric. Verification lives in each tool's e2e test via `assert_metrics_in_spec(result)` (helper at `tests/tool_infra_tests/_metric_helpers.py`).
+   - **Metrics**: if the tool emits scalar metric-like values (plDDT, perplexity, scores, etc.), route them through a `Metrics` subclass (from `proto_tools/utils/tool_io.py`). Prefer a shared per-category class (`MaskedModelScoringMetrics`, `InverseFoldingScoringMetrics`, `CausalModelScoringMetrics`, etc.) when the metric set matches siblings. Otherwise declare a per-tool `<Tool>Metrics(Metrics)` subclass in the tool file. Declare each metric as a typed field with `MetricField(...)`, which records the range, unit and `better_values_are` direction (`"higher"`, `"lower"`, `"in-range"`, or `"context-dependent"`) and derives the spec's `type` from the annotation, so the metric is documented once rather than in a field and a parallel dict. For a metric shape that recurs across tools, use the factory for it from `proto_tools/utils/canonical_metrics.py` (`confidence_metric`, `distance_metric`, `energy_metric`, `percentage_metric`, `count_metric`) so a shared name carries the same meaning everywhere: a confidence score is 0 to 1 with no unit, a distance is in `Å`, a percentage is 0 to 100 in `%`. Units must come from `CANONICAL_UNITS`. Reuse the established spelling for a metric other tools already report rather than coining a variant: `avg_plddt` (mean pLDDT, 0 to 1), `per_residue_plddt`, `chain_plddt`, `chain_ptm`, `chain_pair_iptm`, `avg_pae` (scalar mean, in `Å`), `pae` (the full matrix), and `ranking_score` for an AlphaFold 3 ranking score, which a clash penalty can drive far below zero. Where upstream spells one differently, translate it at the boundary where the worker's output becomes metrics. A hand-written `metric_spec: ClassVar[dict[str, MetricSpec]]` remains valid for a metric with no typed field, but a name declared both ways raises. `test_metric_spec_consistency.py` requires a valid `better_values_are` on every metric, that one name means the same thing in every tool reporting it, and that every unit is canonical. Set `primary_metric` to a constant only when one metric is always the headline; when the headline depends on the run — a scoring mode whose two settings emit disjoint metrics, say — override `primary_metric_for(cls, inputs, config)` on the metrics class instead. The framework calls it once per run and stamps the answer onto every metrics container in the output, so the tool function never passes its config to a `Metrics` constructor, and returning `None` from an override says this run has no headline at all. Values are checked against the spec automatically in every test that really runs the tool (see "Metric ranges" in `notes/testing.md`).
 
 **Critical conventions:**
 - Tool registry key (`{tool_key}`): `{toolkit}-{suffix}` kebab-case (e.g., `"esmif-sample"`)
@@ -258,7 +258,7 @@ These ensure consistent formatting across all generated tools:
    ```python
    logger.debug("Using local venv for {toolkit} {operation}")
    ```
-6. **Don't redefine inherited fields** — Fields like `verbose`, `timeout`, and `device` are inherited from `BaseConfig`. Don't redeclare them in tool-specific Config classes unless overriding the default value.
+6. **Don't redefine inherited fields** — Fields like `verbose`, `timeout`, and `device` are inherited from `BaseConfig` (`device="cpu"`) or `GPUToolConfig` (`device="gpu"`). Don't redeclare them in tool-specific Config classes unless overriding the default value. A GPU tool that runs acceptably on cpu overrides `cpu_warning()` to return None, or a message that depends on its settings (see `notes/backends.md`). A field a non-reference backend does not implement takes `ConfigField(backend_incompatible_values={backend: (values...)})`, and values it does not implement together take `backend_incompatible_combinations`; see `notes/backends.md`. Keep every default the same on every backend, and keep `PerBackend` to a minimum: use it only when no one value runs on all of them (a checkpoint a backend does not have, say), and name the field under `## Backend Differences`.
 7. **`__init__.py` files** — Sort `__all__` alphabetically.
 
 For the complete tool file template, refer to `.claude/skills/implement-tool/TEMPLATES.md`.
@@ -282,7 +282,7 @@ Then launch all 5 subagents simultaneously:
 
 ### Subagent 1: Standalone Environment
 
-**What it produces:** `standalone/inference.py` (or `run.py`), `standalone/setup.sh`, `standalone/requirements.txt`, `standalone/python_version.txt`, optionally `standalone/env_vars.txt`
+**What it produces:** `standalone/inference.py` (or `run.py`), `standalone/setup.sh`, `standalone/requirements.txt`, `standalone/python_version.txt`, optionally `standalone/env_vars.txt`. Add `standalone/platforms.yaml` only after the toolkit is verified on a platform besides `linux-x86_64`, also when it runs in a shared env (see "Verified platforms" in `notes/tool-environments.md`).
 
 **Prompt template:**
 ```
@@ -465,10 +465,11 @@ fi
 # proto_check_gated_hf_repo "org/model-name" "https://huggingface.co/org/model-name"
 ```
 
-**Available functions** (see `utils/standalone_helpers_source/standalone_helpers.sh`):
+**Available functions** (listed in `utils/standalone_helpers_source/standalone_helpers.sh`, defined in its `shell/` files):
 - `proto_install_pytorch [spec] [extras...]` — install PyTorch via RECOMMENDED_TORCH_SPEC, with optional version-matched extras (e.g., `torchvision`)
 - `proto_install_jax [TOOL_PREFIX]` — install JAX with tool-specific overrides
 - `proto_install_cuda_toolkit [constraint] [extras...]` — micromamba CUDA toolkit
+- `proto_cuda_build_env` — call after `proto_install_cuda_toolkit` when setup.sh compiles CUDA code (flash-attn, torch C++/CUDA extensions). It points the compiler at the env's own CUDA toolkit. Pass `cuda-nvcc` and a matching `gcc`/`gxx` to `proto_install_cuda_toolkit` first
 - `proto_resolve_weights_dir <toolkit>` — set `$WEIGHTS_DIR` via PROTO_MODEL_CACHE
 - `proto_check_gated_hf_repo <repo_id> <license_url> [probe_file]` — validate HF access
 
@@ -514,10 +515,10 @@ HF_TOKEN
 Run all tests (functional + infra) for the new tool's toolkit:
 
 ```bash
-pytest -k "{toolkit}" --all --ext --network -v
+pytest -k "{toolkit}" --with-slow --with-ext --with-network -v
 ```
 
-Filter on the **toolkit** name, not one tool key, so every key in the toolkit and the infra tests parametrized over them run: `example_input`, device consistency, registry integration, the GPU lifecycle test, and the seed tests. `--all --ext` turns on slow, integration and extensive tests. `--network` also runs the tests marked `network`, which call live external services; the suite skips them by default. Tests marked `requires_credential(...)` still skip unless their credentials are set. A detailed log file is generated in `logs/` (project root).
+Filter on the **toolkit** name, not one tool key, so every key in the toolkit and the infra tests parametrized over them run: `example_input`, device consistency, registry integration, the GPU lifecycle test, and the seed tests. `--with-slow --with-ext` turns on slow, integration and extensive tests. `--with-network` also runs the tests marked `network`, which call live external services; the suite skips them by default. Tests marked `requires_credential(...)` still skip unless their credentials are set. A detailed log file is generated in `logs/` (project root).
 
 ---
 
@@ -549,14 +550,21 @@ Here are the same files from {reference_tool} to use as structural templates:
  license + canonical links from Phase 1>
 
 ## README.md Structure
-Follow the structured template in TEMPLATES.md exactly. Four canonical H2 sections in order:
+Follow the structured template in TEMPLATES.md exactly. Canonical H2 sections in order:
 1. `# {Toolkit Display Name}` (plus the badge row above the title and a `> [!NOTE] License: ...` callout)
 2. `## Overview` — 2–3 sentences: who built it, what it does, why useful (link the upstream repo on first mention)
 3. `## Background` — 1–3 paragraphs of biological/algorithmic context with inline paper citations; optional `### Learning Resources` subsection for user-facing explainers (blogs, talks, courses)
-4. `## Tools` — one `### {Tool Display Name} (\`{tool-key}\`)` block per registered tool, each with `#### Applications` and `#### Usage Tips` (critical-parameter tips in bold)
-5. `## Toolkit Notes` — Toolkit-wide guide badges row + bulleted notes that apply to every tool in the toolkit
+4. `## Tools` — the guide badges row, then one `### {Tool Display Name} (\`{tool-key}\`)` block per registered tool, each with `#### Applications`
+5. `## Hardware Compatibility` — generated; never write it by hand. Run `python scripts/generate_hardware_tables.py` once the tools are registered
 
-DO NOT add other H2 sections — schemas, configs, and output specs are auto-generated from Pydantic field descriptions. Read `gene_annotation/pyhmmer/README.md` for the canonical example before drafting. The `> [!NOTE] License: ...` callout MUST agree with `license.yaml`.
+DO NOT add other H2 sections before `## Hardware Compatibility` — schemas, configs, and output specs are auto-generated from Pydantic field descriptions. Read `gene_annotation/pyhmmer/README.md` for the canonical example before drafting. The `> [!NOTE] License: ...` callout MUST agree with `license.yaml`.
+
+## AGENTS.md Structure
+Agent-facing guidance goes in `AGENTS.md` beside the README, with a `CLAUDE.md` symlink to it (`ln -s AGENTS.md CLAUDE.md`). Follow the AGENTS.md template in TEMPLATES.md:
+1. `# {Toolkit Display Name}`
+2. `## Toolkit Notes` — bulleted notes that apply to every tool in the toolkit, including any gated-weights access; omit the section when there are none
+3. `## Backend Differences` — only for a toolkit with a backend besides the reference: one bullet per known difference of that backend from the reference (see `notes/backends.md`)
+4. `## Tools` — one `### {Tool Display Name} (\`{tool-key}\`)` block per registered tool, same heading as the README, holding its usage tips (critical-parameter tips in bold)
 
 ## cite.bib
 Look up the paper's BibTeX citation using the DOI (verify the DOI resolves — do not fabricate). Format:
@@ -794,7 +802,7 @@ CRITICAL RULES:
    - [ ] Run function signature: `def run_*(inputs: *Input, config: *Config) -> *Output`
    - [ ] Run function returns Output with `metadata={}` dict of key parameters
    - [ ] `@tool()` has the 7 required kwargs (key, label, category, input_class, config_class, output_class, description); optional kwargs commonly set: `uses_gpu` (default `False`), `example_input` (factory for parametrized tests)
-   - [ ] `@tool()`: `uses_gpu=True` matches Config `device="cuda"` override
+   - [ ] `@tool()`: `uses_gpu=True` matches a Config inheriting `GPUToolConfig` (`device="gpu"`)
    - [ ] `@tool()`: Optional `device_count` specifies expected device allocation ("1", "1-2", ">=1", etc.)
    - [ ] `@tool()`: `stochastic=True` is set when outputs depend on `config.seed`; the tool advances its own RNG per item (framework does not unroll)
    - [ ] `@tool()`: `metrics_class=<Tool>Metrics` is set when the tool emits scalar metric-like values
@@ -1016,14 +1024,14 @@ Review the **actual diff**, not just the files in isolation, against the quality
    before the first run unless already asked to):
    ```bash
    python3 -m proto_tools.cli deploy --apps {toolkit} --env proto-env
-   pytest --benchmark-toolkit={toolkit} --use-modal --benchmark-report=/tmp/{toolkit}-bench
+   pytest --toolkit={toolkit} --use-modal --benchmark-report=/tmp/{toolkit}-bench
    ```
    `--benchmark-report` is what writes the runtime table into the deployment README;
    without it the benchmarks run but nothing is recorded. Commit that generated README.
 
 6. **Run the full sweep for the new toolkit, as the last step, after the PR exists:**
    ```bash
-   pytest -k "{toolkit}" --all --ext --network
+   pytest -k "{toolkit}" --with-slow --with-ext --with-network
    ```
    This is the final gate on every tool implementation. It runs the toolkit's own
    tests plus every parametrized infra and style test that touches it, on real

@@ -1,15 +1,11 @@
 """AlphaFold3 Structure Prediction Pipeline.
 
-Two execution paths, selected at runtime based on what setup.sh provisioned:
-
-1. Sif path (preferred): invokes ``apptainer exec`` or ``singularity exec``
-   against a pre-built AlphaFold3 container image. Robust across systems.
-2. Env path (fallback): invokes ``python run_alphafold.py`` directly from a
-   source clone of AlphaFold3 installed into the tool's micromamba venv.
+Invokes ``python run_alphafold.py`` directly from the source clone of AlphaFold3
+that setup.sh installs into the tool's micromamba venv.
 
 MSAs are supplied by the caller via the input JSON (proto_tools delegates MSA
 generation to the mmseqs2-homology-search tool), so we pass --norun_data_pipeline and
-skip the sequence databases entirely on both paths.
+skip the sequence databases entirely.
 
 Worker protocol implementation for ToolInstance integration.
 """
@@ -17,17 +13,14 @@ Worker protocol implementation for ToolInstance integration.
 import json
 import os
 import sys
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 # Import from the published standalone_helpers
 from standalone_helpers import (
-    ContainerRuntime,
     get_logger,
     get_subprocess_device_env,
-    resolve_container_runtime,
     resolve_weights_dir,
 )
 
@@ -51,29 +44,8 @@ def _venv_path() -> str:
     return venv_path
 
 
-def _resolve_sif_path(override: str | None = None) -> str | None:
-    """Resolve the AlphaFold3 sif image path, or None if the env path is in use.
-
-    Precedence:
-        1. Caller-supplied override (from tool config's sif_path).
-        2. ``$VENV_PATH/alphafold3.sif`` — written by setup.sh when the sif path is taken.
-
-    Args:
-        override (str | None): Optional explicit sif path from config.
-
-    Returns:
-        str | None: Absolute path to an existing sif file, or None if neither source yields one.
-    """
-    if override:
-        if not os.path.exists(override):
-            raise FileNotFoundError(f"alphafold3: config sif_path does not exist: {override}")
-        return os.path.abspath(override)
-    default = os.path.join(_venv_path(), "alphafold3.sif")
-    return os.path.abspath(default) if os.path.exists(default) else None
-
-
 def _resolve_repo_path() -> str:
-    """Locate the AlphaFold3 source clone written by setup.sh (env path only).
+    """Locate the AlphaFold3 source clone written by setup.sh.
 
     Returns:
         str: Absolute path to the local AlphaFold3 repository containing run_alphafold.py.
@@ -123,7 +95,8 @@ def _extract_structure_and_scores(
         full_metrics = json.load(f)
 
     alphafold3_scores: dict[str, Any] = {}
-    alphafold3_scores["avg_plddt"] = float(np.mean(full_metrics["atom_plddts"]))
+    # AlphaFold 3 writes atom pLDDT on 0-100; proto-tools reports 0-1.
+    alphafold3_scores["avg_plddt"] = float(np.mean(full_metrics["atom_plddts"])) / 100.0
     alphafold3_scores["avg_pae"] = float(np.mean(np.array(full_metrics["pae"])))
     if include_pae_matrix:
         alphafold3_scores["pae"] = full_metrics["pae"]
@@ -131,9 +104,6 @@ def _extract_structure_and_scores(
     alphafold3_scores["iptm"] = summary_metrics.get("iptm")
     alphafold3_scores["chain_pair_iptm"] = summary_metrics.get("chain_pair_iptm")
     alphafold3_scores["ranking_score"] = summary_metrics.get("ranking_score")
-
-    with open(f"{output_dir}/metadata.json", "w") as f:
-        json.dump(alphafold3_scores, f, indent=2)
 
     return cif_path, alphafold3_scores
 
@@ -144,56 +114,24 @@ def _extract_structure_and_scores(
 
 
 class AlphaFold3Model:
-    """Wrapper for AlphaFold3 CLI execution (sif or env path)."""
+    """Wrapper for AlphaFold3 CLI execution."""
 
     def __init__(self) -> None:
         """Initialize model with unresolved paths."""
         self._loaded = False
-        self.sif_path: str | None = None  # set when running via apptainer
-        self.repo_path: str | None = None  # set when running via env
+        self.repo_path: str | None = None
         self.model_dir: str | None = None
-        self.container_runtime: ContainerRuntime | None = None
 
-    def load(self, sif_path: str | None = None) -> None:
-        """Resolve execution-path + weights paths and verify they exist.
+    def load(self) -> None:
+        """Resolve the repo and weights paths and verify they exist.
 
-        Prefers the sif path if either a config override is supplied or setup.sh
-        provisioned ``$VENV_PATH/alphafold3.sif``. Falls back to the env path otherwise.
         Weights resolve from PROTO_ALPHAFOLD3_WEIGHTS_DIR / PROTO_MODEL_CACHE / PROTO_HOME.
-
-        Args:
-            sif_path (str | None): Caller-provided sif path override. Falls through
-                to ``$VENV_PATH/alphafold3.sif`` when unset.
         """
-        # 1. Resolve execution path (sif preferred, env fallback).
-        resolved_sif = _resolve_sif_path(sif_path)
-        if resolved_sif:
-            self.sif_path = resolved_sif
-            venv_path = os.environ.get("VIRTUAL_ENV") or os.environ.get("TOOL_VENV_PATH") or os.environ.get("VENV_PATH")
-            configured_executables: tuple[Path, ...] = ()
-            if venv_path:
-                venv_bin = Path(venv_path) / "bin"
-                configured_executables = (
-                    venv_bin / "apptainer",
-                    venv_bin / "singularity",
-                )
-            try:
-                self.container_runtime = resolve_container_runtime(
-                    resolved_sif,
-                    configured_executables=configured_executables,
-                )
-            except FileNotFoundError as exc:
-                raise FileNotFoundError(
-                    "alphafold3: a sif image is configured but no Apptainer or "
-                    "Singularity executable is available in the tool environment "
-                    "or on PATH"
-                ) from exc
-            logger.debug("AlphaFold3: using sif path %s", self.sif_path)
-        else:
-            self.repo_path = _resolve_repo_path()
-            logger.debug("AlphaFold3: using env path, repo at %s", self.repo_path)
+        # 1. Resolve the AlphaFold3 source clone setup.sh wrote.
+        self.repo_path = _resolve_repo_path()
+        logger.debug("AlphaFold3: repo at %s", self.repo_path)
 
-        # 2. Resolve weights (same logic on both paths).
+        # 2. Resolve weights.
         weights_dir = resolve_weights_dir("alphafold3")
         if not weights_dir:
             raise FileNotFoundError(
@@ -225,13 +163,10 @@ class AlphaFold3Model:
         num_recycles: int,
         num_diffusion_samples: int,
     ) -> list[str]:
-        """Build the AlphaFold3 subprocess argv for whichever path is active."""
+        """Build the AlphaFold3 subprocess argv."""
         assert self.model_dir is not None  # set by load()
 
-        # Apptainer requires an absolute destination for every bind.  Tool callers
-        # are allowed to pass relative artifact paths, so normalize every path that
-        # crosses the nested-container boundary here rather than imposing an
-        # undocumented restriction on the public API.
+        # Callers may pass relative artifact paths; run_alphafold.py wants absolute ones.
         input_json_path = os.path.abspath(input_json_path)
         output_dir = os.path.abspath(output_dir)
         model_dir = os.path.abspath(self.model_dir)
@@ -245,37 +180,6 @@ class AlphaFold3Model:
             "--norun_data_pipeline",
         ]
 
-        if self.sif_path is not None:
-            # Sif path: use `exec` rather than `run` so Docker-derived images
-            # with CMD-only runscripts do not treat AF3 flags as the executable.
-            # The lab BYO image stores AF3 at /app/alphafold; the proto-built
-            # image stores it at /opt/alphafold3.
-            input_dir = os.path.dirname(input_json_path)
-            if self.container_runtime is None:
-                raise RuntimeError("alphafold3: container runtime was not resolved during load")
-            command: list[str] = self.container_runtime.build_exec_command(
-                arguments=common_args,
-                binds=[
-                    (input_dir, input_dir),
-                    (output_dir, output_dir),
-                    (model_dir, model_dir),
-                ],
-                entrypoint=[
-                    "sh",
-                    "-lc",
-                    "if [ -f /app/alphafold/run_alphafold.py ]; then "
-                    'exec python3 /app/alphafold/run_alphafold.py "$@"; '
-                    "elif [ -f /opt/alphafold3/run_alphafold.py ]; then "
-                    'exec python /opt/alphafold3/run_alphafold.py "$@"; '
-                    'else exec python3 run_alphafold.py "$@"; fi',
-                    "alphafold3",
-                ],
-                environment={"LD_LIBRARY_PATH": "/usr/lib/x86_64-linux-gnu"},
-                gpu=True,
-            )
-            return command
-
-        # Env path: direct python subprocess against the cloned repo.
         assert self.repo_path is not None
         return [
             sys.executable,
@@ -288,7 +192,6 @@ class AlphaFold3Model:
         input_json_path: str,
         output_dir: str,
         device: str,
-        sif_path: str | None = None,
         verbose: bool = False,
         include_pae_matrix: bool = False,
         num_recycles: int = 10,
@@ -297,14 +200,13 @@ class AlphaFold3Model:
         """Run AlphaFold3 prediction.
 
         MSA generation is handled in the main process before calling this method.
-        This method runs AlphaFold3 with --norun_data_pipeline via whichever
-        execution path setup.sh provisioned (sif preferred, env fallback).
+        This method runs AlphaFold3 with --norun_data_pipeline against the source
+        clone setup.sh provisioned.
 
         Args:
             input_json_path (str): Path to AlphaFold3 input JSON file (MSAs already populated).
             output_dir (str): Directory for output files.
             device (str): Device for subprocess environment (e.g., "cuda:0").
-            sif_path (str | None): Optional explicit override for the sif image path.
             verbose (bool): Whether to print progress messages.
             include_pae_matrix (bool): Attach the full per-residue PAE matrix.
             num_recycles (int): Recycling iterations (AF3 --num_recycles, default 10).
@@ -318,7 +220,7 @@ class AlphaFold3Model:
             AlphaFold3ExecutionError: If AlphaFold3 execution fails.
         """
         if not self._loaded:
-            self.load(sif_path=sif_path)
+            self.load()
 
         input_json_path = os.path.abspath(input_json_path)
         output_dir = os.path.abspath(output_dir)
@@ -335,11 +237,12 @@ class AlphaFold3Model:
             counter += 1
         os.makedirs(output_dir)
         if counter > 1:
-            logger.debug(f"Output dir existed, created new directory: {output_dir}")
+            # Loud, because a kept root silently holding results under another name is hard to spot.
+            logger.warning(f"Output dir existed, wrote this run to {output_dir} instead of {original_output_dir}")
 
         run_cmds = self._build_cmd(input_json_path, output_dir, num_recycles, num_diffusion_samples)
 
-        logger.debug("Executing AlphaFold3 (%s path)...", "sif" if self.sif_path else "env")
+        logger.debug("Executing AlphaFold3...")
         logger.debug(f"  Input: {input_json_path}")
         logger.debug(f"  Output: {output_dir}")
         logger.debug(f"  Model dir: {self.model_dir}")
@@ -349,13 +252,13 @@ class AlphaFold3Model:
 
         # Always capture stderr (teed to the terminal when verbose) so a CUDA OOM is detected
         # whether or not verbose streaming is on.
-        from standalone_helpers import is_cuda_oom, raise_oom, run_teed
+        from standalone_helpers import is_gpu_oom, raise_oom, run_teed
 
         returncode, _stdout, stderr = run_teed(run_cmds, env=env, verbose=verbose)
 
         if returncode != 0:
             stderr_tail = " | ".join(stderr.strip().splitlines()) or "<no stderr>"
-            if is_cuda_oom(stderr_tail):
+            if is_gpu_oom(stderr_tail):
                 raise_oom(
                     "alphafold3", hint="Shorten the sequences / reduce ligand atoms, or use a GPU with more memory."
                 )
@@ -403,7 +306,6 @@ def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
         input_json_path=input_dict["input_json_path"],
         output_dir=input_dict["output_dir"],
         device=input_dict["device"],
-        sif_path=input_dict.get("sif_path"),
         verbose=input_dict["verbose"],
         include_pae_matrix=input_dict["include_pae_matrix"],
         num_recycles=input_dict["num_recycles"],

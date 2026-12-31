@@ -13,10 +13,10 @@ from pydantic import Field
 
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -40,7 +40,7 @@ class MockCLIToolInput(BaseToolInput):
     )
 
 
-class MockCLIToolConfig(BaseConfig):
+class MockCLIToolConfig(GPUToolConfig):
     """Config for mock CLI tool.
 
     Attributes:
@@ -48,12 +48,9 @@ class MockCLIToolConfig(BaseConfig):
         scale_factor (float): Scale factor applied to input data.
     """
 
-    device: str = ConfigField(
-        default="cuda",
-        title="Device",
-        description="Device to run on",
-        include_in_key=False,
-    )
+    def cpu_warning(self) -> str | None:
+        """Return None to suppress CPU warnings in tests."""
+        return None
 
     scale_factor: float = ConfigField(
         default=2.0,

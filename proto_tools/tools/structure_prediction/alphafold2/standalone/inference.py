@@ -460,6 +460,10 @@ def _per_term_gradients(af_model: Any, term_names: list[str]) -> Any:
 # unpaired rows are block-diagonal, and ColabDesign uses 21 for gaps.
 _AA_GAP = 21
 
+# Match stock AlphaFold2's eval-time BERT MSA masking (0.15 replace fraction, 0.7 MASK);
+# ColabDesign disables it by default for design, so prediction sets opt["mlm"] explicitly per call.
+_MSA_MASK_OPTIONS = {"replace_fraction": 0.15, "uniform_prob": 0.1, "profile_prob": 0.1, "same_prob": 0.1}
+
 
 def _build_combined_multimer_msa(
     *,
@@ -603,8 +607,8 @@ class AlphaFold2Model:
         self._jax: Any | None = None
         self._jnp: Any | None = None
         self._mk_af_model: Any | None = None
-        self._models: dict[tuple[str, bool, bool, str], Any] = {}
-        self._model_defaults: dict[tuple[str, bool, bool, str], dict[str, Any]] = {}
+        self._models: dict[tuple[str, bool, bool, str, bool], Any] = {}
+        self._model_defaults: dict[tuple[str, bool, bool, str, bool], dict[str, Any]] = {}
 
     def load(self, device: str, verbose: bool = False) -> None:
         """Load ColabDesign entrypoints and resolve parameter locations.
@@ -644,9 +648,14 @@ class AlphaFold2Model:
         use_multimer: bool,
         use_msa: bool,
         recycle_mode: str = "last",
+        use_mlm: bool,
     ) -> Any:
-        """Return a cached ColabDesign model, creating one if needed."""
-        key = (protocol, use_multimer, use_msa, recycle_mode)
+        """Return a cached ColabDesign model, creating one if needed.
+
+        ``use_mlm`` is traced into the jitted graph, so it is part of the cache key to keep
+        prediction and hallucination-gradient models separate.
+        """
+        key = (protocol, use_multimer, use_msa, recycle_mode, use_mlm)
         model = self._models.get(key)
         if model is not None:
             return model
@@ -656,9 +665,13 @@ class AlphaFold2Model:
             "use_multimer": use_multimer,
             "data_dir": self.params_dir,
             "recycle_mode": recycle_mode,
+            "use_mlm": use_mlm,
         }
         if use_msa:
             model_kwargs["optimize_seq"] = False
+            # AlphaFold2 clusters the extra rows onto the sampled ones at inference, ungated; off,
+            # the profile blocks of msa_feat are filled with copies of the rows themselves.
+            model_kwargs["use_cluster_profile"] = True
             model_kwargs["num_msa"] = 512
             model_kwargs["num_extra_msa"] = 1024
 
@@ -679,7 +692,7 @@ class AlphaFold2Model:
         }
         return model
 
-    def _restore_model_defaults(self, key: tuple[str, bool, bool, str], model: Any) -> None:
+    def _restore_model_defaults(self, key: tuple[str, bool, bool, str, bool], model: Any) -> None:
         """Restore callbacks and opt weights to baseline before request-specific setup."""
         defaults = self._model_defaults.get(key)
         if defaults is None:
@@ -750,8 +763,7 @@ class AlphaFold2Model:
         *,
         complex_data: dict[str, Any],
         num_recycles: int = 3,
-        model_num: int = 1,
-        num_ensemble_models: int = 1,
+        active_models: list[int],
         seed: int | None = None,
         msa_a3m_content: str | None = None,
         per_chain_msas_a3m: list[str | None] | None = None,
@@ -761,13 +773,19 @@ class AlphaFold2Model:
         verbose: bool = False,
         include_pae_matrix: bool = False,
     ) -> dict[str, Any]:
-        """Run AlphaFold2 prediction on one complex."""
+        """Fold one complex for each parameter set in ``active_models`` and return one candidate per set.
+
+        ``active_models`` uses 1-based AlphaFold2 parameter set indices; candidates are returned in
+        the same order with per-model coordinates and confidence metrics. Ranking is performed on
+        the host so both backends share one ranking rule.
+        """
         self._ensure_loaded(device, verbose=verbose)
 
         use_multimer = complex_data["num_chains"] > 1
         use_msa = msa_a3m_content is not None or bool(per_chain_msas_a3m and any(per_chain_msas_a3m))
-        loading = ("hallucination", use_multimer, use_msa, "last") not in self._models
-        af_model = self._get_model(use_multimer=use_multimer, use_msa=use_msa)
+        loading = ("hallucination", use_multimer, use_msa, "last", True) not in self._models
+        af_model = self._get_model(use_multimer=use_multimer, use_msa=use_msa, use_mlm=True)
+        af_model.opt["mlm"] = dict(_MSA_MASK_OPTIONS)
         if loading:
             # Replace the loading status; the caller's progress bar reports each structure after this.
             logger.update_status("Folding structure", level=logging.DEBUG)
@@ -785,31 +803,42 @@ class AlphaFold2Model:
                 af_model, complex_data, msa_a3m_content, per_chain_msas_a3m, unpaired_per_chain_msas_a3m
             )
 
-        predict_kwargs: dict[str, Any] = {
-            "num_recycles": num_recycles,
-            "seed": seed,
-            "verbose": verbose,
-        }
-        if num_ensemble_models > 1:
-            predict_kwargs["num_models"] = num_ensemble_models
-        else:
-            predict_kwargs["models"] = [model_num - 1]
-
+        import jax
         from standalone_helpers import oom_guard
 
         with oom_guard("alphafold2", hint="Shorten the sequence or lower num_recycles."):
-            af_model.predict(**predict_kwargs)
+            af_model.predict(
+                models=[number - 1 for number in active_models],
+                # _get_model_nums keeps only the first opt["num_models"] of them, which defaults to 1.
+                num_models=len(active_models),
+                num_recycles=num_recycles,
+                seed=seed,
+                verbose=verbose,
+            )
 
-        aux = getattr(af_model, "aux", {})
-        metrics = _extract_metrics(aux, include_pae_matrix=include_pae_matrix)
-        return {
-            "pdb": af_model.save_pdb(),
-            "avg_plddt": metrics["avg_plddt"],
-            "ptm": metrics["ptm"],
-            "iptm": metrics.get("iptm"),
-            "avg_pae": metrics["avg_pae"],
-            "pae": metrics.get("pae"),
-        }
+        # run() stacks the parameter sets' outputs here, in the order asked for; af_model.aux
+        # averages them, which is what one candidate a set replaces.
+        stacked = af_model.aux["all"]
+        candidates: list[dict[str, Any]] = []
+        for index, model_num in enumerate(active_models):
+            one = jax.tree_util.tree_map(lambda leaf, at=index: leaf[at], stacked)
+            metrics = _extract_metrics(one, include_pae_matrix=include_pae_matrix)
+            candidate: dict[str, Any] = {
+                "model_num": model_num,
+                # save_pdb writes a MODEL record per leading-axis entry, so one entry is one model.
+                "pdb": af_model.save_pdb(
+                    aux={"all": jax.tree_util.tree_map(lambda leaf, at=index: leaf[at : at + 1], stacked)}
+                ),
+                "avg_plddt": metrics["avg_plddt"],
+                "ptm": metrics["ptm"],
+                "avg_pae": metrics["avg_pae"],
+            }
+            if "iptm" in metrics:
+                candidate["iptm"] = metrics["iptm"]
+            if "pae" in metrics:
+                candidate["pae"] = metrics["pae"]
+            candidates.append(candidate)
+        return {"candidates": candidates}
 
     # -------------------------------------------------------------------------
     # Design gradient computation (all protocols)
@@ -969,13 +998,15 @@ class AlphaFold2Model:
         """
         self._ensure_loaded(device, verbose=verbose)
         # MSA mode drops params["seq"], the parameter the relaxed state is injected into.
-        key = (protocol, use_multimer, False, recycle_mode)
+        # Masking corrupts the MSA from a drawn key, so the design protocols run without it.
+        key = (protocol, use_multimer, False, recycle_mode, False)
         loading = key not in self._models
         af_model = self._get_model(
             protocol=protocol,
             use_multimer=use_multimer,
             use_msa=False,
             recycle_mode=recycle_mode,
+            use_mlm=False,
         )
         if loading:
             logger.update_status("Computing gradient", level=logging.DEBUG)
@@ -1052,8 +1083,7 @@ def dispatch(input_dict: dict[str, Any]) -> dict[str, Any]:
         return _model.predict(
             complex_data=input_dict["complex_data"],
             num_recycles=input_dict["num_recycles"],
-            model_num=input_dict["model_num"],
-            num_ensemble_models=input_dict["num_ensemble_models"],
+            active_models=input_dict["active_models"],
             seed=input_dict["seed"],
             msa_a3m_content=input_dict.get("msa_a3m_content"),
             per_chain_msas_a3m=input_dict.get("per_chain_msas_a3m"),

@@ -1,13 +1,16 @@
 """Minimal HTTP client for the hosted Paperclip literature service.
 
-Paperclip runs entirely on GXL's servers and exposes each operation as a tool on its MCP
-endpoint, so this module calls them directly with ``requests`` without adding a dependency.
+Paperclip runs entirely on GXL's servers, so this module calls it directly with ``requests``
+without adding a dependency. Every request carries an ``X-API-Key`` or ``Authorization: Bearer``
+header.
 
-- Each operation is a JSON-RPC ``tools/call`` to ``{base_url}/mcp`` naming one Paperclip tool
-  (``search``, ``lookup``, ``grep``, ``cat``) with typed arguments, authenticated with an
-  ``X-API-Key`` or ``Authorization: Bearer`` header. The reply is formatted text.
-- A search, a multi-hit lookup, and a corpus grep name a saved result id in that text; the
-  structured hits are read from ``/api/cli/results/{result_id}``.
+- ``search``, ``lookup`` and ``cat`` are JSON-RPC ``tools/call`` requests to ``{base_url}/mcp`` with
+  typed arguments. The reply is formatted text, and a command that failed is not marked as an error.
+- ``grep`` is a command line sent to ``/api/cli/execute``, whose reply has an exit code. A lookup that
+  finds nothing is confirmed there too. Unknown options are ignored without an error, and search ranks
+  differently there.
+- A search, a multi-hit lookup, and a corpus grep save a result; the structured hits are read from
+  ``/api/cli/results/{result_id}``.
 - Paper metadata and line-numbered text are files under ``/papers/{document_id}/``. ``cat``
   returns ``L<n>: text`` lines and stops at 50,000 characters, so long ranges are read in pages.
 """
@@ -19,6 +22,7 @@ import json
 import logging
 import os
 import re
+import shlex
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -38,6 +42,8 @@ _BACKOFF_SECONDS = 1.0
 _RESULT_ID = re.compile(r"\b([smr]_[0-9a-f]{4,})\b")
 #: One line of a paper as ``cat`` and in-paper ``grep`` return it.
 _NUMBERED_LINE = re.compile(r"^L(\d+):")
+#: Terminal styling in command-line replies.
+_TERMINAL_STYLE = re.compile(r"\x1b\[[\d;]*m")
 #: ``cat`` appends this when a reply reaches its character limit, possibly mid-line.
 _TRUNCATED = "[output truncated at"
 #: Upper bound for "to the end of the file"; a reply that is not cut off has reached the end.
@@ -58,6 +64,10 @@ class PaperclipAuthError(PaperclipError):
 
 class PaperclipCommandError(PaperclipError):
     """The service ran the tool but reported a failure."""
+
+
+class PaperclipNoAnswerError(PaperclipError):
+    """A search named no saved result, which it does even when nothing matches."""
 
 
 @dataclass
@@ -135,20 +145,11 @@ class PaperclipClient:
             raise PaperclipError(f"Paperclip rate limit reached for {what} (HTTP 429): {detail or ''}".rstrip())
         raise PaperclipError(f"Paperclip returned HTTP {status} for {what}: {response.text[:500]}")
 
-    def call(self, tool: str, arguments: dict[str, Any]) -> PaperclipToolResult:
-        """Call one Paperclip tool; arguments that are None or False are left out."""
-        sent = {key: value for key, value in arguments.items() if value is not None and value is not False}
-        what = f"{tool} {json.dumps(sent)}"
-        self._call_id += 1
-        payload = {
-            "jsonrpc": "2.0",
-            "id": self._call_id,
-            "method": "tools/call",
-            "params": {"name": tool, "arguments": sent},
-        }
+    def _post(self, path: str, payload: dict[str, Any], what: str) -> dict[str, Any]:
+        """Send one JSON request and return its JSON reply."""
         response = request_with_retry(
             lambda: self._session.post(
-                f"{self.base_url}/mcp", json=payload, headers=self._headers(), timeout=self.timeout_seconds
+                f"{self.base_url}{path}", json=payload, headers=self._headers(), timeout=self.timeout_seconds
             ),
             retries=_HTTP_RETRIES,
             backoff_seconds=_BACKOFF_SECONDS,
@@ -160,6 +161,20 @@ class PaperclipClient:
             raise PaperclipError(f"Paperclip returned non-JSON output for {what}") from exc
         if not isinstance(data, dict):
             raise PaperclipError(f"Paperclip returned an unexpected reply for {what}")
+        return data
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> PaperclipToolResult:
+        """Call one Paperclip tool; arguments that are None or False are left out."""
+        sent = {key: value for key, value in arguments.items() if value is not None and value is not False}
+        what = f"{tool} {json.dumps(sent)}"
+        self._call_id += 1
+        payload = {
+            "jsonrpc": "2.0",
+            "id": self._call_id,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": sent},
+        }
+        data = self._post("/mcp", payload, what)
         error = data.get("error")
         if error is not None:
             message = error.get("message", "unknown error") if isinstance(error, dict) else str(error)
@@ -174,6 +189,15 @@ class PaperclipClient:
             raise PaperclipCommandError(f"Paperclip {what} failed: {output[:500]}")
         match = _RESULT_ID.search(output)
         return PaperclipToolResult(tool=tool, output=output, result_id=match.group(1) if match else None, raw=data)
+
+    def _execute(self, *words: str) -> PaperclipToolResult:
+        """Run one Paperclip command line; a non-zero exit code raises with the service's message."""
+        command = shlex.join(words)
+        data = self._post("/api/cli/execute", {"command": command}, command)
+        output = _TERMINAL_STYLE.sub("", data.get("output") or "")
+        if data.get("exit_code") != 0:
+            raise PaperclipCommandError(f"Paperclip {command} failed: {output[:500]}")
+        return PaperclipToolResult(tool=words[0], output=output, result_id=data.get("result_id"), raw=data)
 
     def fetch_result_papers(self, result_id: str) -> list[dict[str, Any]]:
         """Read the structured hit list saved under a result id."""
@@ -208,40 +232,55 @@ class PaperclipClient:
         journal: str | None = None,
         author: str | None = None,
         article_type: str | None = None,
-    ) -> tuple[str | None, list[dict[str, Any]]]:
-        """Search the selected corpora; return the saved result id and its structured hits."""
-        result = self.call(
-            "search",
-            {
-                "query": query,
-                "source": ",".join(sources),
-                "limit": limit,
-                "exact": exact,
-                "since": since,
-                "year": None if year is None else str(year),
-                "journal": journal,
-                "author": author,
-                "article_type": article_type,
-            },
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """Search the selected corpora; return the saved result id and its structured hits.
+
+        A search saves a result even when nothing matches. A reply that names none is an intermittent
+        service failure, so the search is retried.
+        """
+        arguments = {
+            "query": query,
+            "source": ",".join(sources),
+            "limit": limit,
+            "exact": exact,
+            "since": since,
+            "year": None if year is None else str(year),
+            "journal": journal,
+            "author": author,
+            "article_type": article_type,
+        }
+
+        def saved_result_id() -> str:
+            result = self.call("search", arguments)
+            if result.result_id is None:
+                raise PaperclipNoAnswerError(f"Paperclip search saved no result: {result.output[:500]!r}")
+            return result.result_id
+
+        result_id = request_with_retry(
+            saved_result_id,
+            retries=_HTTP_RETRIES,
+            backoff_seconds=_BACKOFF_SECONDS,
+            retryable_exceptions=(PaperclipNoAnswerError,),
         )
-        if result.result_id is None:
-            return None, []
-        return result.result_id, self.fetch_result_papers(result.result_id)
+        return result_id, self.fetch_result_papers(result_id)
 
     def lookup(self, field: str, value: str, *, limit: int) -> tuple[str | None, list[dict[str, Any]]]:
         """Find papers by a metadata field and return any saved result ID and the hits.
 
         Paperclip saves a result only for some lookups. Without one, each listed paper's
-        ``meta.json`` stands in for its saved hit.
+        ``meta.json`` stands in for its saved hit. A reply that lists no paper may be a failure, so the
+        same lookup is repeated as a command, which raises if it fails.
         """
         result = self.call("lookup", {"field": field, "value": value, "limit": limit})
         if result.result_id is not None:
             return result.result_id, self.fetch_result_papers(result.result_id)
-        paths = [
-            f"/papers/{document_id}/meta.json" for document_id in dict.fromkeys(_LOOKUP_ID_LINE.findall(result.output))
-        ]
-        if not paths:
+        document_ids = _LOOKUP_ID_LINE.findall(result.output)
+        if not document_ids:
+            listing = json.loads(self._execute("lookup", "--json", "-n", str(limit), field, value).output)
+            document_ids = [paper["document_id"] for paper in listing["results"]]
+        if not document_ids:
             return None, []
+        paths = [f"/papers/{document_id}/meta.json" for document_id in dict.fromkeys(document_ids)]
         with ThreadPoolExecutor(max_workers=min(_LOOKUP_WORKERS, len(paths))) as pool:
             return None, [json.loads(text) for text in pool.map(propagate(self.read_file), paths)]
 
@@ -256,17 +295,14 @@ class PaperclipClient:
         exhaustive: bool = False,
     ) -> PaperclipToolResult:
         """Run a regular-expression search over one file or a whole corpus directory."""
-        return self.call(
-            "grep",
-            {
-                "pattern": pattern,
-                "path": path,
-                "ignore_case": ignore_case,
-                "max_count": max_matches,
-                "context": context_lines or None,
-                "exhaustive": exhaustive,
-            },
-        )
+        options = ["-i"] if ignore_case else []
+        if max_matches is not None:
+            options += ["-m", str(max_matches)]
+        if context_lines:
+            options += ["-C", str(context_lines)]
+        if exhaustive:
+            options.append("--exhaustive")
+        return self._execute("grep", *options, "-e", pattern, path)
 
     def read_file(self, path: str) -> str:
         """Return the text of a small file, such as a paper's ``meta.json``."""

@@ -24,7 +24,7 @@ from pydantic import Field, computed_field, field_validator
 
 from proto_tools.utils.tool_io import BaseToolInput, BaseToolOutput
 from proto_tools.tools.tool_registry import tool
-from proto_tools.utils import BaseConfig, ConfigField
+from proto_tools.utils import BaseConfig, ConfigField, GPUToolConfig
 
 logger = logging.getLogger(__name__)
 
@@ -68,27 +68,17 @@ class {ToolName}Input(BaseToolInput):
         return v
 
 
-class {ToolName}Config(BaseConfig):
+class {ToolName}Config(GPUToolConfig):  # BaseConfig for CPU tools
     """Configuration object for {ToolName}.
 
-    Inherits device (default: "cpu"), verbose, and timeout from BaseConfig.
-    GPU tools MUST override device default to "cuda".
+    GPU tools (uses_gpu=True) inherit GPUToolConfig, which defaults device to "gpu";
+    registration refuses a GPU tool on any other base. CPU tools inherit BaseConfig
+    (device "cpu"). Do not redeclare device to restate either default.
 
     Attributes:
         param1 (int): Description. Default: 4.
         param2 (float): Description. Range: (0, 1]. Default: 0.5.
-        device (str): Overridden for GPU tools. Inherited "cpu" for CPU tools.
     """
-
-    # --- GPU tools ONLY: Override device default ---
-    # GPU-enabled tools MUST set device="cuda" (DeviceManager allocates specific GPUs)
-    # CPU-only tools inherit device="cpu" from BaseConfig — do NOT add a device field
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",  # REQUIRED for GPU tools (uses_gpu=True); OMIT this for CPU tools
-        description="Device to run the model on (e.g., 'cuda', 'cpu')",
-        include_in_key=False,
-    )
 
     # --- Model configuration (use reload_on_change=True for worker restarts) ---
     # Parameters like model_checkpoint, model_size, etc. that require full
@@ -234,7 +224,7 @@ def example_input():
     config_class={ToolName}Config,
     output_class={ToolName}Output,
     description="One-line description of what this tool does",
-    uses_gpu=False,  # Set True for GPU/AI model tools (MUST also override device="cuda" in Config)
+    uses_gpu=False,  # Set True for GPU/AI model tools (MUST also inherit GPUToolConfig in Config)
     device_count="1",  # Optional: Device count requirement ("1", "1-2", ">=1", "<=2"). Defaults to "1"
     example_input=example_input,  # Factory returning minimal valid input for parametrized tests
     # cacheable=True,  # Optional: enable wrapper cache
@@ -329,7 +319,7 @@ def test_export_csv(tmp_path):
 def test_gpu_execution():
     """GPU dispatch test — auto-skipped if no GPU is visible."""
     inputs = {ToolName}Input(sequences=["ATGCGT"])
-    config = {ToolName}Config(device="cuda")
+    config = {ToolName}Config(device="gpu")
     result = run_{tool_key_snake}(inputs, config)
     assert result.success
 ```
@@ -338,7 +328,7 @@ def test_gpu_execution():
 
 ## README.md Template — [Subagent 2: README + cite.bib + license.yaml + links.yaml]
 
-Create `tools/{category}/{toolkit}/README.md` using the structured template. Schemas / configs / output specs are auto-generated from Pydantic field descriptions, so the README focuses on prose — biology, when to use, and per-tool tips. The four H2 sections are canonical: `Overview`, `Background`, `Tools`, `Toolkit Notes`.
+Create `tools/{category}/{toolkit}/README.md` using the structured template. Schemas / configs / output specs are auto-generated from Pydantic field descriptions, so the README focuses on prose — biology and when to use each tool. The H2 sections are canonical: `Overview`, `Background`, `Tools`, then the generated `Hardware Compatibility`. Usage tips and toolkit notes go in `AGENTS.md` (template below).
 
 ```markdown
 <a href="https://proto.evodesign.org/docs/tools/{category-kebab}/{toolkit-kebab}"><img align="right" src="https://img.shields.io/badge/View_Docs-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="View Docs"></a><a href="examples/example.ipynb"><img align="right" src="https://img.shields.io/badge/Example_Notebook-2e7d32?style=flat-square&logo=data:image/svg+xml;base64,…" alt="Example Notebook"></a>
@@ -365,6 +355,8 @@ Create `tools/{category}/{toolkit}/README.md` using the structured template. Sch
 
 ## Tools
 
+<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+
 ### {Tool Display Name} (`{tool-key}`)
 
 [One sentence on what the tool does and what it returns.]
@@ -373,30 +365,44 @@ Create `tools/{category}/{toolkit}/README.md` using the structured template. Sch
 
 [1–2 sentences on the typical research question this tool answers and how it fits in a pipeline.]
 
-#### Usage Tips
-
-- **Critical-parameter name explained in bold.** Followed by a short explanation including units, defaults, and the most common failure mode.
-- **Second tip in bold.** Explanation including any non-obvious interaction with other config fields.
-
 [Repeat the H3 + H4 block per tool in the toolkit.]
 
-## Toolkit Notes
+## Hardware Compatibility
 
-<a href="https://proto.evodesign.org/docs/tools/guides/tool-persistence"><img src="https://img.shields.io/badge/Tool_Persistence_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Tool Persistence guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/device-management"><img src="https://img.shields.io/badge/Device_Management_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Device Management guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/parallel-execution"><img src="https://img.shields.io/badge/Parallel_Execution_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Parallel Execution guide"></a> <a href="https://proto.evodesign.org/docs/tools/guides/cloud-inference"><img src="https://img.shields.io/badge/Cloud_Inference_→-046e7a?style=flat-square&logo=readthedocs&logoColor=white" alt="Cloud Inference guide"></a>
+<generated by scripts/generate_hardware_tables.py from standalone/platforms.yaml>
+```
+
+Create `tools/{category}/{toolkit}/AGENTS.md` for agent-facing guidance, and link `CLAUDE.md` to it with `ln -s AGENTS.md CLAUDE.md`:
+
+```markdown
+# {Toolkit Display Name}
+
+## Toolkit Notes
 
 These apply to every {Toolkit Display Name} tool in this toolkit (`{tool-key-1}`, `{tool-key-2}`, ...).
 
 - **First toolkit-wide note in bold.** Explanation covering execution mode (CPU/GPU, SIMD, etc.), install footprint, or memory characteristics that apply to every tool in the toolkit.
 - **Second note in bold.** Explanation of cross-tool behaviour (shared resources, thresholds, threading model, etc.).
+
+## Tools
+
+### {Tool Display Name} (`{tool-key}`)
+
+- **Critical-parameter name explained in bold.** Followed by a short explanation including units, defaults, and the most common failure mode.
+- **Second tip in bold.** Explanation including any non-obvious interaction with other config fields.
+
+[Repeat the H3 block per tool in the toolkit, with the same heading as in the README.]
 ```
 
 Conventions:
-- Use the canonical four H2 sections (`Overview`, `Background`, `Tools`, `Toolkit Notes`) verbatim — `get_readme_sections()` parses on these exact names.
+- Use the canonical three H2 sections (`Overview`, `Background`, `Tools`) verbatim in the README, and `Toolkit Notes`, `Backend Differences` (optional) and `Tools` in AGENTS.md — `get_readme_sections()` parses on these exact names.
+- `## Hardware Compatibility` comes directly after `## Tools` and is generated: run `python scripts/generate_hardware_tables.py` after registering the tools or editing `standalone/platforms.yaml`. `tests/style_consistency_tests/test_hardware_tables.py` fails while it is missing or stale.
 - `### Learning Resources` is optional under `## Background` and is excluded from `get_tool_docs()` by default — use it for user-facing explainers (blogs, talks, course pages) rather than agent-readable spec.
 - Per-tool H3 heading must be `{Tool Display Name} (\`{tool-key}\`)` — the parser extracts the tool key from the backticks.
-- `#### Applications` and `#### Usage Tips` are the canonical H4s under each tool.
+- `#### Applications` is the canonical H4 under each tool in the README. A tool's usage tips sit directly under its H3 in AGENTS.md.
+- If `license.yaml` declares `weights.access`, AGENTS.md's `## Toolkit Notes` must mention that the weights are gated.
 - Docs URL pattern is `https://proto.evodesign.org/docs/tools/{category-kebab}/{toolkit-kebab}` — both segments kebab-cased (e.g. `gene-annotation/promoter-calculator`, `database-retrieval/sequence-fetch`).
-- Read a recently-rewritten toolkit (e.g. `gene_annotation/pyhmmer/README.md`) to copy the exact badge SVG data and Toolkit Notes badge row.
+- Read a recently-rewritten toolkit (e.g. `gene_annotation/pyhmmer/README.md`) to copy the exact badge SVG data and the guide badges row under `## Tools`.
 
 ---
 

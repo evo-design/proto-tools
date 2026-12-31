@@ -39,7 +39,7 @@ class InterfacePDockQ2(BaseModel):
         chain_id (str): Chain whose interface these metrics describe.
         neighbor_chains (str): Sorted, concatenated IDs of chains this one
             contacts (e.g. ``"BC"`` if ``chain_id`` contacts B and C).
-        if_plddt (float): Mean pLDDT (0-100 scale) over interface residues of
+        if_plddt (float): Mean pLDDT (0-1 scale) over interface residues of
             ``chain_id``.
         norm_pae (float): Mean of ``1 / (1 + (PAE / 10)^2)`` over contact
             residue pairs for this chain.
@@ -52,7 +52,7 @@ class InterfacePDockQ2(BaseModel):
     neighbor_chains: str = Field(
         title="Neighbor Chains", description="Concatenated chain IDs that contact this chain at the interface"
     )
-    if_plddt: float = Field(title="Interface pLDDT", description="Mean interface pLDDT on the 0-100 scale")
+    if_plddt: float = Field(title="Interface pLDDT", description="Mean interface pLDDT on the 0-1 scale")
     norm_pae: float = Field(
         title="Normalized PAE",
         description="Normalized PAE confidence averaged over interface contact pairs; 0-1, higher is more confident",
@@ -70,7 +70,7 @@ class PDockQ2Metrics(Metrics):
         pdockq2 (float): Overall pDockQ2 score in ``[0, 1]``. Mean of
             ``pmidockq`` over non-binder target chains that contact the binder.
             Always present.
-        avg_interface_plddt (float): Mean ``if_plddt`` (0-100 scale) averaged
+        avg_interface_plddt (float): Mean ``if_plddt`` (0-1 scale) averaged
             across the same target chains used for ``pdockq2``. Always present.
         avg_interface_pae (float): Mean ``norm_pae`` (0-1 scale) averaged
             across the same target chains used for ``pdockq2``. Always present.
@@ -95,7 +95,7 @@ class PDockQ2Metrics(Metrics):
             "availability": "always",
             "type": "float",
             "min": 0.0,
-            "max": 100.0,
+            "max": 1.0,
             "better_values_are": "higher",
         },
         "avg_interface_pae": {
@@ -320,7 +320,7 @@ def run_pdockq2(
 
         # Weight each residue's confidence by the number of inter-chain contacts it makes.
         contact_counts = contact_block.sum(axis=1)
-        if_plddt = float(np.average(plddt_100[rows_mask], weights=contact_counts))
+        if_plddt_100 = float(np.average(plddt_100[rows_mask], weights=contact_counts))
 
         # Transform each contact's PAE as 1 / (1 + (PAE / 10)^2) and average
         pae_values = pae[rows_mask][contact_block]
@@ -331,12 +331,13 @@ def run_pdockq2(
         neighbor_chains_str = "".join(neighbor_chains)
 
         # Map interface pLDDT times normalized PAE through the pmiDockQ sigmoid
-        pmidockq = _pmidockq_sigmoid(if_plddt * norm_pae)
+        pmidockq = _pmidockq_sigmoid(if_plddt_100 * norm_pae)
         per_chain_results.append(
             InterfacePDockQ2(
                 chain_id=this_chain,
                 neighbor_chains=neighbor_chains_str,
-                if_plddt=if_plddt,
+                # The sigmoid is fit on 0-100, but proto-tools reports every pLDDT on 0-1.
+                if_plddt=if_plddt_100 / 100.0,
                 norm_pae=norm_pae,
                 pmidockq=pmidockq,
             )

@@ -161,7 +161,7 @@ class Chai1Model:
                 "iptm": best_iptm,
                 "avg_pae": best_pae,
                 "pae": candidates.pae[0].tolist() if include_pae_matrix else None,
-                "confidence_score": best_score,
+                "ranking_score": best_score,
             },
         }
 

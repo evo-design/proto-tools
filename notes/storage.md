@@ -26,7 +26,7 @@ PROTO_HOME/                   (default: ~/.proto/)
 │   │   ├── compile_cache/    the toolkit's Triton, TorchInductor, vLLM, ... kernels
 │   │   └── weights/          everything else the toolkit downloads (resolve_weights_dir)
 │   └── databases/            provisioned MMseqs2 databases (override: PROTO_DATABASES_DIR)
-├── proto_tool_envs/          micromamba-managed tool venvs
+├── proto_tool_envs/          micromamba-managed tool venvs (override: PROTO_TOOL_ENVS)
 ├── compile_cache/            driver-level caches shared by every tool (CUDA_CACHE_PATH, ...)
 ├── uv_cache/                 uv package download cache (UV_CACHE_DIR)
 ├── uv_cache.prune/           when the uv cache was last pruned, and the prune log
@@ -45,7 +45,7 @@ Tool env builds use `uv pip install` (and occasionally `pip install`) to fetch P
   export UV_CACHE_DIR=~/.cache/uv   # share the cache across projects
   ```
 
-  The cache and tool envs share a filesystem by default, so `uv` hardlinks each package from the cache into every env that uses it: one copy of torch serves every env on the same build. Wiping `PROTO_HOME/proto_tool_envs/` keeps the cache, so the next rebuild is fast. Never delete the cache itself, or later builds download and store their own copies.
+  The cache and tool envs share a filesystem by default, so `uv` hardlinks each package from the cache into every env that uses it: one copy of torch serves every env on the same build. Wiping the tool envs root keeps the cache, so the next rebuild is fast. Never delete the cache itself, or later builds download and store their own copies. Pointing `PROTO_TOOL_ENVS` at a different filesystem from the cache costs that hardlinking, so every env stores its own copy of each package, which for a torch-class env is nearly its entire size; keep both on one filesystem, or set `UV_CACHE_DIR` alongside the envs.
 - **Pruning:** after a successful build, proto-tools starts `uv cache prune` in a detached, idle-priority process (`proto_tools/utils/uv_prune.py`), so the build doesn't wait. The prune removes only entries uv no longer references, so envs keep every file. It runs at most once a day and one at a time, and only for envs built with the default uv. A uv install that starts while it runs waits for it. Its stamp, lock, and log are in `{UV_CACHE_DIR}.prune/`, beside the cache, because `uv cache prune` deletes anything in the cache it doesn't recognize.
 - **pip:** pip copies files rather than linking them, so a cache would only spare a re-download. Builds set `PIP_NO_CACHE_DIR=1`, and the few `pip install` steps download fresh.
 
@@ -105,7 +105,7 @@ The default (`proto_model_cache/` under `PROTO_HOME`) keeps weights outside tool
 
 ## Missing weights
 
-After setup, proto-tools records the files in each folder `setup.sh` resolved with `proto_resolve_weights_dir` (`weights_manifest.json` in the environment). If any go missing later, for example after a scratch filesystem purge, the environment is set up again and only the missing files are downloaded. Weights a worker downloads at run time are re-fetched by the worker itself.
+After setup, proto-tools records the files in each folder `setup.sh` resolved with `proto_resolve_weights_dir` (`weights_manifest.json` in the environment). If any go missing later (e.g. after a scratch filesystem purge), the environment re-runs setup and downloads only the missing files. Runtime-downloaded weights are re-fetched by the worker itself. Environments whose `setup.sh` never resolved a weights folder skip this check, so moving `PROTO_MODEL_CACHE` or `PROTO_{TOOLKIT}_WEIGHTS_DIR` won't trigger a rebuild.
 
 ## Shared weights for teams
 
@@ -121,9 +121,32 @@ export PROTO_HOME=~/.proto
 export PROTO_MODEL_CACHE=/shared/team/model_weights
 ```
 
-Concurrent setups that need the same file (two jobs, or two toolkits that share weights) take turns. The first downloads the file, and the rest wait and then find it verified. The `setup.sh` helpers use `flock`, which works across nodes on filesystems that support it. This was tested across nodes on Sherlock's Lustre `$SCRATCH`. Without `flock(1)`, as on macOS, downloads run unlocked.
+Concurrent setups that need the same file (two jobs, or two toolkits sharing weights) coordinate via `flock`, which works across nodes on parallel filesystems that support it. On systems without `flock(1)` (such as macOS), downloads run unlocked.
 
-Do **not** share `PROTO_HOME` itself across users, because tool environments are user-specific and should remain per-user. Only model weights (`PROTO_MODEL_CACHE`) are safe to share.
+Shared caches on parallel filesystems can bottleneck checkpoint loading: memory-mapped loaders like `from_pretrained` access tensors in random order, turning each page fault into a slow network round-trip. Workers can call `warm_weights(path)` from `standalone_helpers` right before loading to read uncached checkpoint files sequentially into the OS page cache at full bandwidth (subsequent workers on the same node pay only a `mincore` check). It skips a sequential probe—since readahead can make sequential reads look fast even when random tensor faults crawl—coordinates concurrent starts with a lock, skips checkpoints larger than available memory, and honors `PROTO_WARM_ENV=1`/`0`.
+
+Do **not** share `PROTO_HOME` itself across users, because tool environments are user-specific and should remain per-user. Only model weights (`PROTO_MODEL_CACHE`) are safe to share. `PROTO_TOOL_ENVS` does not change that: `.micromamba/` and `.foundation_env/` stay under `PROTO_HOME`, and those are what differ between users with different CUDA versions and library paths.
+
+## Concurrent workers and diverging checkouts
+
+Workers normally share one tool envs root, and should. Environments are keyed by toolkit and backend, so the first worker that needs one builds it and every other worker reuses it. Concurrent builds of the same environment serialize on its build lock, and a worker that waits re-checks the environment and reuses the finished build instead of building again. Sharing built environments is the intended arrangement, not a compromise, and splitting them costs rebuild time and disk for no benefit.
+
+What breaks that is a diverging setup fingerprint, which in practice means development. The fingerprint covers the non-Python files beside `setup.sh` and the resolved Python and `uv` versions, so two checkouts on branches that touch a toolkit's `setup.sh`, `requirements.txt` or version pins resolve to the same environment directory with different fingerprints, and each rebuilds the other's: a rebuild renames the live environment to `<name>_env.previous` and later deletes it, which can happen while the other worker is executing from it. Editing a worker's Python does not cause this, since those files are excluded from the fingerprint and run straight from the checkout.
+
+So give each worker its own `PROTO_TOOL_ENVS` when they build from checkouts whose toolkit setup files differ, and leave it unset otherwise:
+
+```bash
+# Shared: the micromamba package cache, the foundation env, the uv cache,
+# the compile caches, and every model weight
+export PROTO_HOME=~/.proto
+
+# Per worker, only while developing from diverging checkouts: the environments alone
+export PROTO_TOOL_ENVS=/scratch/worker-1/proto_tool_envs
+```
+
+Because only the environments move, the large shared caches are not duplicated.
+
+`PROTO_TOOL_ENVS` must be an absolute path. A tool worker runs from a different working directory than its parent, so a relative path would name a different environment root in each of them, which is the collision this prevents.
 
 ## Databases
 

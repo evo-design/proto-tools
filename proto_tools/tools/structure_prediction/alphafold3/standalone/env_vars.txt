@@ -14,12 +14,6 @@
 # Per-tool weights override (lets users point at an existing weights dir, e.g. a
 # shared copy on lab storage; setup.sh then skips the download)
 PROTO_ALPHAFOLD3_WEIGHTS_DIR
-# Per-tool sif override (lets users point at a pre-built sif, e.g. on shared lab storage —
-# setup.sh symlinks it into the venv and skips the full env build).
-PROTO_ALPHAFOLD3_SIF_PATH
-# Forces (1) or disables (0) the sif install path instead of autodetecting it. The Modal
-# deployment sets 0, since a container cannot run apptainer.
-ALPHAFOLD3_BUILD_SIF
 
 [set]
 # CUDA_ROOT points JAX at ptxas/nvcc from the toolkit

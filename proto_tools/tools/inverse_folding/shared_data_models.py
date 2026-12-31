@@ -25,10 +25,10 @@ from proto_tools.entities.structures import (
 )
 from proto_tools.tools.inverse_folding.structure_staging import StagedStructure, staged_structure
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
 )
 from proto_tools.utils.tool_io import Metrics, MetricSpec
@@ -374,7 +374,7 @@ def to_model_numbering(readable: Sequence[int], positions: Iterable[int]) -> lis
     return sorted(rank[position] for position in positions if position in rank)
 
 
-class InverseFoldingConfig(BaseConfig):
+class InverseFoldingConfig(GPUToolConfig):
     """Base configuration for inverse folding models.
 
     Contains model hyperparameters for sequence generation. Structure-specific
@@ -441,14 +441,6 @@ class InverseFoldingConfig(BaseConfig):
         ge=0.0,
         description="Sampling temperature; lower = greedier, higher = more diverse",
         examples=[0.1, 0.5, 1.0],
-    )
-
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on. Options include 'cuda' (NVIDIA GPU), 'cpu' (CPU execution)",
-        include_in_key=False,
-        examples=["cuda", "cpu"],
     )
 
 

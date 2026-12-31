@@ -36,6 +36,7 @@ def test_local_visible_device():
     assert _local_visible_device("cuda") == "cuda:0"
     assert _local_visible_device("cuda:5,cuda:7") == "cuda:0,cuda:1"
     assert _local_visible_device("cpu") == "cpu"
+    assert _local_visible_device("mps:0") == "mps:0"  # mps is never pinned, so it keeps its device
 
 
 # ---------------------------------------------------------------------------
@@ -61,7 +62,7 @@ def _teardown():
     time.sleep(2)  # let GPU memory reclaim before the next test
 
 
-@pytest.mark.uses_gpu(2)
+@pytest.mark.uses_gpu(2, kind="cuda")
 @pytest.mark.slow
 def test_pinned_worker_does_not_touch_other_gpus():
     """A pinned JAX worker on cuda:1 lands there and leaves cuda:0 untouched.

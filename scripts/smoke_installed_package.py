@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,8 @@ DISTRIBUTION = "proto-bio"
 # Tools that run in this process from their packaged example, so they need no GPU, no environment
 # build and no network, and read example data files that must ship in the wheel.
 IN_PROCESS_EXAMPLES = ("pdockq2", "crispr-guides-enumerate", "structure-metrics")
+# Set to "1" in a development copy, which bumps versions only when it releases (see notes/versioning.md).
+_SKIP_HASH_CHECK = "PROTO_TOOLS_SKIP_VERSION_HASH_CHECK"
 # A CI runner has no Modal credential, so doctor may report this one and nothing else.
 _ALLOWED_DOCTOR_REMEDIES = ("modal auth:",)
 
@@ -95,7 +98,10 @@ def check_catalogue() -> None:
     _require(not failed, "catalogue lookups failed:\n  " + "\n  ".join(failed))
 
     toolkits = packaged_toolkit_dirs()
-    unversioned = [d.name for d in toolkits if not (v := toolkit_version(d)) or v.endswith("+dirty")]
+    allow_dirty = os.environ.get(_SKIP_HASH_CHECK) == "1"
+    unversioned = [
+        d.name for d in toolkits if not (v := toolkit_version(d)) or (v.endswith("+dirty") and not allow_dirty)
+    ]
     _require(not unversioned, f"toolkits whose shipped source does not match versions.yaml: {unversioned}")
     logger.info("catalogue: %d tools, %d toolkits versioned", len(keys), len(toolkits))
 

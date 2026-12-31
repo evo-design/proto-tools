@@ -15,7 +15,7 @@ from proto_tools.modal.app import secrets_env
 from proto_tools.modal.hooks import CallContext, apply_payload_hooks, load_plugins, plugin_env, run_with_middleware
 from proto_tools.modal.progress import container_progress
 from proto_tools.utils.base_config import INTERNAL_STATE_KEY, BaseConfig, run_preprocess
-from proto_tools.utils.outage import outage_checks_skipped
+from proto_tools.utils.entry_checks import entry_checks_skipped
 from proto_tools.utils.resumable import resume_scope
 from proto_tools.utils.tool_io import BaseToolInput, BaseToolOutput, MissingAssetError
 
@@ -25,9 +25,8 @@ if TYPE_CHECKING:
 _utils_logger = logging.getLogger(__name__)
 
 
-# Startup GPU-readiness gate. A freshly-scheduled GPU container can report 0
-# GPUs via nvidia-smi for a few seconds before the driver attaches; wait it out
-# once at startup, off the per-request path. Module-level so tests can shrink.
+# Startup GPU-readiness gate for cold-start containers where nvidia-smi briefly reports 0 GPUs.
+# Kept module-level so tests can shrink the timeout.
 _GPU_READY_TIMEOUT_S = 120.0
 _GPU_READY_POLL_INITIAL_S = 0.25
 _GPU_READY_POLL_MAX_S = 5.0
@@ -59,9 +58,9 @@ def ensure_gpu_ready(toolkit: str, *, timeout_s: float = _GPU_READY_TIMEOUT_S) -
             devices, or no GPU within ``timeout_s`` — a GPU-less or misconfigured
             container, surfaced loudly at startup.
     """
-    from proto_tools.utils.device import number_of_visible_gpus, nvidia_smi_present
+    from proto_tools.utils.device import nvidia_smi_present, parse_cuda_visible_devices, visible_gpus
 
-    visible: int = number_of_visible_gpus()
+    visible = len(visible_gpus("cuda"))
     if visible > 0:
         return visible
     if not nvidia_smi_present():
@@ -71,14 +70,10 @@ def ensure_gpu_ready(toolkit: str, *, timeout_s: float = _GPU_READY_TIMEOUT_S) -
             f"(CUDA_VISIBLE_DEVICES={cvd}); set device='cpu' to run on CPU"
         )
 
-    # A CUDA_VISIBLE_DEVICES that lists no usable indices ("", "   ", "," or ",,")
-    # makes number_of_visible_gpus() report 0 *permanently* without ever consulting
-    # nvidia-smi, so polling could never recover — that's a deliberate "no GPU"
-    # signal, not the cold-start race (which shows CVD unset or valid indices). The
-    # check mirrors proto-tools' own emptiness test (drop blank comma entries) so it
-    # tracks that permanent-0 state exactly; fail fast instead of burning the timeout.
+    # Fail fast if CUDA_VISIBLE_DEVICES syntactically hides all GPUs (polling cannot recover).
+    # Only syntax is checked here because nvidia-smi may not list devices yet.
     cvd_raw = os.environ.get("CUDA_VISIBLE_DEVICES")
-    if cvd_raw is not None and not [d for d in cvd_raw.split(",") if d.strip()]:
+    if parse_cuda_visible_devices(cvd_raw) == []:
         raise RuntimeError(
             f"{toolkit}: CUDA_VISIBLE_DEVICES={cvd_raw!r} lists no usable devices — no GPU "
             f"can become visible, so the readiness poll cannot recover; set device='cpu' to run on CPU"
@@ -89,7 +84,7 @@ def ensure_gpu_ready(toolkit: str, *, timeout_s: float = _GPU_READY_TIMEOUT_S) -
     interval = _GPU_READY_POLL_INITIAL_S
     while time.monotonic() < deadline:
         time.sleep(interval)
-        visible = number_of_visible_gpus()
+        visible = len(visible_gpus("cuda"))
         if visible > 0:
             _utils_logger.warning(
                 "%s: GPU became visible after ~%.1fs at startup (cold-start driver-readiness race)",
@@ -167,26 +162,8 @@ def env_for() -> dict[str, str]:
     }
 
 
-# Runtime-only env, applied via ``.env(RUNTIME_ENV)`` *after*
-# ``.run_function(_warmup, ..., include_source=False)`` so it does NOT affect build-time warmup.
-#
-# - During build (warmup): PROTO_CAPTURE_ERRORS is unset → @tool raises on
-#   tool failures → Modal's run_function sees the exception → deploy goes red.
-#   The point: a broken tool fails the deploy instead of hiding behind a
-#   success=False envelope.
-# - At runtime (incl. smoke tests): PROTO_CAPTURE_ERRORS=1 → @tool captures
-#   into success=False envelopes that ride back through Modal RPC intact.
-#   Modal's exception serialization is lossy (custom types collapse to
-#   RemoteError) and Modal autoscaling/retry would replay deterministic tool
-#   failures and burn GPU minutes. Capture-mode preserves the traceback and
-#   hands the caller a structured result it can inspect.
-#
-# The plugin list belongs here rather than in an image layer below the warmup: it is runtime
-# metadata, and renaming a module would otherwise rebuild and re-warm every service.
-#
-# The secret names travel with it because a container re-imports the service module and rebuilds
-# the app. Absent, it would name fewer secrets there than the deploy did, and Modal rejects a
-# container whose dependency count disagrees with the deployed function's.
+# Runtime-only env applied after build-time warmup: capture errors into envelopes at runtime (not
+# during warmup so broken deploys fail), and carry plugin/secret metadata without invalidating warmup.
 RUNTIME_ENV: dict[str, str] = {"PROTO_CAPTURE_ERRORS": "1", **plugin_env(), **secrets_env()}
 
 
@@ -218,10 +195,8 @@ LOCAL_DIR_IGNORE: list[str] = [
 # Version of the result format apply_tool_envelope returns. Bump it when that format changes.
 RESULT_FORMAT = 2
 
-# Envelope fields the caller can recompute, so they don't ride back over the
-# wire. ``metadata`` is kept: it's tool-specific payload and the only place that
-# telemetry survives into the result. success/errors/warnings also stay — on a
-# caught exception they're all that carries the traceback.
+# Envelope fields recomputed on the caller side (stripped over the wire).
+# Keep metadata, success, errors, and warnings so telemetry and tracebacks survive.
 _BASE_OUTPUT_FIELDS = frozenset({"tool_id", "tool_version", "execution_time", "timestamp"})
 
 
@@ -246,9 +221,7 @@ def apply_tool_envelope(
     try:
         result = run_fn(*args, **kwargs)
     except MissingAssetError as e:
-        # The parts travel separately so the client can rebuild the exception rather than parse a
-        # sentence. A caller distinguishes "this machine lacks the weights" from a real failure by
-        # catching the type, which is the whole reason MissingAssetError exists.
+        # Send structured fields so the client can reconstruct MissingAssetError by type.
         return {
             "success": False,
             "errors": [f"MissingAssetError: {e}"],
@@ -293,9 +266,7 @@ def dispatch_tool_call(
     own_call_id = modal.current_function_call_id()
 
     def run() -> dict[str, Any]:
-        # A call preprocessed in another container checks it was not cancelled meanwhile, since
-        # cancelling that container never reaches this one. Inside middleware, so a refused call
-        # still closes what middleware opened for it.
+        # Check for cancellation inside middleware so a refused call still cleans up resources.
         if key is not None and not handoff.record_gpu_start(
             modal.Dict.from_name(handoff.HANDOFF_DICT), key, own_call_id or ""
         ):
@@ -304,10 +275,8 @@ def dispatch_tool_call(
 
     partition = next((config._progress_partition for config in configs if config._progress_partition), None)
     level = next((config._progress_level for config in configs if config._progress_partition), logging.INFO)
-    # The entry point that sent this call already checked it against declared outages, with the
-    # caller's override in view; this container has neither that override nor a way to return the
-    # refusal other than as an opaque, retried exception.
-    with container_progress(partition, level=level), outage_checks_skipped():
+    # Entry checks already ran on the caller side (which holds any overrides); skip them here.
+    with container_progress(partition, level=level), entry_checks_skipped():
         return run_with_middleware(CallContext(run_fn, call_id=key or own_call_id), run)
 
 
@@ -426,7 +395,7 @@ def _preprocess_and_hand_off(
         with (
             container_progress(config._progress_partition, level=config._progress_level, send_end=False),
             resume_scope(handoff.DictStore(store, f"{k}:ticket:")),
-            outage_checks_skipped(),
+            entry_checks_skipped(),
         ):
             prepared, _ = run_preprocess(config, inputs)
     except Exception as exc:
@@ -494,10 +463,7 @@ def apply_standalone_overrides(image: modal.Image, tool: str, source_dir: Path |
             f"before this helper runs."
         )
 
-    # Resolve the tool's path relative to the proto_tools package root so we
-    # don't depend on whether proto-tools was installed from source (editable)
-    # or into site-packages — `spec.source_file` tracks the install location
-    # but the path within `proto_tools/` is stable either way.
+    # Resolve relative to proto_tools root so paths stay identical across editable and wheel installs.
     proto_tools_pkg_root = Path(proto_tools.__file__).resolve().parent
     rel_tool_dir = spec.source_file.parent.relative_to(proto_tools_pkg_root)
     from proto_tools.modal.base_images import container_package_root

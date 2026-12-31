@@ -54,6 +54,7 @@ class ESMCModel:
         self.amino_acid_token_ids: Any = None
         self.device: str | None = None
         self.model: Any = None
+        self.load_dtype: torch.dtype | None = None
 
     def __call__(
         self,
@@ -84,6 +85,7 @@ class ESMCModel:
             self.load(device, verbose)
         elif self.device != device:
             self.to_device(device)
+        self._cast(self.load_dtype)
 
         if not sequences:
             raise ValueError("esmc: __call__ requires at least one sequence")
@@ -195,6 +197,8 @@ class ESMCModel:
             self.load(device, verbose)
         elif self.device != device:
             self.to_device(device)
+        # bf16 rounds a small change in the relaxed input away, so the gradient runs in float32.
+        self._cast(torch.float32)
 
         set_torch_seed(seed)
 
@@ -221,9 +225,8 @@ class ESMCModel:
             # Build the soft/straight-through relaxed matrix that feeds the embedding.
             x = relaxed_sequence(seq_dist, temperature=temperature, soft=soft, hard=hard)
 
-            # ESM C checkpoints load in bfloat16, so the relaxed matrix meets the table in its dtype.
             weight = embed_layer.weight
-            residue_embeddings = x.to(weight.dtype) @ weight[self.amino_acid_token_ids]
+            residue_embeddings = x @ weight[self.amino_acid_token_ids]
             special_ids = torch.tensor([cls_token_id, eos_token_id], device=self.device)
             special_embeddings = weight[special_ids]
 
@@ -241,8 +244,7 @@ class ESMCModel:
             pos_idx = torch.arange(seq_len, device=self.device)
             mask_emb = weight[mask_token_id].detach()
 
-            # Accumulate chunk gradients in float32 to avoid losing precision in bfloat16 sums.
-            ie_grad = torch.zeros_like(input_embeddings, dtype=torch.float32) if backprop else None
+            ie_grad = torch.zeros_like(input_embeddings) if backprop else None
             total_loss_val = 0.0
             for start in tqdm(
                 range(0, sequence_length, batch_size),
@@ -291,7 +293,7 @@ class ESMCModel:
                         raise RuntimeError("esmc: missing input-embedding gradient")
                     if ie_grad is None:
                         raise RuntimeError("esmc: missing accumulated input-embedding gradient")
-                    ie_grad = ie_grad + ie_chunk_grad.float()
+                    ie_grad = ie_grad + ie_chunk_grad
 
         mean_nll = total_loss_val / sequence_length
         gradient_value: list[list[float]] | None = None
@@ -299,7 +301,7 @@ class ESMCModel:
             if ie_grad is None:
                 raise RuntimeError("esmc: missing accumulated input-embedding gradient")
             # Chain the summed embedding gradient back through the relaxation to the logits.
-            (x_grad,) = torch.autograd.grad(input_embeddings, seq_dist, grad_outputs=ie_grad.to(input_embeddings.dtype))
+            (x_grad,) = torch.autograd.grad(input_embeddings, seq_dist, grad_outputs=ie_grad)
             gradient_value = x_grad.detach().cpu().tolist()
 
         return {
@@ -325,6 +327,7 @@ class ESMCModel:
         except OSError as e:
             raise RuntimeError(f"esmc: HF weight load from {self.model_checkpoint!r} failed: {e}") from e
         self.tokenizer = self.model.tokenizer
+        self.load_dtype = next(self.model.parameters()).dtype
 
         self.amino_acid_token_ids = torch.tensor(
             [self.tokenizer.get_vocab()[aa] for aa in AMINO_ACIDS_LIST],
@@ -335,6 +338,11 @@ class ESMCModel:
 
         if verbose:
             logger.info("ESM C model loaded successfully")
+
+    def _cast(self, dtype: torch.dtype | None) -> None:
+        """Cast model weights to ``dtype`` if needed; bf16 round-trips through float32 losslessly."""
+        if next(self.model.parameters()).dtype != dtype:
+            self.model = self.model.to(dtype)
 
     def to_device(self, device: str) -> None:
         """Move model to a different device."""
@@ -451,9 +459,7 @@ class ESMCSAEModel:
             with torch.inference_mode():
                 outputs = self.model(**inputs, return_dict=True)
 
-            # The SAE stack emits one row per *unpadded* token, concatenated
-            # across the batch, so rows must be split by each sequence's real
-            # token count rather than reshaped to (batch, padded_len, codebook).
+            # SAE emits concatenated unpadded tokens; split by real length instead of reshaping.
             token_counts = inputs["attention_mask"].sum(dim=1).tolist()
             features.extend(self._split_batch(outputs.sae_outputs, token_counts))
 

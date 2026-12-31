@@ -1,21 +1,42 @@
 """tests/conftest.py.
 
-Supports the same CLI options and markers as the main proto-language tests:
-  --cpu-only   Run only CPU tests
-  --gpu-only   Run only GPU tests (skip CPU tests)
-  --all        Include slow and GPU tests
-  --slow       Run only slow tests
-  --ext        Include extensive combinatorial tests (e.g., every tool x device). Long form: --extensive
-  --skip-ci    Skip tests marked skip_ci (mimics CI)
+Supports the same CLI options and markers as the main proto-language tests.
+
+Gate flags come in three families, and the name says which:
+  --with-*     ALSO run something the suite skips by default
+  --only-*     ONLY that kind of test; everything else is skipped
+  --no-* / --*-only   SKIP something that runs by default
+
+  --cpu-only        SKIP GPU tests (uses_gpu)
+  --gpu-only        SKIP CPU-only tests (uses_cpu without uses_gpu)
+  --no-envs         SKIP tests that build or run a tool env (uses_env)
+  --with-slow       ALSO run slow tests. GPU tests are not gated by default, so this
+                    does not affect them, and it does not enable network or extensive.
+  --only-slow       ONLY slow tests
+  --benchmark       ONLY benchmark tests. Bypasses the slow gate.
+  --multi-gpu       ONLY tests that need two or more GPUs, including slow ones
+  --with-ext        ALSO run extensive combinatorial tests (e.g. every tool x device).
+                    Implies --with-slow. Long form: --with-extensive
+  --with-network    ALSO run tests that call live external services. Narrows nothing;
+                    for only those tests add -m network.
+  --skip-ci         SKIP tests marked skip_ci (mimics CI)
   --no-log-console  Disable console logging during tests
-  --env-report[=PATH]  DELETE built tool envs, rebuild them, and generate a
+  --env-report[=PATH]  ONLY the env report tests. DELETES built tool envs, rebuilds
+                       them for every backend with its own env, and generates a
                        compatibility report (combine with -k to rebuild only
-                       specific tools). Prompts before deleting.
+                       specific tools or backends). Prompts before deleting.
   -Y, --yes    Skip the --env-report confirmation prompt (-y is reserved by pytest)
+  --tool KEY   Run only the tests of tool KEY (repeatable; see tests/_selection.py)
+  --toolkit NAME  Run only the tests of toolkit NAME's tools, and those of NAME only
+                  (repeatable)
+  --backend NAME  Run only the tool-env tests of tools implementing backend NAME,
+                  on NAME; "all" runs each on every backend its tools implement
+                  (see tests/_selection.py); narrows --env-report to NAME
 """
 
 import functools
 import hashlib
+import importlib
 import json
 import logging
 import os
@@ -38,6 +59,7 @@ import pytest
 # These are NOT exported via tools/__init__.py and are invisible outside tests.
 import proto_tools.tools.testing  # noqa: F401
 from proto_tools import setup_logging
+from proto_tools.backends import BACKEND_ENV_VAR, BACKEND_STRICT_ENV_VAR, REFERENCE
 from proto_tools.tools.tool_registry import ToolRegistry
 from proto_tools.utils.standalone_helpers_source.standalone_helpers.vocabulary import (
     AMINO_ACIDS_LIST,
@@ -80,12 +102,19 @@ _CUDA_PROBE = Path(__file__).with_name("_cuda_probe.py")
 
 
 @functools.cache
-def _visible_gpus() -> tuple[int, str]:
-    """Return how many visible GPUs can execute CUDA, with a reason for skip messages.
+def _visible_gpus(kind: str) -> tuple[int, str]:
+    """Return how many visible GPUs of ``kind`` can run work, with a reason for skip messages.
 
-    Runs ``tests/_cuda_probe.py`` in a subprocess so no CUDA context lives in the
-    pytest process while tool workers use the same devices.
+    cuda runs ``tests/_cuda_probe.py`` in a subprocess so no CUDA context lives in the pytest
+    process while tool workers use the same devices. Other kinds ask their torch-free probe.
     """
+    from proto_tools.utils.device import accelerator_probe, hidden_accelerators
+
+    if kind in hidden_accelerators():
+        return 0, f"PROTO_HIDDEN_ACCELERATORS hides {kind}"
+    if kind != "cuda":
+        count = len(accelerator_probe(kind).visible())
+        return count, f"{count} {kind} device(s) visible"
     try:
         result = subprocess.run(
             [sys.executable, str(_CUDA_PROBE)], capture_output=True, text=True, timeout=120, check=False
@@ -99,8 +128,32 @@ def _visible_gpus() -> tuple[int, str]:
 
 
 def _gpu_available() -> bool:
-    """Return whether at least one visible GPU can execute CUDA."""
-    return _visible_gpus()[0] > 0
+    """Return whether a GPU of any kind is visible and can run work."""
+    from proto_tools.utils.device import ACCELERATOR_KINDS
+
+    return any(_visible_gpus(kind)[0] for kind in ACCELERATOR_KINDS)
+
+
+def _gpu_shortfall(item: pytest.Item) -> str | None:
+    """Return why this machine cannot run a ``uses_gpu`` test, or None.
+
+    ``uses_gpu(n)`` (or ``kind=None``) needs ``n`` visible GPUs of one kind, and ``uses_gpu(n, kind="cuda")`` of that kind.
+    """
+    from proto_tools.utils.device import ACCELERATOR_KINDS
+
+    for marker in item.iter_markers("uses_gpu"):
+        required = marker.args[0] if marker.args else 1
+        kind = marker.kwargs.get("kind")
+        kinds = (kind,) if kind else ACCELERATOR_KINDS
+        if unknown := set(kinds) - set(ACCELERATOR_KINDS):
+            raise pytest.UsageError(
+                f"{item.nodeid}: uses_gpu(kind=...) must be one of {ACCELERATOR_KINDS}, not {unknown}"
+            )
+        found = {kind: _visible_gpus(kind) for kind in kinds}
+        if all(count < required for count, _ in found.values()):
+            reasons = "; ".join(f"{kind}: {reason}" for kind, (_, reason) in found.items())
+            return f"Requires {required} GPUs of one kind ({'/'.join(kinds)}): {reasons}"
+    return None
 
 
 def _all_subclasses(cls: type) -> set[type]:
@@ -115,6 +168,13 @@ def _all_subclasses(cls: type) -> set[type]:
 # ============================================================================
 # Environment Report Collector
 # ============================================================================
+def skip_reason(longrepr: object) -> str | None:
+    """Return a skip's message without the ``(path, line, "Skipped: ...")`` wrapping pytest gives it."""
+    if isinstance(longrepr, tuple) and len(longrepr) == 3:
+        return str(longrepr[2]).removeprefix("Skipped: ")
+    return str(longrepr) if longrepr else None
+
+
 @dataclass
 class ToolTestResult:
     """Result of a single tool smoke test."""
@@ -130,6 +190,7 @@ class ToolTestResult:
     error_message: str | None
     git_commit: str | None = None
     git_dirty: bool = False
+    backend: str = REFERENCE
 
 
 @dataclass
@@ -139,7 +200,7 @@ class EnvReportCollector:
     output_path: Path | None = None
     results: list[ToolTestResult] = field(default_factory=list)
     _test_start_times: dict[str, float] = field(default_factory=dict)
-    selected_tools: set[str] = field(default_factory=set)
+    selected_tools: set[tuple[str, str]] = field(default_factory=set)
     expected_count: int = 0
     is_filtered: bool = False
 
@@ -158,6 +219,7 @@ class EnvReportCollector:
         error_message: str | None = None,
         tool_key: str | None = None,
         category: str | None = None,
+        backend: str = REFERENCE,
     ) -> None:
         """Record a test result.
 
@@ -165,9 +227,10 @@ class EnvReportCollector:
             nodeid (str): Pytest node ID for the test.
             outcome (str): Test outcome (``"passed"``, ``"failed"``, ``"skipped"``).
             has_gpu_marker (bool): Whether the test is marked with ``uses_gpu``.
-            error_message (str | None): Error message if the test failed.
+            error_message (str | None): Why the test failed or skipped.
             tool_key (str | None): Tool key from the ``include_in_env_report`` marker.
             category (str | None): Tool category from the marker.
+            backend (str): Backend the test pinned, from the marker.
         """
         import time
 
@@ -182,7 +245,7 @@ class EnvReportCollector:
             category = "unknown"
 
         # Determine venv path and status
-        env_path, env_status = self._get_venv_info(tool_key)
+        env_path, env_status = self._get_venv_info(tool_key, backend)
 
         # Capture git state at test time
         from proto_tools.utils.system_info import get_git_info
@@ -202,14 +265,16 @@ class EnvReportCollector:
                 error_message=error_message,
                 git_commit=git_info.get("commit"),
                 git_dirty=git_info.get("dirty", False),
+                backend=backend,
             )
         )
 
-    def _get_venv_info(self, tool_key: str) -> tuple[str | None, str]:
-        """Get venv path and status for a tool.
+    def _get_venv_info(self, tool_key: str, backend: str) -> tuple[str | None, str]:
+        """Get venv path and status for a tool on a backend.
 
         Args:
             tool_key (str): Registry key (e.g., ``"fampnn-sample"``).
+            backend (str): Backend whose environment to look up.
         """
         from proto_tools.utils.tool_instance import ToolInstance
 
@@ -221,7 +286,7 @@ class EnvReportCollector:
         if not spec:
             return None, "not_found"
         try:
-            _, env_name = ToolInstance._resolve_env_def(spec.source_file.parent.name)
+            _, env_name = ToolInstance._resolve_env_def(spec.source_file.parent.name, backend)
         except ValueError:
             return None, "not_found"
 
@@ -298,10 +363,10 @@ class EnvReportCollector:
         # Merge results
         if self.is_filtered:
             existing = self._load_embedded_data(output_path)
-            # Build lookup: new results override by tool_key
-            merged = {r.tool_key: r for r in existing}
+            # Build lookup: new results override by tool and backend
+            merged = {(r.tool_key, r.backend): r for r in existing}
             for r in self.results:
-                merged[r.tool_key] = r
+                merged[(r.tool_key, r.backend)] = r
             all_results = list(merged.values())
         else:
             all_results = self.results
@@ -434,10 +499,10 @@ class EnvReportCollector:
             # Category header with mini badge
             lines.append(f"### {category.replace('_', ' ').title()} ({cat_passed}/{cat_tested})")
             lines.append("")
-            lines.append("| Tool | Requires GPU | Venv Build Succeeded | Duration | Tested At | Status |")
-            lines.append("|------|--------------|----------------------|----------|-----------|--------|")
+            lines.append("| Tool | Backend | Requires GPU | Venv Build Succeeded | Duration | Tested At | Status |")
+            lines.append("|------|---------|--------------|----------------------|----------|-----------|--------|")
 
-            for r in sorted(results, key=lambda x: x.tool_key):
+            for r in sorted(results, key=lambda x: (x.tool_key, x.backend)):
                 # Status emoji
                 if r.status == "passed":
                     status = "✅ Pass"
@@ -468,7 +533,9 @@ class EnvReportCollector:
                 else:
                     commit_tag = "—"
 
-                lines.append(f"| `{r.tool_key}` | {gpu_req} | {venv} | {duration} | {commit_tag} | {status} |")
+                lines.append(
+                    f"| `{r.tool_key}` | `{r.backend}` | {gpu_req} | {venv} | {duration} | {commit_tag} | {status} |"
+                )
 
             lines.append("")
 
@@ -479,7 +546,7 @@ class EnvReportCollector:
             lines.append("")
 
             for r in failures:
-                lines.append(f"### ❌ `{r.tool_key}`")
+                lines.append(f"### ❌ `{r.tool_key}` (`{r.backend}`)")
                 lines.append("")
                 lines.append(f"**Test**: `{r.test_name}`")
                 lines.append("")
@@ -487,6 +554,13 @@ class EnvReportCollector:
                 lines.append(r.error_message)
                 lines.append("```")
                 lines.append("")
+
+        skips = sorted((r for r in all_results if r.status == "skipped"), key=lambda r: (r.tool_key, r.backend))
+        if skips:
+            lines.append("## Skipped")
+            lines.append("")
+            lines.extend(f"- `{r.tool_key}` (`{r.backend}`): {r.error_message or 'no reason given'}" for r in skips)
+            lines.append("")
 
         # Footer
         lines.append("---")
@@ -545,7 +619,7 @@ class BenchmarkResult:
     ``cold_seconds`` and ``warm_seconds`` are optional split timings recorded by
     benchmarks that run their workload twice within one test (first call
     cold-starts the worker; second call reuses it). When unset, the benchmark
-    only reported a single duration. See ``_render_benchmark_markdown`` for
+    only reported a single duration. See ``_render_benchmark_body`` for
     how these are surfaced in the per-tool report.
     """
 
@@ -560,6 +634,7 @@ class BenchmarkResult:
     timestamp: str  # ISO-8601 UTC
     cold_seconds: float | None = None  # First-call duration: model load + execute
     warm_seconds: float | None = None  # Second-call duration: execute only (warm worker)
+    backend: str = REFERENCE
 
 
 def _resolve_toolkit(tool_key: str) -> str:
@@ -577,7 +652,7 @@ def _resolve_toolkit(tool_key: str) -> str:
 def _summarize_callspec(item: pytest.Item) -> dict[str, str] | None:
     """Compact one-line summary of pytest parametrize values, if any.
 
-    Returns ``{"test_name": "trp_heterodimer", "predictor_name": "esmfold", ...}``
+    Returns ``{"test_name": "trp_heterodimer", "tool_key": "esmfold-prediction", ...}``
     so the report can identify which row inside a parametrized test was run.
     """
     callspec = getattr(item, "callspec", None)
@@ -591,7 +666,8 @@ class BenchmarkReportCollector:
     """Collects benchmark test results and writes them as markdown.
 
     Two destinations, chosen by where the run measured. A local run writes one file per tool under
-    ``<output_dir>/{toolkit}/{tool_key}.md``. A run routed to a remote device writes one README per
+    ``<output_dir>/{toolkit}/{tool_key}.md``, with a section per backend; a run that measured some
+    backends replaces their sections and keeps the others, and a skip replaces none. A run routed to a remote device writes one README per
     deployed app, beside the service it describes, so a reader opening a deployment folder sees what
     that deployment costs. Local timings never land in a deployment README: they describe this
     machine, not the deployment.
@@ -599,7 +675,7 @@ class BenchmarkReportCollector:
     A deployment README is merged rather than overwritten. Benchmarking one tool of a multi-tool app
     must not erase its siblings' numbers, which is the normal way of iterating on a single failure.
 
-    The ``results`` mapping is keyed by ``tool_key`` and uses last-write-wins
+    The ``results`` mapping is keyed by ``(tool_key, backend)`` and uses last-write-wins
     semantics. Today only one parametrize row per tool carries the benchmark
     marker, so this is unambiguous; if a future change marks two rows with the
     same tool_key, only the last to finish will appear in the report.
@@ -609,7 +685,7 @@ class BenchmarkReportCollector:
     backend_url: str | None = None
     # Set when the run is routed to a remote device. Deployment READMEs are written only then.
     remote_device: str | None = None
-    results: dict[str, BenchmarkResult] = field(default_factory=dict)
+    results: dict[tuple[str, str], BenchmarkResult] = field(default_factory=dict)
 
     def record_result(
         self,
@@ -618,11 +694,12 @@ class BenchmarkReportCollector:
         outcome: str,
         duration_seconds: float,
         *,
+        backend: str = REFERENCE,
         error_message: str | None = None,
         cold_seconds: float | None = None,
         warm_seconds: float | None = None,
     ) -> None:
-        self.results[tool_key] = BenchmarkResult(
+        self.results[(tool_key, backend)] = BenchmarkResult(
             tool_key=tool_key,
             toolkit=_resolve_toolkit(tool_key),
             test_nodeid=item.nodeid,
@@ -634,6 +711,7 @@ class BenchmarkReportCollector:
             timestamp=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             cold_seconds=round(cold_seconds, 2) if cold_seconds is not None else None,
             warm_seconds=round(warm_seconds, 2) if warm_seconds is not None else None,
+            backend=backend,
         )
         # Live ticker: emit one INFO line per benchmark as it completes so a
         # caller (CLI or CI) sees progress instead of waiting for the markdown
@@ -642,42 +720,55 @@ class BenchmarkReportCollector:
         # the two surfaces.
         suffix = f" — {error_message}" if error_message else ""
         logging.getLogger("proto_tools.tests").info(
-            "[%s] %s in %.0fs%s", tool_key, outcome.upper(), duration_seconds, suffix
+            "[%s on %s] %s in %.0fs%s", tool_key, backend, outcome.upper(), duration_seconds, suffix
         )
+        # Write the report this result belongs to now. A sweep over the fleet runs for hours, and
+        # holding every report to the end loses all of them to one interruption.
+        target = self._report_path(self.results[(tool_key, backend)])
+        if target is not None:
+            self._render(target, [r for r in self.results.values() if self._report_path(r) == target])
+
+    def _report_path(self, result: BenchmarkResult) -> Path | None:
+        """Return the file reporting ``result``, or ``None`` if nothing reports it.
+
+        A tool with no deployment is dropped on a remote run rather than filed somewhere else: it
+        was skipped there, so there is no deployment cost to report for it. Its numbers come from a
+        local run, which writes under ``output_dir`` instead.
+        """
+        if not self.remote_device:
+            return self.output_dir / result.toolkit / f"{result.tool_key}.md"
+        target_dir = _deployment_dir_for_tool(result.tool_key)
+        return None if target_dir is None else target_dir / "README.md"
+
+    def _render(self, target: Path, results: list[BenchmarkResult]) -> None:
+        """Merge ``results`` into ``target``, replacing only the sections they measured."""
+        target.parent.mkdir(parents=True, exist_ok=True)
+        existing = target.read_text() if target.is_file() else ""
+        merged = (
+            _merge_benchmark_readme(existing, results, target.parent)
+            if self.remote_device
+            else _merge_tool_benchmarks(existing, results)
+        )
+        # Rename over the old file so a crash mid-write leaves the previous report, not half of one.
+        scratch = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+        scratch.write_text(merged)
+        scratch.replace(target)
+
+    def _grouped(self) -> dict[Path, list[BenchmarkResult]]:
+        """Group every recorded result under the file that reports it."""
+        grouped: dict[Path, list[BenchmarkResult]] = {}
+        for result in self.results.values():
+            target = self._report_path(result)
+            if target is not None:
+                grouped.setdefault(target, []).append(result)
+        return grouped
 
     def write_reports(self) -> list[Path]:
         """Render the recorded results. Returns the paths written."""
-        if self.remote_device:
-            return self._write_deployment_readmes()
-        written: list[Path] = []
-        for result in self.results.values():
-            target = self.output_dir / result.toolkit / f"{result.tool_key}.md"
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(_render_benchmark_markdown(result))
-            written.append(target)
-        return written
-
-    def _write_deployment_readmes(self) -> list[Path]:
-        """Write one merged README per deployed app, beside the service it describes.
-
-        A tool with no deployment is dropped rather than filed somewhere else: it was skipped on a
-        remote device, so there is no deployment cost to report for it. Its numbers come from a
-        local run, which writes to ``output_dir`` instead.
-        """
-        by_dir: dict[Path, list[BenchmarkResult]] = {}
-        for result in self.results.values():
-            target_dir = _deployment_dir_for_tool(result.tool_key)
-            if target_dir is None:
-                continue
-            by_dir.setdefault(target_dir, []).append(result)
-
-        written: list[Path] = []
-        for target_dir, results in by_dir.items():
-            readme = target_dir / "README.md"
-            merged = _merge_benchmark_readme(readme.read_text() if readme.is_file() else "", results, target_dir)
-            readme.write_text(merged)
-            written.append(readme)
-        return written
+        grouped = self._grouped()
+        for target, results in grouped.items():
+            self._render(target, results)
+        return list(grouped)
 
 
 # Opens a tool's section in a deployment README. The heading carries the tool key so a merge can
@@ -779,8 +870,31 @@ def _render_benchmark_section(result: BenchmarkResult) -> str:
     return body.rstrip() + "\n\n"
 
 
-def _render_benchmark_markdown(result: BenchmarkResult) -> str:
-    """Render a BenchmarkResult as a markdown report (one file per tool)."""
+def _merge_tool_benchmarks(existing: str, results: list[BenchmarkResult]) -> str:
+    """Merge fresh results into a tool's local report, one ``## `backend``` section per backend.
+
+    Sections are replaced by backend, so a run narrowed with ``--backend`` keeps the other
+    backends' numbers, and ordered as the backends are registered so the file does not churn. A
+    skip measured nothing, so it fills only a backend with no section yet: a machine that cannot
+    run a backend never erases another machine's numbers for it.
+    """
+    from proto_tools.backends import backend_names
+
+    _, sections = _split_readme_sections(existing)
+    for result in results:
+        if result.status == "skipped" and result.backend in sections:
+            continue
+        sections[result.backend] = "\n".join(
+            [f"## `{result.backend}`", "", *_render_benchmark_body(result, "###"), "", ""]
+        )
+    order = {name: rank for rank, name in enumerate(backend_names())}
+    header = [f"# `{results[0].tool_key}`", "", "One section per backend, from `pytest --benchmark-report`.", ""]
+    ranked = sorted(sections, key=lambda name: (order.get(name, len(order)), name))
+    return "\n".join(header) + "\n" + "".join(sections[name] for name in ranked)
+
+
+def _render_benchmark_body(result: BenchmarkResult, heading: str) -> list[str]:
+    """Render a result's badge, table, parameters and error, with subsections at ``heading`` level."""
     if result.status == "passed":
         status_emoji, color = "✅", "brightgreen"
     elif result.status == "failed":
@@ -788,17 +902,15 @@ def _render_benchmark_markdown(result: BenchmarkResult) -> str:
     else:
         status_emoji, color = "⏭️", "lightgrey"
 
-    backend_display = result.backend_url or "local (default device)"
+    endpoint = result.backend_url or "local (default device)"
 
     lines: list[str] = [
-        f"# `{result.tool_key}`",
-        "",
         f"![status](https://img.shields.io/badge/status-{result.status}-{color})",
         "",
         "| | |",
         "|---|---|",
         f"| **Toolkit** | `{result.toolkit}` |",
-        f"| **Backend** | `{backend_display}` |",
+        f"| **Endpoint** | `{endpoint}` |",
         f"| **Test** | `{result.test_nodeid}` |",
         f"| **Duration** | {result.duration_seconds:.2f}s |",
     ]
@@ -810,7 +922,7 @@ def _render_benchmark_markdown(result: BenchmarkResult) -> str:
         f"| **Status** | {status_emoji} {result.status} |",
         f"| **Run at** | {result.timestamp} |",
         "",
-        "## Parametrize values",
+        f"{heading} Parametrize values",
         "",
     ]
     if result.parametrize_summary:
@@ -820,8 +932,13 @@ def _render_benchmark_markdown(result: BenchmarkResult) -> str:
         lines.append("_(test is not parametrized)_")
 
     if result.error_message:
-        lines += ["", "## Error", "", "```", result.error_message, "```"]
+        lines += ["", f"{heading} Error", "", "```", result.error_message, "```"]
+    return lines
 
+
+def _render_benchmark_markdown(result: BenchmarkResult) -> str:
+    """Render a BenchmarkResult as a standalone markdown report, as a deployment README section uses."""
+    lines = [f"# `{result.tool_key}`", "", *_render_benchmark_body(result, "##")]
     lines += ["", "---", f"*Generated by `pytest --benchmark-report` at {result.timestamp}.*", ""]
     return "\n".join(lines)
 
@@ -839,19 +956,19 @@ def pytest_addoption(parser):
         "--cpu-only",
         action="store_true",
         default=False,
-        help="Run only CPU tests, skip GPU tests",
+        help="SKIP GPU tests (uses_gpu). Everything else still runs.",
     )
     parser.addoption(
         "--gpu-only",
         action="store_true",
         default=False,
-        help="Run only GPU tests, skip CPU tests",
+        help="SKIP CPU-only tests (uses_cpu without uses_gpu). Everything else still runs.",
     )
     parser.addoption(
         "--multi-gpu",
         action="store_true",
         default=False,
-        help="Run only tests that need two or more GPUs (uses_gpu(n), n >= 2), including slow ones",
+        help="ONLY tests that need two or more GPUs (uses_gpu(n), n >= 2), including slow ones",
     )
     parser.addoption(
         "--random-order",
@@ -885,53 +1002,89 @@ def pytest_addoption(parser):
         help="Keep collection order instead of running each toolkit's tests together (tests/_warm_workers.py)",
     )
     parser.addoption(
-        "--all",
+        "--with-slow",
         action="store_true",
         default=False,
-        help="Run all tests including slow and GPU tests",
+        help="ALSO run slow tests (marked slow), which are skipped by default. GPU tests are not "
+        "gated by default, so this does not affect them. Does not enable network or extensive "
+        "tests; pass --with-network and --with-ext for those.",
     )
     parser.addoption(
-        "--slow",
+        "--only-slow",
         action="store_true",
         default=False,
-        help="Run only slow tests",
+        help="ONLY slow tests (marked slow); everything not slow-marked is skipped",
     )
     parser.addoption(
         "--skip-ci",
         action="store_true",
         default=False,
-        help="Skip tests marked with skip_ci (mimics CI environment behavior)",
+        help="SKIP tests marked skip_ci (mimics CI environment behavior)",
     )
     parser.addoption(
-        "--network",
+        "--with-network",
         action="store_true",
         default=False,
-        help="Run tests that call live external services (marked network). Not enabled by --all or --ext.",
+        help="ALSO run tests that call live external services (marked network), which are skipped "
+        "by default. This does not narrow the run: everything else still runs too. For ONLY the "
+        "network tests, add -m network. Not enabled by --with-slow or --with-ext.",
     )
     parser.addoption(
         "--no-envs",
         action="store_true",
         default=False,
-        help="Skip tests that build or run a tool env (marked uses_env, which every uses_gpu test is too).",
+        help="SKIP tests that build or run a tool env (marked uses_env, which every uses_gpu test is too).",
     )
     parser.addoption(
-        "--extensive",
-        "--ext",
+        "--try-unverified-platforms",
+        action="store_true",
+        default=False,
+        help="Build tool envs on platforms their platforms.yaml does not list, with a warning, instead of "
+        "skipping their uses_env tests (PROTO_STRICT_PLATFORMS stays unset). Implied by --env-report.",
+    )
+    parser.addoption(
+        "--with-extensive",
+        "--with-ext",
         action="store_true",
         default=False,
         dest="extensive",
-        help="Include extensive combinatorial tests (e.g., every tool x device transition)",
+        help="ALSO run extensive combinatorial tests (marked extensive), e.g. every tool x device "
+        "transition. Implies --with-slow.",
     )
     parser.addoption(
         "--benchmark",
         action="store_true",
         default=False,
-        help="Run only @pytest.mark.benchmark tests. Selecting benchmark mode deselects "
+        help="ONLY @pytest.mark.benchmark tests. Selecting benchmark mode deselects "
         "everything that isn't benchmark-marked (similar to --env-report). The 'slow' gate is "
-        "bypassed for benchmarks (no need to also pass --slow); hardware gates (uses_gpu, GPU "
-        "count) are bypassed only when --use-modal is set. Without this flag (or any of "
-        "--benchmark-report / --benchmark-tool / --benchmark-toolkit / --benchmark-app, which imply --benchmark), "
-        "benchmark-marked tests are skipped — they do NOT run under --all or --slow.",
+        "bypassed for benchmarks (no need to also pass --with-slow); hardware gates (uses_gpu, GPU "
+        "count) are bypassed only when --use-modal is set. Each benchmark runs on every backend its "
+        "tool implements; narrow with --backend, --tool and --toolkit. Without this flag (or "
+        "--benchmark-report / --benchmark-app, which imply --benchmark), "
+        "benchmark-marked tests are skipped: they do NOT run under --with-slow or --only-slow.",
+    )
+    parser.addoption(
+        "--backend",
+        default=None,
+        metavar="NAME",
+        help="Run only the tests that run a tool env (uses_env, uses_gpu) of a tool implementing "
+        "backend NAME, and those marked pins_backend(NAME), each on NAME: a refusal raises instead "
+        "of resolving another backend. 'all' runs each unmarked one on every backend its tools "
+        "implement. Narrows --env-report to NAME. See tests/_selection.py.",
+    )
+    parser.addoption(
+        "--tool",
+        action="append",
+        metavar="KEY",
+        help="Run only the tests of tool KEY (a registry key, such as boltz2-prediction). Repeatable; "
+        "combines with --toolkit and --backend. See tests/_selection.py.",
+    )
+    parser.addoption(
+        "--toolkit",
+        action="append",
+        metavar="NAME",
+        help="Run only the tests of toolkit NAME's tools, and the tests that belong to NAME but to no "
+        "one tool (an env check, say). Repeatable; combines with --tool and --backend.",
     )
     parser.addoption(
         "--use-modal",
@@ -945,21 +1098,7 @@ def pytest_addoption(parser):
         "--benchmark-report",
         default=None,
         help="Write per-tool benchmark markdown reports under the given directory "
-        "(layout: <dir>/{toolkit}/{tool_key}.md). Implies --benchmark.",
-    )
-    parser.addoption(
-        "--benchmark-tool",
-        default=None,
-        metavar="TOOL_KEY",
-        help="Narrow --benchmark selection to a single tool by its marker arg "
-        "(e.g. --benchmark-tool=esm2-embedding). Implies --benchmark.",
-    )
-    parser.addoption(
-        "--benchmark-toolkit",
-        default=None,
-        metavar="TOOLKIT",
-        help="Narrow --benchmark selection to one toolkit (e.g. --benchmark-toolkit=esm2 "
-        "selects every benchmark whose tool_key resolves to the esm2 toolkit). Implies --benchmark.",
+        "(layout: <dir>/{toolkit}/{tool_key}.md, a section per backend). Implies --benchmark.",
     )
     parser.addoption(
         "--benchmark-app",
@@ -980,11 +1119,13 @@ def pytest_addoption(parser):
         const=True,
         default=False,
         help=(
-            "DELETES built tool environments and rebuilds them from scratch, then writes a "
-            "platform compatibility report. Without -k this removes ALL of tool_envs/; combine "
-            "with -k to delete only the selected tools' envs (results merge into the existing "
-            "report). Prompts for confirmation unless -y is passed. Optionally specify output "
-            "path: --env-report=path/to/report.md"
+            "ONLY the environment report tests. DELETES built tool environments and rebuilds them "
+            "from scratch, then writes a platform compatibility report with one row per backend that "
+            "has its own environment. "
+            "Without -k this removes ALL of tool_envs/; combine with -k to delete only the selected "
+            "tools' and backends' envs (results merge into the existing report). Prompts for "
+            "confirmation unless -y is passed. Optionally specify output path: "
+            "--env-report=path/to/report.md"
         ),
     )
     # pytest reserves lowercase short options for itself ("lowercase shortoptions
@@ -1006,13 +1147,16 @@ def pytest_configure(config):
     if hasattr(config.option, "randomly_reorganize"):
         config.option.randomly_reorganize = bool(config.getoption("--random-order"))
 
-    from tests import _warm_workers
+    from tests import _gpu_refusals, _metric_ranges, _selection, _warm_workers
 
     if not config.pluginmanager.has_plugin(_warm_workers.PLUGIN_NAME):
         config.pluginmanager.register(_warm_workers.WarmWorkersPlugin(config), _warm_workers.PLUGIN_NAME)
-    config.addinivalue_line(
-        "markers", "toolkit(name): the toolkit a test runs, for run ordering when it cannot be inferred"
-    )
+    if not config.pluginmanager.has_plugin(_gpu_refusals.PLUGIN_NAME):
+        config.pluginmanager.register(_gpu_refusals, _gpu_refusals.PLUGIN_NAME)
+    if not config.pluginmanager.has_plugin(_metric_ranges.PLUGIN_NAME):
+        config.pluginmanager.register(_metric_ranges, _metric_ranges.PLUGIN_NAME)
+    if not config.pluginmanager.has_plugin("pytester"):
+        config.pluginmanager.import_plugin("pytester")
     config.addinivalue_line(
         "markers",
         "worker_config(**fields): the reload_on_change values a test runs with, for run ordering "
@@ -1020,6 +1164,11 @@ def pytest_configure(config):
     )
 
     config.addinivalue_line("markers", "uses_gpu: mark test as requiring GPU")
+    config.addinivalue_line(
+        "markers",
+        "fake_gpus(cuda, *, mps, nvidia_smi, cuda_visible_devices, exclusive): run on a fake machine with this many "
+        "NVIDIA GPUs and mps Apple GPUs (tests/_gpu_mocks.install_fake_gpus); unlike uses_gpu, it needs no GPU",
+    )
     config.addinivalue_line(
         "markers",
         "uses_env: test builds or runs a tool env; runs by default, skipped with --no-envs. "
@@ -1032,17 +1181,45 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "include_in_env_report: Include test in --env-report. "
-        "Requires kwargs: tool='tool-key', category='category_name'. "
+        "Requires kwargs: tool='tool-key', category='category_name'; optional backend='name' (default reference). "
         "Applied automatically by test_env_report.py parametrize",
+    )
+    config.addinivalue_line(
+        "markers",
+        "pins_backend(*names): The backends this test pins in its calls (config.backend, ToolInstance, "
+        "run_in_env); selection under --backend reads it, and a guard enforces it (tests/_selection.py)",
+    )
+    config.addinivalue_line(
+        "markers",
+        "tests_tool(*keys): The tools this test tests, where they cannot be inferred; "
+        "--tool, --toolkit and --backend select by them (tests/_selection.py)",
     )
 
     # Set environment variable to indicate we're in pytest
     # This prevents setup_logging() from creating timestamped files during test imports
     os.environ["PYTEST_RUNNING"] = "1"
 
-    # Hide CUDA devices when --skip-ci is specified to simulate CI environment
+    # An env on a platform its platforms.yaml does not list raises before building, so its tests skip
+    from proto_tools.utils.platforms import STRICT_PLATFORMS_ENV_VAR
+
+    if config.getoption("--try-unverified-platforms") or config.getoption("--env-report"):
+        os.environ.pop(STRICT_PLATFORMS_ENV_VAR, None)
+    else:
+        os.environ[STRICT_PLATFORMS_ENV_VAR] = "1"
+
+    # Hide every accelerator when --skip-ci is specified to simulate CI environment
     if config.getoption("--skip-ci"):
+        from proto_tools.utils.device import ACCELERATOR_KINDS, HIDDEN_ACCELERATORS_ENV_VAR
+
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
+        os.environ[HIDDEN_ACCELERATORS_ENV_VAR] = ",".join(ACCELERATOR_KINDS)
+
+    # --backend NAME holds for the whole session, fixtures of any scope included; "all" is set per test.
+    # Not for --env-report, whose tests pass their backend and whose report records this environment.
+    backend = _selection.requested_backend(config)
+    if not config.getoption("--env-report") and backend not in (None, _selection.ALL):
+        os.environ[BACKEND_ENV_VAR] = backend
+        os.environ[BACKEND_STRICT_ENV_VAR] = "1"
 
     # Handle --env-report
     env_report_opt = config.getoption("--env-report")
@@ -1103,6 +1280,80 @@ def pytest_runtest_logreport(report):
                 logger.debug(f"Error Traceback:\n{report.longreprtext}")
 
 
+# The GPU detection a fake replaces, as (module, attribute); compared by identity after each test
+_GPU_DETECTION = [
+    *(
+        ("proto_tools.utils.device", name)
+        for name in (
+            "_cuda_inventory",
+            "_libcuda_inventory",
+            "_LIBCUDA_INVENTORY",
+            "_WARNED_CUDA_VISIBLE",
+            "_run_nvidia_smi_query",
+            "nvidia_smi_present",
+            "is_exclusive_process_mode",
+            "visible_gpus",
+            "cuda_physical_indices",
+            "_mps_inventory",
+            "_run_text",
+            "_PROBES",
+        )
+    ),
+    ("proto_tools.utils.device_manager", "visible_gpus"),
+    ("proto_tools.utils.system_info", "get_gpu_info"),
+    ("proto_tools.utils.system_info", "_NVIDIA_DRIVER_VERSION_FILES"),
+]
+_HOST_GPU_DETECTION: dict[Any, Any] = {}  # filled at session start, after pytest_configure's --skip-ci
+
+# The environment variables that decide which accelerators are visible; compared by value after each test
+_GPU_VISIBILITY_ENV = ("CUDA_VISIBLE_DEVICES", "PROTO_HIDDEN_ACCELERATORS")
+
+
+def pytest_sessionstart(session):
+    """Record the host's GPU detection and visibility variables, which every test must leave as found."""
+    for name in _GPU_VISIBILITY_ENV:
+        _HOST_GPU_DETECTION[name] = os.environ.get(name)
+    for module, name in _GPU_DETECTION:
+        _HOST_GPU_DETECTION[module, name] = getattr(importlib.import_module(module), name)
+
+
+def _restore_host_gpu_detection() -> list[str]:
+    """Put the host's GPU detection and visibility variables back, returning what had been left changed."""
+    changed = []
+    for module, name in _GPU_DETECTION:
+        original = _HOST_GPU_DETECTION[module, name]
+        if getattr(importlib.import_module(module), name) is not original:
+            changed.append(f"{module}.{name}")
+            setattr(importlib.import_module(module), name, original)
+    for name in _GPU_VISIBILITY_ENV:
+        host, left = _HOST_GPU_DETECTION[name], os.environ.get(name)
+        if left != host:
+            changed.append(f"{name}={left!r} (host: {host!r})")
+            if host is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = host
+    return changed
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item, nextitem):
+    """Fail a test that leaves the host's GPU detection or visibility variables changed, after restoring them.
+
+    Runs after every fixture has torn down, so it sees what the next test would inherit.
+    """
+    try:
+        result = yield
+    finally:
+        changed = _restore_host_gpu_detection()
+    if changed:
+        raise AssertionError(
+            f"{item.nodeid} left GPU detection changed: {', '.join(changed)}. Fake GPUs with "
+            "@fake_gpus(N) or install_fake_gpus(monkeypatch, ...) from tests/_gpu_mocks.py"
+        )
+    return result
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     """Hook to capture test results for env report."""
@@ -1133,10 +1384,12 @@ def pytest_runtest_makereport(item, call):
         # Extract tool name and category from marker if provided
         tool_key = None
         category = None
+        backend = REFERENCE
         marker = item.get_closest_marker("include_in_env_report")
         if marker:
             tool_key = marker.kwargs.get("tool")
             category = marker.kwargs.get("category")
+            backend = marker.kwargs.get("backend", backend)
 
         # Determine outcome
         if report.when == "call":
@@ -1148,7 +1401,7 @@ def pytest_runtest_makereport(item, call):
                 error_msg = str(report.longrepr) if report.longrepr else None
             elif report.skipped:
                 status = "skipped"
-                error_msg = str(report.longrepr) if report.longrepr else None
+                error_msg = skip_reason(report.longrepr)
             else:
                 return
 
@@ -1162,6 +1415,7 @@ def pytest_runtest_makereport(item, call):
                 error_message=error_msg,
                 tool_key=tool_key,
                 category=category,
+                backend=backend,
             )
         elif report.when == "setup" and report.failed:
             # Setup failure
@@ -1172,6 +1426,7 @@ def pytest_runtest_makereport(item, call):
                 error_message=f"Setup failed: {report.longrepr}",
                 tool_key=tool_key,
                 category=category,
+                backend=backend,
             )
         elif report.when == "setup" and report.skipped:
             # Skipped via marker (e.g., insufficient GPUs)
@@ -1179,9 +1434,10 @@ def pytest_runtest_makereport(item, call):
                 item.nodeid,
                 "skipped",
                 has_gpu_marker="uses_gpu" in item.keywords,
-                error_message=str(report.longrepr) if report.longrepr else None,
+                error_message=skip_reason(report.longrepr),
                 tool_key=tool_key,
                 category=category,
+                backend=backend,
             )
 
     # Benchmark report: capture per-tool outcome.
@@ -1192,8 +1448,11 @@ def pytest_runtest_makereport(item, call):
     if _benchmark_report_collector is not None and "benchmark" in item.keywords:
         marker = item.get_closest_marker("benchmark")
         if marker and marker.args:
+            from tests import _selection
+
             tool_key = marker.args[0]
-            longrepr = str(report.longrepr) if report.longrepr else None
+            backend = _selection.warm_backend(item) or REFERENCE
+            longrepr = skip_reason(report.longrepr) if report.skipped else str(report.longrepr or "") or None
             # Tests that run their workload twice (cold + warm) record split
             # timings via request.node.user_properties. Pull them out here.
             user_props = dict(getattr(report, "user_properties", []) or [])
@@ -1211,13 +1470,16 @@ def pytest_runtest_makereport(item, call):
                     tool_key,
                     status,
                     call.duration,
+                    backend=backend,
                     error_message=err,
                     cold_seconds=cold,
                     warm_seconds=warm,
                 )
             elif report.when == "setup" and (report.failed or report.skipped):
                 status = "skipped" if report.skipped else "failed"
-                _benchmark_report_collector.record_result(item, tool_key, status, call.duration, error_message=longrepr)
+                _benchmark_report_collector.record_result(
+                    item, tool_key, status, call.duration, backend=backend, error_message=longrepr
+                )
 
 
 def pytest_sessionfinish(session, exitstatus):
@@ -1283,6 +1545,41 @@ def pytest_sessionfinish(session, exitstatus):
             print(f"[benchmark-report] {path}")
 
 
+def _report_backend(item: pytest.Item) -> str:
+    """Return the backend an env-report test pins, from its ``include_in_env_report`` marker."""
+    marker = item.get_closest_marker("include_in_env_report")
+    return marker.kwargs.get("backend", REFERENCE) if marker is not None else REFERENCE
+
+
+def _deselect(config: pytest.Config, items: list[pytest.Item], keep: Callable[[pytest.Item], bool]) -> None:
+    """Keep only the ``items`` that ``keep`` accepts, reporting the rest as deselected."""
+    dropped = [item for item in items if not keep(item)]
+    if dropped:
+        items[:] = [item for item in items if keep(item)]
+        config.hook.pytest_deselected(items=dropped)
+
+
+def _benchmark_filter(config: pytest.Config) -> Callable[[pytest.Item], bool]:
+    """Return whether to keep a test in benchmark mode: benchmarks only, of ``--benchmark-app``'s tools if given."""
+    app = config.getoption("--benchmark-app")
+    if not app:
+        return lambda item: "benchmark" in item.keywords
+    from proto_tools.modal.manifest import app_name_for_slug
+    from proto_tools.modal.tool_map import TOOL_MAP
+
+    try:
+        app_name = app_name_for_slug(app)
+    except KeyError as exc:
+        raise pytest.UsageError(f"--benchmark-app: {exc.args[0]}") from None
+    served = {key for key, entry in TOOL_MAP.items() if entry.app == app_name}
+
+    def keep(item: pytest.Item) -> bool:
+        marker = item.get_closest_marker("benchmark")
+        return marker is not None and bool(marker.args) and marker.args[0] in served
+
+    return keep
+
+
 def _required_gpus(item: pytest.Item) -> int:
     """GPUs a test needs: the largest ``uses_gpu(n)`` count (1 for bare ``uses_gpu``, 0 if unmarked)."""
     return max((marker.args[0] if marker.args else 1 for marker in item.iter_markers("uses_gpu")), default=0)
@@ -1332,8 +1629,6 @@ def pytest_collection_modifyitems(config, items):
     if config.getoption("--env-report"):
         skip_ci_mark = pytest.mark.skip(reason="--env-report: skip_ci honored under GitHub Actions / --skip-ci")
         in_ci = os.getenv("GITHUB_ACTIONS") == "true" or config.getoption("--skip-ci")
-        visible_gpus, gpu_reason = _visible_gpus()
-        gpu_available = visible_gpus > 0
 
         selected = []
         deselected = []
@@ -1345,33 +1640,27 @@ def pytest_collection_modifyitems(config, items):
                 # normal-mode handler below, just reachable from this early-return path.
                 item.add_marker(skip_ci_mark)
                 selected.append(item)
-            elif "uses_gpu" in item.keywords and not gpu_available:
-                # Skip GPU tests on platforms without GPU, but still include in report
-                item.add_marker(pytest.mark.skip(reason=f"--env-report: GPU not available: {gpu_reason}"))
-                selected.append(item)
             else:
-                # Check multi-GPU requirements (e.g., uses_gpu(2) on a 1-GPU machine)
-                for marker in item.iter_markers("uses_gpu"):
-                    required = marker.args[0] if marker.args else 1
-                    if visible_gpus < required:
-                        item.add_marker(
-                            pytest.mark.skip(
-                                reason=f"--env-report: requires {required} GPUs, only {visible_gpus} visible"
-                            )
-                        )
-                        break
+                # Skip GPU tests this machine cannot run, but still include them in the report
+                if "uses_gpu" in item.keywords and (shortfall := _gpu_shortfall(item)):
+                    item.add_marker(pytest.mark.skip(reason=f"--env-report: {shortfall}"))
                 selected.append(item)
         items[:] = selected
         if deselected:
             config.hook.pytest_deselected(items=deselected)
+        from tests import _selection
 
-        # Detect -k filtering. Note: pytest applies -k AFTER this hook,
-        # so we detect it from the config option. The actual selected_tools
-        # set is populated in the _env_report_clean_envs fixture which runs
-        # after all collection hooks (including -k) have completed.
+        if config.getoption("--tool") or config.getoption("--toolkit"):
+            raise pytest.UsageError("--tool and --toolkit do not apply to --env-report; narrow it with -k")
+        backend = _selection.requested_backend(config)
+        if backend not in (None, _selection.ALL):
+            _deselect(config, items, lambda item: _report_backend(item) == backend)
+
+        # Detect -k / --backend here (pytest applies -k after this hook); _env_report_clean_envs
+        # populates selected_tools once collection finishes.
         if _env_report_collector is not None:
             k_expr = config.getoption("-k", default=None)
-            _env_report_collector.is_filtered = bool(k_expr)
+            _env_report_collector.is_filtered = bool(k_expr) or backend not in (None, _selection.ALL)
         return
 
     # Normal mode: deselect env-report-only tests entirely
@@ -1405,6 +1694,21 @@ def pytest_collection_modifyitems(config, items):
         if any(m.name == "uses_gpu" for m in markers) and not any(m.name == "uses_env" for m in markers):
             item.add_marker(pytest.mark.uses_env)
 
+    from tests import _selection
+
+    # Benchmark tests are off by default; opt in via --benchmark (or --benchmark-report / --benchmark-app).
+    # Benchmark mode is exclusive: non-benchmark tests are deselected before selection copies any.
+    if _selection.benchmark_mode(config):
+        _deselect(config, items, _benchmark_filter(config))
+    else:
+        skip_benchmark = pytest.mark.skip(reason="benchmark test (use --benchmark to run)")
+        for item in items:
+            if "benchmark" in item.keywords:
+                item.add_marker(skip_benchmark)
+
+    # --tool, --toolkit and --backend: keep, copy and record how each tool-env test runs its backend
+    _selection.select(config, items)
+
     # Skip tests marked with skip_ci when running in GitHub Actions or --skip-ci is specified
     if os.getenv("GITHUB_ACTIONS") == "true" or config.getoption("--skip-ci"):
         skip_ci = pytest.mark.skip(reason="Skipped in CI environment (GitHub Actions or --skip-ci)")
@@ -1412,10 +1716,8 @@ def pytest_collection_modifyitems(config, items):
             if "skip_ci" in item.keywords:
                 item.add_marker(skip_ci)
 
-    # GPU/CPU dispatch: --cpu-only and --gpu-only are *selection filters* only.
-    # Whether a uses_gpu test runs is decided solely by the CUDA probe below
-    # (tests/_cuda_probe.py). A remote device bypasses every hardware gate because
-    # the GPUs live on the server, not on this machine.
+    # --cpu-only / --gpu-only are selection filters only; GPU readiness is checked via
+    # _gpu_shortfall below (bypassed for remote devices, where GPUs live on the server).
     use_remote = config.getoption("--use-modal")
 
     # Under --use-modal a benchmark can only run where a deployment exists, and TOOL_MAP is that
@@ -1446,38 +1748,21 @@ def pytest_collection_modifyitems(config, items):
 
     # Handle slow test filtering
     # Multi-GPU tests are mostly slow; --multi-gpu runs them all rather than selecting and then skipping them.
-    run_all = config.getoption("--all") or multi_gpu
-    run_slow_only = config.getoption("--slow")
-    tool_filter = config.getoption("--benchmark-tool")
-    toolkit_filter = config.getoption("--benchmark-toolkit")
-    app_filter = config.getoption("--benchmark-app")
-    benchmark_mode = (
-        config.getoption("--benchmark")
-        or config.getoption("--benchmark-report")
-        or tool_filter
-        or toolkit_filter
-        or app_filter
-    )
-    app_tool_keys: set[str] = set()
-    if app_filter:
-        from proto_tools.modal.manifest import app_name_for_slug
-        from proto_tools.modal.tool_map import TOOL_MAP
-
-        try:
-            app_name = app_name_for_slug(app_filter)
-        except KeyError as exc:
-            raise pytest.UsageError(f"--benchmark-app: {exc.args[0]}") from None
-        app_tool_keys = {key for key, entry in TOOL_MAP.items() if entry.app == app_name}
+    run_all = config.getoption("--with-slow") or multi_gpu
+    run_slow_only = config.getoption("--only-slow")
+    benchmark_mode = _selection.benchmark_mode(config)
 
     if run_slow_only:
-        # When --slow is specified, skip tests NOT marked as slow
-        skip_non_slow = pytest.mark.skip(reason="--slow specified, skipping non-slow tests")
+        # When --only-slow is specified, skip tests NOT marked as slow
+        skip_non_slow = pytest.mark.skip(reason="--only-slow specified, skipping non-slow tests")
         for item in items:
             if "slow" not in item.keywords:
                 item.add_marker(skip_non_slow)
     elif not run_all and not config.getoption("extensive"):
         # Skip slow tests by default. --benchmark exempts benchmark-marked slow tests only.
-        skip_slow = pytest.mark.skip(reason="slow test (use --all to run, or --slow to run only slow tests)")
+        skip_slow = pytest.mark.skip(
+            reason="slow test (use --with-slow or --with-ext to run, or --only-slow to run only slow tests)"
+        )
         for item in items:
             if "slow" in item.keywords:
                 if benchmark_mode and "benchmark" in item.keywords:
@@ -1491,50 +1776,20 @@ def pytest_collection_modifyitems(config, items):
             if "uses_env" in item.keywords:
                 item.add_marker(skip_env)
 
-    # Skip tests that call live external services unless --network is specified. --all does not
-    # enable them: an upstream queue or outage would otherwise decide how long a run takes.
-    if not config.getoption("--network"):
-        skip_network = pytest.mark.skip(reason="needs network access to an external service; pass --network")
+    # Skip tests that call live external services unless --with-network is specified. --with-slow
+    # does not enable them: an upstream queue or outage would otherwise decide how long a run takes.
+    if not config.getoption("--with-network"):
+        skip_network = pytest.mark.skip(reason="needs network access to an external service; pass --with-network")
         for item in items:
             if "network" in item.keywords:
                 item.add_marker(skip_network)
 
-    # Skip extensive tests unless --ext (or --extensive) is specified
+    # Skip extensive tests unless --with-ext (or --with-extensive) is specified
     if not config.getoption("extensive"):
-        skip_extensive = pytest.mark.skip(reason="extensive test (use --ext to run)")
+        skip_extensive = pytest.mark.skip(reason="extensive test (use --with-ext to run)")
         for item in items:
             if "extensive" in item.keywords:
                 item.add_marker(skip_extensive)
-
-    # Benchmark tests are off by default; opt in via --benchmark (or --benchmark-{report,tool,toolkit}).
-    # Benchmark mode is exclusive: non-benchmark tests in the collected set are deselected.
-    if benchmark_mode:
-        selected, deselected = [], []
-        for item in items:
-            if "benchmark" not in item.keywords:
-                deselected.append(item)
-                continue
-            if tool_filter or toolkit_filter or app_filter:
-                marker = item.get_closest_marker("benchmark")
-                tool_key = marker.args[0] if marker and marker.args else None
-                if tool_filter and tool_key != tool_filter:
-                    deselected.append(item)
-                    continue
-                if toolkit_filter and (tool_key is None or _resolve_toolkit(tool_key) != toolkit_filter):
-                    deselected.append(item)
-                    continue
-                if app_filter and tool_key not in app_tool_keys:
-                    deselected.append(item)
-                    continue
-            selected.append(item)
-        if deselected:
-            items[:] = selected
-            config.hook.pytest_deselected(items=deselected)
-    else:
-        skip_benchmark = pytest.mark.skip(reason="benchmark test (use --benchmark to run)")
-        for item in items:
-            if "benchmark" in item.keywords:
-                item.add_marker(skip_benchmark)
 
     # Skip test_on_platforms tests when current architecture doesn't match
     import platform as _platform
@@ -1546,19 +1801,12 @@ def pytest_collection_modifyitems(config, items):
             if current_arch not in allowed:
                 item.add_marker(pytest.mark.skip(reason=f"Requires platform {allowed}, current is {current_arch}"))
 
-    # Skip uses_gpu(n) tests when fewer than n visible GPUs can run CUDA — bypassed
-    # under --use-modal (the GPUs live on the server). The probe only runs when a
-    # GPU test could actually execute here.
+    # Skip uses_gpu(n) tests when no kind has n visible GPUs, bypassed under --use-modal (the GPUs
+    # live on the server). The probes only run when a GPU test could actually execute here.
     gpu_items = [] if use_remote or config.getoption("--cpu-only") else [i for i in items if "uses_gpu" in i.keywords]
-    if gpu_items:
-        visible_gpus, gpu_reason = _visible_gpus()
-        for item in gpu_items:
-            for marker in item.iter_markers("uses_gpu"):
-                required = marker.args[0] if marker.args else 1
-                if visible_gpus < required:
-                    item.add_marker(
-                        pytest.mark.skip(reason=f"Requires {required} GPUs, {visible_gpus} can run CUDA: {gpu_reason}")
-                    )
+    for item in gpu_items:
+        if shortfall := _gpu_shortfall(item):
+            item.add_marker(pytest.mark.skip(reason=shortfall))
 
     # Skip uses_cpu(n) tests when fewer than n CPUs are visible. Bare uses_cpu = count=1.
     from proto_tools.utils.tool_pool import _detect_cpus
@@ -1679,6 +1927,14 @@ def _confirm_env_deletion(config, targets: list[Path], *, full_root: Path | None
         pytest.exit("--env-report aborted; no environments were deleted.", returncode=pytest.ExitCode.INTERRUPTED)
 
 
+@pytest.fixture(autouse=True)
+def _backend_run(request, monkeypatch):
+    """Set the test's backend and guard the backends its calls use (``tests/_selection.py``)."""
+    from tests import _selection
+
+    _selection.install_guard(request, monkeypatch)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _env_report_clean_envs(request, setup_test_logging):
     """Clean tool envs when --env-report is active (after logging is configured).
@@ -1696,7 +1952,7 @@ def _env_report_clean_envs(request, setup_test_logging):
         if marker:
             tool = marker.kwargs.get("tool")
             if tool:
-                _env_report_collector.selected_tools.add(tool)
+                _env_report_collector.selected_tools.add((tool, marker.kwargs.get("backend", REFERENCE)))
     _env_report_collector.expected_count = len(_env_report_collector.selected_tools)
 
     logger = logging.getLogger("proto_tools.tests")
@@ -1709,12 +1965,12 @@ def _env_report_clean_envs(request, setup_test_logging):
         # Resolve via ToolInstance so shared-env tools target the right physical
         # env (and naturally dedupe — two siblings of one shared env clean once).
         env_names_to_clean: set[str] = set()
-        for key in _env_report_collector.selected_tools:
+        for key, backend in _env_report_collector.selected_tools:
             spec = ToolRegistry.get(key)
             if not spec:
                 continue
             try:
-                _, env_name = ToolInstance._resolve_env_def(spec.source_file.parent.name)
+                _, env_name = ToolInstance._resolve_env_def(spec.source_file.parent.name, backend)
             except ValueError:
                 continue
             env_names_to_clean.add(env_name)
@@ -1865,13 +2121,49 @@ def _default_raise_mode(monkeypatch):
     monkeypatch.delenv("PROTO_CAPTURE_ERRORS", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _strict_platforms_only_for_env_tests(request, monkeypatch):
+    """Keep ``PROTO_STRICT_PLATFORMS`` for ``uses_env`` tests and benchmarks, since the others never build an env."""
+    from proto_tools.utils.platforms import STRICT_PLATFORMS_ENV_VAR
+    from tests._gpu_refusals import builds_env
+
+    if not builds_env(request.node):
+        monkeypatch.delenv(STRICT_PLATFORMS_ENV_VAR, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _forget_device_state(monkeypatch):
+    """Start every test with no log-once device notices and no cached GPU report from an earlier test."""
+    from proto_tools.tools import tool_registry
+    from proto_tools.utils import base_config, device, system_info
+    from proto_tools.utils.tool_instance import ToolInstance
+
+    monkeypatch.setattr(tool_registry, "_CPU_NOTICES_LOGGED", set())
+    monkeypatch.setattr(device, "_WARNED_CUDA_VISIBLE", set())
+    monkeypatch.setattr(base_config, "_ENV_BACKEND_WARNED", set())
+    monkeypatch.setattr(ToolInstance, "_platform_warned", set())
+    system_info.get_gpu_info.cache_clear()
+    yield
+    system_info.get_gpu_info.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _install_fake_gpus_marker(request, monkeypatch):
+    """Run a test marked ``@fake_gpus(N, ...)`` on that fake machine (see ``tests/_gpu_mocks.py``)."""
+    if (marker := request.node.get_closest_marker("fake_gpus")) is not None:
+        from tests._gpu_mocks import install_fake_gpus
+
+        install_fake_gpus(monkeypatch, *marker.args, **marker.kwargs)
+
+
 # ============================================================================
 # Persistent tool fixture factory
 # ============================================================================
 def make_persistent_fixture(toolkit: str, *, gpu: bool = True):
     """Create an autouse fixture that gives every test in the calling module a warm worker.
 
-    The worker comes from the session pool in ``tests/_warm_workers.py``. It is started for the
+    The worker comes from the session pool in ``tests/_warm_workers.py``, on the backend the test runs
+    (``tests/_selection.py``; none for a test that runs several). It is started for the
     module's first test, and kept for as long as consecutive tests use it, which with the suite's
     toolkit ordering can span several files; it is released as soon as the next test does not.
 
@@ -1882,13 +2174,13 @@ def make_persistent_fixture(toolkit: str, *, gpu: bool = True):
         Accepts a registered tool_key too (it will be normalized).
     gpu : bool
         When *True* (default), the fixture skips persistence when no
-        GPU is available: ``--cpu-only`` flag, or no visible GPU can run
-        CUDA (``CUDA_VISIBLE_DEVICES=""``, no driver, or a failed probe).
+        GPU of any kind is available: ``--cpu-only`` flag, or no visible GPU
+        can run work (hidden, no driver, or a failed probe).
         When *False* (CPU-only tools), persistence is always active.
 
     Note:
         Skipped in benchmark mode (any of ``--benchmark``, ``--benchmark-report``,
-        ``--benchmark-tool``, ``--benchmark-toolkit``, ``--benchmark-app``). Benchmarks measure
+        ``--benchmark-app``). Benchmarks measure
         cold-start vs warm by running their workload twice with their own
         ``ToolInstance.persist()`` scope; a warm pooled worker would
         steal the cold-start measurement.
@@ -1905,18 +2197,16 @@ def make_persistent_fixture(toolkit: str, *, gpu: bool = True):
         if gpu and (request.config.getoption("--cpu-only") or not _gpu_available()):
             yield
             return
-        if (
-            request.config.getoption("--benchmark")
-            or request.config.getoption("--benchmark-report")
-            or request.config.getoption("--benchmark-tool")
-            or request.config.getoption("--benchmark-toolkit")
-            or request.config.getoption("--benchmark-app")
-        ):
+        from tests import _selection
+
+        if _selection.benchmark_mode(request.config):
             yield
             return
+
         pool = _warm_workers.pool(request.config)
-        if pool is not None:
-            pool.acquire(toolkit, request.node.nodeid)
+        backend = _selection.warm_backend(request.node)
+        if pool is not None and backend is not None:
+            pool.acquire(toolkit, request.node.nodeid, backend)
         yield
 
     return _persistent_tool
@@ -1933,7 +2223,8 @@ def benchmark_twice(request: pytest.FixtureRequest, toolkit: str, runner: Callab
     the test can assert against a warm-worker output.
 
     Uses :meth:`ToolInstance.persist_tool` (not ``persist()``) so the worker
-    is pre-registered in the active cache. Tools whose Config defines a
+    is pre-registered in the active cache, on the backend the test runs
+    (``tests/_selection.py``). Tools whose Config defines a
     ``preprocess`` hook (e.g. masked-model samplers) trigger
     ``_auto_persist_scope`` inside the ``@tool`` wrapper; with a pre-cached
     instance, that scope short-circuits to a no-op and the warm worker
@@ -1950,7 +2241,9 @@ def benchmark_twice(request: pytest.FixtureRequest, toolkit: str, runner: Callab
     Returns:
         Any: The result of the second (warm) ``runner()`` call.
     """
-    with ToolInstance.persist_tool(toolkit):
+    from tests import _selection
+
+    with ToolInstance.persist_tool(toolkit, backend=_selection.warm_backend(request.node) or REFERENCE):
         t0 = time.perf_counter()
         _ = runner()
         cold = time.perf_counter() - t0
@@ -2008,19 +2301,25 @@ def random_dna_sequences(n: int, length: int, seed: int = 0) -> list[str]:
 def wheel_contents(tmp_path_factory: pytest.TempPathFactory) -> set[str]:
     """Build the wheel once per session and return the names it contains.
 
-    The dev extra declares setuptools, which builds wheels itself from 70.1 on,
-    so disabling isolation exercises the checkout without resolving packages
-    from PyPI.
+    The dev extra declares setuptools, which builds wheels itself from 70.1 on.
+    Calling its build backend directly exercises the checkout without resolving
+    packages from PyPI, and without pip, which a uv-created environment lacks.
     """
     out = tmp_path_factory.mktemp("wheel")
     repo = Path(__file__).resolve().parent.parent
     result = subprocess.run(
-        [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "--wheel-dir", str(out), str(repo)],
+        [
+            sys.executable,
+            "-c",
+            "import sys; from setuptools.build_meta import build_wheel; build_wheel(sys.argv[1])",
+            out,
+        ],
+        cwd=repo,
         capture_output=True,
         text=True,
         check=False,
     )
     if result.returncode != 0:
-        # pip's own diagnosis, rather than a bare non-zero exit code.
+        # setuptools' own diagnosis, rather than a bare non-zero exit code.
         pytest.fail(f"wheel build failed ({result.returncode}):\n{result.stdout[-1500:]}\n{result.stderr[-1500:]}")
     return set(zipfile.ZipFile(next(out.glob("*.whl"))).namelist())

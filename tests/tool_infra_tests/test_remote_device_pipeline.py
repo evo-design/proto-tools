@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from proto_tools.modal import ModalDispatchError
 from proto_tools.tools.tool_registry import ToolRegistry, tool
-from proto_tools.utils import BaseConfig, ConfigField
+from proto_tools.utils import BaseConfig, ConfigField, GPUToolConfig
 from proto_tools.utils.base_config import INTERNAL_STATE_KEY
 from proto_tools.utils.fanout import FailedItem, chunk_indices
 from proto_tools.utils.tool_cache import ToolCache, _program_tool_cache
@@ -46,7 +46,7 @@ class _RemoteOutput(MockToolOutputBase):
     results: list[_RemoteItem] = Field(default_factory=list, description="One result per item")
 
 
-class _RemoteConfig(BaseConfig):
+class _RemoteConfig(GPUToolConfig):
     """Config whose preprocess counts its invocations so a double run is visible."""
 
     device: str = ConfigField(default="cpu", title="Device", description="Device to run on")
@@ -58,6 +58,10 @@ class _RemoteConfig(BaseConfig):
         """Count invocations on the class, since each call gets its own config copy."""
         type(self).preprocess_calls += 1
         return inputs
+
+
+class _LocalConfig(BaseConfig):
+    """Config for the ``uses_gpu=False`` registration, which never reaches preprocess counting."""
 
 
 def _register_probe(
@@ -76,7 +80,7 @@ def _register_probe(
         label="Remote Pipeline Probe",
         category="testing",
         input_class=_RemoteInput,
-        config_class=_RemoteConfig,
+        config_class=_RemoteConfig if uses_gpu else _LocalConfig,
         output_class=_RemoteOutput,
         description="Stand-in tool for remote-device pipeline tests",
         uses_gpu=uses_gpu,
@@ -214,7 +218,7 @@ def test_a_trivially_local_tool_is_never_dispatched(trivially_local_tool):
     """No GPU and no standalone environment means a worker offers nothing."""
     spec, seen = trivially_local_tool
 
-    result = spec.function(_RemoteInput(items=["a", "b"]), _RemoteConfig(device="modal"))
+    result = spec.function(_RemoteInput(items=["a", "b"]), _LocalConfig(device="modal"))
 
     assert seen["dispatches"] == [], "a remote worker has nothing to offer this tool"
     assert [r.value for r in result.results] == ["a", "b"]

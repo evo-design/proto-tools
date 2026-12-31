@@ -180,22 +180,44 @@ def _require_modal_credentials(client: Any | None = None) -> None:
     raise ModalCredentialsError("none are configured (no MODAL_TOKEN_ID/SECRET, no ~/.modal.toml)")
 
 
-def _resolve_device(config: BaseConfig | None, service_class: str) -> BaseConfig | None:
-    """Replace a logical device with the physical device of the target container.
+def _physical_device(device: str, on_gpu: bool) -> str | None:
+    """Map a caller ``device`` to the container's physical device, or ``None`` to keep it unchanged.
 
-    proto-tools' ``BaseConfig`` defaults to ``device="cpu"``, and ``"modal"``
-    is not a device any container can bind. Either would run a GPU model on
-    the CPU of a GPU container, so the caller's intent is translated here
-    rather than silently honoured.
+    Translates logical values (``"modal"``, ``"gpu"``, or the default ``"cpu"``) to ``"cuda"`` /
+    ``"cudaxN"`` on GPU containers or ``"cpu"`` on CPU containers, and rejects ``"mps"`` since
+    Modal containers do not have Apple GPUs.
+    """
+    from proto_tools.utils.device import is_remote_device, parse_device_string
+
+    if not is_remote_device(device) and parse_device_string(device).kind == "mps":
+        raise ValueError(f"device={device!r} names the Apple GPU, which a Modal container does not have")
+    physical = "cuda" if on_gpu else "cpu"
+    spec = None if is_remote_device(device) else parse_device_string(device)
+    if spec is not None and spec.kind == "gpu" and on_gpu and spec.count > 1:
+        physical = f"cudax{spec.count}"
+    return physical if spec is None or spec.kind in ("cpu", "gpu") else None
+
+
+def container_device(tool_key: str, device: str) -> str:
+    """Return the concrete device a Modal container serving ``tool_key`` will bind for ``device``.
+
+    Used by entry points to evaluate device-specific rules before remote dispatch. Undeployed tools
+    resolve as CPU containers.
     """
     from proto_tools.modal.tool_map import TOOL_MAP
-    from proto_tools.utils.device import is_remote_device
+
+    entry = TOOL_MAP.get(tool_key)
+    return _physical_device(device, bool(entry and entry.gpu)) or device
+
+
+def _resolve_device(config: BaseConfig | None, service_class: str) -> BaseConfig | None:
+    """Return a copy of ``config`` with logical devices replaced by ``service_class``'s physical device."""
+    from proto_tools.modal.tool_map import TOOL_MAP
 
     if config is None:
         return None
     on_gpu = any(e.service == service_class and e.gpu for e in TOOL_MAP.values())
-    physical = "cuda" if on_gpu else "cpu"
-    if is_remote_device(config.device) or config.device == "cpu":
+    if (physical := _physical_device(config.device, on_gpu)) is not None:
         config = config.model_copy(update={"device": physical})
     return config
 
@@ -309,7 +331,7 @@ def _warn_once_if_long_running(tool_key: str, service_class: str) -> None:
         f"for up to {hours:.0f} hours of billed compute, and returns nothing before then. It is "
         f"deployed without retries, so a failure costs one run rather than several — but the run it "
         f"does cost is charged to your own Modal account whether or not the result is usable. "
-        f"Consider running it locally first with device='cpu'/'cuda' on a small input.",
+        f"Consider running it locally first with device='cpu' or 'gpu' on a small input.",
         LongRunningToolWarning,
         stacklevel=2,
     )
@@ -539,9 +561,8 @@ def _open_dispatch(key: str, environment: str | None, client: Any | None) -> _Ta
     """Resolve where ``key`` runs and say what the caller should know before it does."""
     app_name, service_class, method_name = resolve_tool(key)
     _require_modal_credentials(client)
-    # Always pinned, never inherited. Left to the Modal profile this resolves to production,
-    # where an app of the same name may belong to an entirely different project. Passed to every
-    # Modal lookup rather than published into os.environ, which two concurrent calls share.
+    # Always pass environment explicitly rather than mutating os.environ or inheriting the profile's
+    # default, which could point at an unrelated production app.
     env = resolve_environment(environment)
     _warn_once_on_drift(key, service_class, environment=env, client=client)
     _warn_once_if_long_running(key, service_class)
@@ -709,10 +730,8 @@ def dispatch_batch_to_modal(
     configs = [_resolve_device(one, target.service) for one in configs]
     method = _bound_method(*target.method_ref, key, scaledown_window, environment=env, client=client)
 
-    # return_exceptions keeps a failed chunk from discarding the chunks that already succeeded and
-    # were already billed; the caller decides what to do with a partial batch. order_outputs keeps
-    # each entry lined up with the input that produced it, which is what makes that decision
-    # possible.
+    # return_exceptions preserves partial results from already-billed chunks; order_outputs keeps
+    # results aligned with inputs so the caller can inspect failures.
     outputs: list[BaseToolOutput | Exception] = []
     with (
         remote_progress("modal"),

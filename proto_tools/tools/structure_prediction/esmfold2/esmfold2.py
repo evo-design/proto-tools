@@ -8,6 +8,8 @@ from typing import Any, ClassVar, Literal, cast
 
 from pydantic import model_validator
 
+from proto_tools.backends import REFERENCE, BackendDevices
+from proto_tools.backends.colabfold import COLABFOLD
 from proto_tools.entities.structures import BFactorType, MSASubsampling, Structure
 from proto_tools.tools.structure_prediction.msa_plan import (
     SentMSA,
@@ -15,7 +17,9 @@ from proto_tools.tools.structure_prediction.msa_plan import (
     protein_chain_msas,
     unpaired_depth_rows,
 )
+from proto_tools.tools.structure_prediction.prediction_job import a3m_text, colabfold_fold_metrics, colabfold_job
 from proto_tools.tools.structure_prediction.shared_data_models import (
+    Chain,
     Complex,
     ComplexMSAs,
     MSAStructurePredictionConfig,
@@ -25,7 +29,8 @@ from proto_tools.tools.structure_prediction.shared_data_models import (
     resolve_chain_ids,
 )
 from proto_tools.tools.tool_registry import tool
-from proto_tools.utils import ConfigField, ToolInstance, extract_msa_sequences
+from proto_tools.utils import PROTEIN_AMINO_ACIDS, ConfigField, ToolInstance, extract_msa_sequences
+from proto_tools.utils.device import parse_device_string
 from proto_tools.utils.progress import progress_bar
 from proto_tools.utils.tool_io import Metrics, MetricSpec
 
@@ -33,7 +38,11 @@ logger = getLogger(__name__)
 
 # MSA rows ESMFold2 randomly keeps per loop; passed to fold() as msa_max_depth.
 ESMFOLD2_MSA_MAX_DEPTH = 1024
+# Samples cf-ef2 folds at once.
+COLABFOLD_MAX_SAMPLES = 64
 _FAST_REASON = "proto-tools sends no MSA to esmfold2-fast, a single-sequence checkpoint"
+# Selenomethionine, which cf-ef2's job reader refuses rather than folding as methionine.
+_UNSUPPORTED_MODIFICATION = "MSE"
 
 
 # ============================================================================
@@ -85,12 +94,20 @@ class ESMFold2Metrics(Metrics):
             "max": 1.0,
             "better_values_are": "higher",
         },
-        "avg_pae": {"availability": "always", "type": "float", "min": 0.0, "max": 32.0, "better_values_are": "lower"},
+        "avg_pae": {
+            "availability": "always",
+            "type": "float",
+            "min": 0.0,
+            "max": 32.0,
+            "unit": "Å",
+            "better_values_are": "lower",
+        },
         "pae": {
             "availability": "when include_pae_matrix=True",
             "type": "list[list[float]]",
             "min": 0.0,
             "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
     }
@@ -159,6 +176,8 @@ class ESMFold2Config(MSAStructurePredictionConfig):
             indefinitely. Default 1200.
     """
 
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}, COLABFOLD: {"cuda", "mps"}}
+
     model_checkpoint: Literal["esmfold2", "esmfold2-fast"] = ConfigField(
         title="Model Checkpoint",
         default="esmfold2-fast",
@@ -205,6 +224,8 @@ class ESMFold2Config(MSAStructurePredictionConfig):
         title="Early Exit",
         default=False,
         description="Exit refinement loops early when convergence is detected.",
+        # No cf-ef2 flag carries it: the port runs every pass asked for.
+        backend_incompatible_values={COLABFOLD: (True,)},
     )
     use_msa: bool = ConfigField(
         title="Use MSA",
@@ -218,6 +239,58 @@ class ESMFold2Config(MSAStructurePredictionConfig):
         description="Maximum execution time in seconds.",
         include_in_key=False,
     )
+
+    def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
+        """Reject unsupported sampler overrides and sample counts above ``cf-ef2``'s batch cap."""
+        if backend == COLABFOLD:
+            for field in ("step_scale", "noise_scale", "max_inference_sigma"):
+                if getattr(self, field) is not None:
+                    return (
+                        f"{field}={getattr(self, field)} is not implemented for backend 'colabfold', "
+                        f"which takes the sampler's scales from the checkpoint"
+                    )
+            if self.diffusion_samples > COLABFOLD_MAX_SAMPLES:
+                return (
+                    f"diffusion_samples={self.diffusion_samples} is not implemented for backend 'colabfold', "
+                    f"which folds at most {COLABFOLD_MAX_SAMPLES} samples at once"
+                )
+        return super().incompatible_backend_reason(backend, device)
+
+    def incompatible_input_reason(  # type: ignore[override]
+        self, inputs: ESMFold2Input, backend: str, device: str
+    ) -> str | None:
+        """Reject non-canonical protein residues and ``MSE`` modifications on ``colabfold``'s Metal build.
+
+        Only protein chains are checked: both rules are specific to the port's handling of protein
+        residues, so ligands and nucleic acids match across builds.
+        """
+        if backend == COLABFOLD and parse_device_string(device).kind == "mps":
+            for comp_idx, sp_complex in enumerate(inputs.complexes):
+                for chain in sp_complex.chains:
+                    if not (isinstance(chain, Chain) and chain.entity_type == "protein"):
+                        continue
+                    # The port maps every residue outside the twenty to one UNKNOWN code, so X is not special.
+                    if unknown := sorted(set(chain.sequence) - set(PROTEIN_AMINO_ACIDS)):
+                        return (
+                            f"complex {comp_idx} carries a residue outside the twenty canonical amino acids "
+                            f"({', '.join(unknown)}), which is not implemented for backend 'colabfold' on 'mps', "
+                            "whose build maps it to the wrong language-model token; the reference backend needs "
+                            "CUDA, so there is no esmfold2 path for such a sequence on Apple silicon"
+                        )
+                    positions = [
+                        mod.position
+                        for mod in chain.modifications
+                        if mod.modification_code == _UNSUPPORTED_MODIFICATION
+                    ]
+                    if positions:
+                        return (
+                            f"complex {comp_idx} carries an {_UNSUPPORTED_MODIFICATION} modification at position "
+                            f"{', '.join(str(position) for position in positions)}, which is not implemented for "
+                            "backend 'colabfold' on 'mps', whose job reader refuses it rather than folding it as "
+                            "methionine; the reference backend needs CUDA, so there is no esmfold2 path for such "
+                            "a chain on Apple silicon"
+                        )
+        return super().incompatible_input_reason(inputs, backend, device)
 
     @model_validator(mode="after")
     def _validate_msa_compatibility(self) -> "ESMFold2Config":
@@ -359,6 +432,9 @@ def _run_esmfold2_on_complex(
     """
     if seed is None:
         seed = config.seed
+    if config.backend == COLABFOLD:
+        seed = seed if seed is not None else config.get_random_int()
+        return _run_on_colabfold(config, sp_complex, complex_msas, instance, seed)
     if config.verbose:
         logger.info("Using local GPU for ESMFold2 structure prediction...")
 
@@ -433,6 +509,97 @@ def _run_esmfold2_on_complex(
         source="esmfold2-prediction",
     )
     msa_sent = _esmfold2_sent_msas(config.model_checkpoint, sp_complex, complex_msas)
+    return align_with_input(
+        structure,
+        sp_complex.chains,
+        complex_msas=complex_msas,
+        report_msa=True,
+        msa_sent=msa_sent,
+        # fold() draws a fresh random msa_max_depth-row subset (query kept) every loop.
+        msa_subsampling=MSASubsampling(mode="stochastic", max_rows=ESMFOLD2_MSA_MAX_DEPTH),
+    )
+
+
+def _colabfold_alignments(
+    checkpoint: str, sp_complex: Complex, complex_msas: ComplexMSAs | None
+) -> tuple[list[str], dict[int, SentMSA]]:
+    """Build per-protein-chain A3M strings for ``cf-ef2`` and return rows sent per chain index.
+
+    ``cf-ef2`` expects one ``--a3m`` file per protein chain in order, so chains without alignments
+    receive query-only A3M text. Each aligned chain includes its base alignment plus deduplicated
+    unpaired depth rows, matching the reference backend. The single-sequence ``esmfold2-fast``
+    checkpoint receives no alignments.
+    """
+    texts: list[str] = []
+    sent: dict[int, SentMSA] = {}
+    bundle_paired = complex_msas is not None and complex_msas.paired
+    for chain in protein_chain_msas(sp_complex.chains, complex_msas):
+        base, unpaired, pairs = chain_base_rows(chain, bundle_paired)
+        if checkpoint == "esmfold2-fast":
+            if base is not None:
+                sent[chain.index] = SentMSA(ignored_reason=_FAST_REASON)
+            continue
+        if base is None:
+            texts.append(a3m_text([chain.chain.sequence]))
+            continue
+        rows, _ids = extract_msa_sequences(base, 0)
+        depth = unpaired_depth_rows(rows, unpaired)
+        texts.append(a3m_text([*rows, *(sequence for sequence, _id in depth)]))
+        sent[chain.index] = SentMSA(rows=len(rows), unpaired_rows=len(depth), paired=pairs)
+    # No chain has an alignment, so the fold reads none: nothing to hand over.
+    if not sent:
+        return [], sent
+    return texts, sent
+
+
+def _colabfold_sample_metrics(sample: dict[str, Any], include_pae_matrix: bool) -> dict[str, Any]:
+    """Return ESMFold2's metrics for one ``cf-ef2`` sample."""
+    fold = colabfold_fold_metrics(sample["confidences"], sample["summary"])
+    metrics: dict[str, Any] = {"plddt": fold["plddt"], "ptm": fold["ptm"], "avg_pae": fold["avg_pae"]}
+    if fold["iptm"] is not None:
+        metrics["iptm"] = fold["iptm"]
+    if include_pae_matrix:
+        metrics["pae"] = fold["pae"]
+    return metrics
+
+
+def _run_on_colabfold(
+    config: ESMFold2Config, sp_complex: Complex, complex_msas: ComplexMSAs | None, instance: Any, seed: int
+) -> Structure:
+    """Fold one complex via ``cf-ef2`` and return the highest-pLDDT :class:`Structure`.
+
+    Passes the same MSA rows as the reference backend via separate A3M files.
+    """
+    texts, msa_sent = _colabfold_alignments(config.model_checkpoint, sp_complex, complex_msas)
+    # Metal's cf-ef2 refuses a job carrying its own alignments, so the job goes over with none.
+    job = colabfold_job(sp_complex, "esmfold2", [seed], {})
+    result = ToolInstance.dispatch(
+        "esmfold2",
+        {
+            "job": job,
+            "device": config.device,
+            "seed": seed,
+            "model_checkpoint": config.model_checkpoint,
+            "num_loops": config.num_loops,
+            "num_sampling_steps": config.num_sampling_steps,
+            "diffusion_samples": config.diffusion_samples,
+            "msa_max_depth": ESMFOLD2_MSA_MAX_DEPTH,
+            "a3m": texts,
+        },
+        instance=instance,
+        config=config,
+    )
+    # The highest-pLDDT sample, as the reference keeps: cf-ef2's own --out pick weighs ipTM and pTM.
+    sample, metrics = max(
+        ((sample, _colabfold_sample_metrics(sample, config.include_pae_matrix)) for sample in result["samples"]),
+        key=lambda scored: scored[1]["plddt"],
+    )
+    structure = Structure(
+        structure=sample["structure"],
+        b_factor_type=BFactorType.PLDDT,
+        metrics=ESMFold2Metrics(**metrics),
+        source="esmfold2-prediction",
+    )
     return align_with_input(
         structure,
         sp_complex.chains,

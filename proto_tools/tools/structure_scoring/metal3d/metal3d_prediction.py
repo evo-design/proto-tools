@@ -12,10 +12,10 @@ from pydantic import Field, field_validator, model_validator
 from proto_tools.entities.structures import ResidueSelection, Structure, StructureInputBase
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -64,7 +64,7 @@ class Metal3DPredictionInput(BaseToolInput):
         return value
 
 
-class Metal3DPredictionConfig(BaseConfig):
+class Metal3DPredictionConfig(GPUToolConfig):
     """Configuration for Metal3D metal-ion location prediction.
 
     Attributes:
@@ -105,12 +105,6 @@ class Metal3DPredictionConfig(BaseConfig):
         ge=1,
         title="Max Sites",
         description="Maximum number of clustered sites to return per structure.",
-    )
-    device: str = ConfigField(
-        default="cuda",
-        title="Device",
-        description="Device to run the model on.",
-        include_in_key=False,
     )
 
 

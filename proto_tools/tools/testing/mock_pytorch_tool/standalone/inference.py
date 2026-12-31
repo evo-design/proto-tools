@@ -56,7 +56,7 @@ class MockPyTorchToolModel:
         self.hidden_size = hidden_size
         self.memory_mb = memory_mb
         self.device_str = device
-        self._device = torch.device(device if torch.cuda.is_available() else "cpu")
+        self._device = torch.device(device)
         self.model = TinyModel(input_size=4, hidden_size=hidden_size, output_size=4, memory_mb=memory_mb)
         self.model.to(self._device)
         self._loaded = True
@@ -64,10 +64,9 @@ class MockPyTorchToolModel:
 
     def to_device(self, device: str) -> None:
         """Move model to specified device with proper GPU memory cleanup."""
-        new_device = device if torch.cuda.is_available() else "cpu"
-        self.model = move_model_to_device(self.model, self.device_str, new_device)
-        self._device = torch.device(new_device)
-        self.device_str = new_device
+        self.model = move_model_to_device(self.model, self.device_str, device)
+        self._device = torch.device(device)
+        self.device_str = device
         logger.info(f"Moved model to {self._device}")
 
     def run(self, data: list[float]) -> dict[str, Any]:
@@ -136,12 +135,7 @@ def get_memory_stats() -> dict[str, Any]:
     if _model is None:
         return {"available": False, "framework": "pytorch", "reason": "Model not loaded"}
 
-    # Use standalone helper for PyTorch memory stats
-    device_idx = 0
-    if isinstance(_model._device, torch.device) and _model._device.type == "cuda" and _model._device.index is not None:
-        device_idx = _model._device.index
-
-    return get_pytorch_memory_stats(device_idx)  # type: ignore[no-any-return]
+    return get_pytorch_memory_stats(str(_model._device))  # type: ignore[no-any-return]
 
 
 # ============================================================================

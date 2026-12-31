@@ -17,10 +17,10 @@ from proto_tools.tools.sequence_scoring.shared_data_models import (
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -250,7 +250,7 @@ class BorzoiOutput(BaseToolOutput):
 
 
 # Config:
-class BorzoiConfig(BaseConfig):
+class BorzoiConfig(GPUToolConfig):
     """Configuration for Borzoi single-replicate prediction.
 
     Attributes:
@@ -262,12 +262,6 @@ class BorzoiConfig(BaseConfig):
         device (str): Device used for inference (inherited).
     """
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
-    )
     output_tracks: list[int] = ConfigField(
         title="Output Tracks",
         default=[0],
@@ -313,6 +307,7 @@ def example_input() -> Any:
     output_class=BorzoiOutput,
     description="Regulatory activity prediction using a single Borzoi replicate",
     uses_gpu=True,
+    gpu_only=True,
     example_input=example_input,
     iterable_input_fields=["sequences"],
     iterable_output_field="results",
@@ -333,8 +328,6 @@ def run_borzoi(inputs: BorzoiInput, config: BorzoiConfig, instance: Any = None) 
             result per input sequence.
     """
     use_flash_attn = config.species == "human"
-    if use_flash_attn and not config.device.startswith("cuda"):
-        raise ValueError("Must run on GPU to use FlashAttention with Borzoi")
 
     logger.debug("Using local venv for Borzoi prediction")
 

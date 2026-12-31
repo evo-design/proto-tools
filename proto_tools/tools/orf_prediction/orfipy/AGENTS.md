@@ -1,0 +1,22 @@
+# ORFipy
+
+## Toolkit Notes
+
+These apply to every ORFipy tool in this toolkit (`orfipy-prediction`).
+
+- **`max_len` defaults to 10000 nucleotides and silently filters longer ORFs.** Raise the limit (for example to `1_000_000_000`) for genome-scale inputs to avoid losing long open reading frames without an error.
+- **`threads` controls intra-sequence parallelism.** The default of `4` is reasonable for single-genome inputs. Raise this on multi-core hosts when processing very large sequences. The tool processes each input sequence independently, so additional sequence-level parallelism can be achieved by running multiple instances of `orfipy-prediction` concurrently through a `ToolPool`.
+- **Input sequences are normalised to uppercase and filtered to the four standard DNA nucleotides before scanning.** Ambiguity codes such as `N` and IUPAC mixture codes are silently removed from the sequence, as are non-DNA characters. The remaining nucleotides are passed to ORFipy in their original order.
+- **Position fields are 1-indexed to match standard biological residue numbering conventions.** ORF start and end positions on the parent sequence follow the conventions used in PDB files, GenBank annotations, and the published literature, so positions can be compared directly against external references without conversion.
+
+## Tools
+
+### Orfipy ORF Prediction (`orfipy-prediction`)
+
+- **`min_len` is the primary control on the number of reported ORFs.** At the default of `min_len=0`, every candidate region is reported, including many short ORFs that arise by chance in any DNA sequence and do not encode functional proteins. A threshold of `min_len=150` (approximately 50 amino acids) excludes the majority of these short ORFs. A threshold of `min_len=300` (approximately 100 amino acids) focuses the output on typical small proteins, and `min_len=900` (approximately 300 amino acids) restricts the output to larger proteins. The threshold is specified in nucleotides.
+- **`start_codons` should match the genetic context of the input.** The default of `["ATG", "GTG", "TTG"]` is appropriate for bacterial and archaeal sequences, in which alternative start codons account for approximately 15 to 20 percent of genes. A value of `["ATG"]` is appropriate for stringent eukaryotic ORF analyses, and the inclusion of `"CTG"` is appropriate for organisms that use a non-standard genetic code in which `CTG` functions as an alternative start codon.
+- **`strand` controls which DNA strands are scanned.** The default of `"b"` scans both strands and reports ORFs from both the forward sequence and its reverse complement. A value of `"f"` or `"r"` restricts the scan to a single strand, which approximately halves the number of ORFs returned and is appropriate when the coding strand of the input is known in advance.
+- **`translation_table` selects the genetic code used for amino-acid translation.** The default value of `None` applies the standard genetic code (NCBI table 1). A value of `"bacterial"` selects the bacterial, archaeal, and plant plastid code (NCBI table 11), `"vertebrate_mitochondrial"` selects the vertebrate mitochondrial code (NCBI table 2), and the remaining supported NCBI tables are appropriate for organisms that use the corresponding alternative codes.
+- **The partial-ORF flags allow incomplete reading frames at sequence boundaries.** A value of `partial_3=True` reports ORFs that begin at a recognised start codon and continue to the 3' end of the input without an in-frame stop codon. A value of `partial_5=True` reports ORFs that end at a recognised stop codon but begin at the 5' end of the input without a recognised start codon. Both flags are disabled by default and are appropriate when the input represents a fragment of a larger sequence, such as a transcriptome contig.
+- **`between_stops=True` reports every region between two in-frame stop codons regardless of whether a recognised start codon is present.** This is appropriate for ribosome-profiling analyses that aim to identify all potential translation regions, and implies that both `partial_3` and `partial_5` behave as if enabled.
+- **The output is exhaustive rather than curated.** ORFipy reports every candidate ORF that satisfies the configured filters. Confirming the biological relevance of any individual ORF requires subsequent analyses such as homology search with BLAST, domain annotation with HMMER, or gene prediction with Prodigal.

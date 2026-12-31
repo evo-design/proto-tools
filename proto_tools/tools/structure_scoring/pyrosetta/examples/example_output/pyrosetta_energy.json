@@ -1,522 +1,522 @@
 [
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":1,
     "residue_name":"MET",
-    "residue_energy":0.0167176565
+    "residue_energy":1.8725725893
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":2,
     "residue_name":"ARG",
-    "residue_energy":-0.6739500534
+    "residue_energy":-2.1608709437
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":3,
     "residue_name":"LYS",
-    "residue_energy":-2.9073783541
+    "residue_energy":-3.0026197316
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":4,
     "residue_name":"LYS",
-    "residue_energy":-1.7132011683
+    "residue_energy":-1.6960059143
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":5,
     "residue_name":"LEU",
-    "residue_energy":-3.1838678869
+    "residue_energy":-3.4300721533
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":6,
     "residue_name":"ASP",
-    "residue_energy":-5.0592794506
+    "residue_energy":-4.9841058424
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":7,
     "residue_name":"LEU",
-    "residue_energy":-5.2194333544
+    "residue_energy":-5.2116579293
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":8,
     "residue_name":"LYS",
-    "residue_energy":-1.5133833615
+    "residue_energy":-1.202074328
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":9,
     "residue_name":"LYS",
-    "residue_energy":-2.6659601323
+    "residue_energy":-2.3083476766
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":10,
     "residue_name":"PHE",
-    "residue_energy":-2.8169204084
+    "residue_energy":-3.8754830976
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":11,
     "residue_name":"VAL",
-    "residue_energy":-4.3955126883
+    "residue_energy":-4.8643465657
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":12,
     "residue_name":"GLU",
-    "residue_energy":-2.4682613359
+    "residue_energy":-2.3124126871
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":13,
     "residue_name":"ASP",
-    "residue_energy":-0.764142751
+    "residue_energy":-0.6004810169
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":14,
     "residue_name":"LYS",
-    "residue_energy":-2.1505349066
+    "residue_energy":-2.1015325865
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":15,
     "residue_name":"ASN",
-    "residue_energy":5.0072840362
+    "residue_energy":4.1105304317
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":16,
     "residue_name":"GLN",
-    "residue_energy":1.7990319462
+    "residue_energy":0.9323927164
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":17,
     "residue_name":"GLU",
-    "residue_energy":-3.6741548709
+    "residue_energy":-1.7279665876
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":18,
     "residue_name":"TYR",
-    "residue_energy":-1.8535127014
+    "residue_energy":-1.9015902338
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":19,
     "residue_name":"ALA",
-    "residue_energy":-5.6420700665
+    "residue_energy":-5.3202094987
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":20,
     "residue_name":"ALA",
-    "residue_energy":-4.4636778854
+    "residue_energy":-3.996100174
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":21,
     "residue_name":"ARG",
-    "residue_energy":-1.1400666746
+    "residue_energy":0.4272245183
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":22,
     "residue_name":"ALA",
-    "residue_energy":-2.0070900826
+    "residue_energy":-2.2627054406
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":23,
     "residue_name":"LEU",
-    "residue_energy":-5.9014809207
+    "residue_energy":-5.8504567751
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":24,
     "residue_name":"GLY",
-    "residue_energy":-2.204719737
+    "residue_energy":-1.9570736071
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":25,
     "residue_name":"LEU",
-    "residue_energy":-4.6734615219
+    "residue_energy":-4.8655489759
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":26,
     "residue_name":"SER",
-    "residue_energy":-2.7399009086
+    "residue_energy":-3.1823347949
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":27,
     "residue_name":"GLN",
-    "residue_energy":-2.9763989486
+    "residue_energy":-1.2665947882
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":28,
     "residue_name":"LYS",
-    "residue_energy":-0.3097948959
+    "residue_energy":-0.3490021667
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":29,
     "residue_name":"LEU",
-    "residue_energy":-3.9230176261
+    "residue_energy":-4.442090965
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":30,
     "residue_name":"ILE",
-    "residue_energy":-6.5233656205
+    "residue_energy":-6.7775384271
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":31,
     "residue_name":"GLU",
-    "residue_energy":-3.4042767685
+    "residue_energy":-4.1172424039
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":32,
     "residue_name":"GLU",
-    "residue_energy":-4.4430606557
+    "residue_energy":-4.8713904028
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":33,
     "residue_name":"VAL",
-    "residue_energy":-5.3836702552
+    "residue_energy":-5.3811481665
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":34,
     "residue_name":"LEU",
-    "residue_energy":-3.7172897363
+    "residue_energy":-3.8994898874
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":35,
     "residue_name":"LYS",
-    "residue_energy":-1.6396781194
+    "residue_energy":-2.4493093814
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":36,
     "residue_name":"ARG",
-    "residue_energy":-2.9950055303
+    "residue_energy":-1.8597388805
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":37,
     "residue_name":"GLY",
-    "residue_energy":-0.79349556
+    "residue_energy":-0.6872667848
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":38,
     "residue_name":"LEU",
-    "residue_energy":-3.5617422939
+    "residue_energy":-3.3336592653
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":39,
     "residue_name":"PRO",
-    "residue_energy":-5.6000795955
+    "residue_energy":-5.6008919453
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":40,
     "residue_name":"VAL",
-    "residue_energy":-5.411865751
+    "residue_energy":-5.4451794796
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":41,
     "residue_name":"TYR",
-    "residue_energy":-5.8626721439
+    "residue_energy":-5.7126807276
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":42,
     "residue_name":"VAL",
-    "residue_energy":-5.5220117704
+    "residue_energy":-5.4102340474
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":43,
     "residue_name":"GLU",
-    "residue_energy":-6.039377066
+    "residue_energy":-4.7336453753
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":44,
     "residue_name":"THR",
-    "residue_energy":-1.193393581
+    "residue_energy":-1.109419877
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":45,
     "residue_name":"ASN",
-    "residue_energy":-1.22645458
+    "residue_energy":-1.2981914337
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":46,
     "residue_name":"LYS",
-    "residue_energy":-1.2848386344
+    "residue_energy":-1.2887699938
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":47,
     "residue_name":"ASP",
-    "residue_energy":-2.1328215895
+    "residue_energy":-2.1269295046
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":48,
     "residue_name":"GLY",
-    "residue_energy":-3.1790446856
+    "residue_energy":-3.1804145022
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":49,
     "residue_name":"ASN",
-    "residue_energy":-1.9191088961
+    "residue_energy":-1.8843905546
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":50,
     "residue_name":"ILE",
-    "residue_energy":-1.1199674082
+    "residue_energy":-1.1045589112
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":51,
     "residue_name":"LYS",
-    "residue_energy":-3.7037697408
+    "residue_energy":-3.6320405372
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":52,
     "residue_name":"VAL",
-    "residue_energy":-5.646228013
+    "residue_energy":-5.7601165612
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":53,
     "residue_name":"TYR",
-    "residue_energy":-6.5005909371
+    "residue_energy":-6.9772407489
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":54,
     "residue_name":"ILE",
-    "residue_energy":-7.203441707
+    "residue_energy":-7.4451724878
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":55,
     "residue_name":"THR",
-    "residue_energy":-4.4198868927
+    "residue_energy":-4.2988377265
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":56,
     "residue_name":"GLN",
-    "residue_energy":-1.4314147458
+    "residue_energy":-1.6160483467
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":57,
     "residue_name":"ASP",
-    "residue_energy":-0.4583160561
+    "residue_energy":-0.3736936724
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":58,
     "residue_name":"GLY",
-    "residue_energy":-1.9928294887
+    "residue_energy":-1.9594680732
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":59,
     "residue_name":"ILE",
-    "residue_energy":-1.6192857566
+    "residue_energy":-1.7028940201
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":60,
     "residue_name":"THR",
-    "residue_energy":-2.4006114745
+    "residue_energy":-2.8120680405
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":61,
     "residue_name":"GLN",
-    "residue_energy":-2.3250313785
+    "residue_energy":-2.4295015251
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":62,
     "residue_name":"PRO",
-    "residue_energy":-3.8893417951
+    "residue_energy":-4.214504313
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":63,
     "residue_name":"PHE",
-    "residue_energy":-2.5378869444
+    "residue_energy":-2.0555366425
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":64,
     "residue_name":"PRO",
-    "residue_energy":-1.6957069369
+    "residue_energy":-1.4312988051
   },
   {
     "structure_index":0,
-    "total_energy":-189.8103564148,
+    "total_energy":-187.3921502084,
     "chain_id":"A",
     "residue_index":65,
     "residue_name":"PRO",
-    "residue_energy":-0.8146552534
+    "residue_energy":-0.8826745312
   }
 ]

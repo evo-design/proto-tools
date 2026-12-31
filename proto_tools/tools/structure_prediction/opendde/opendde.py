@@ -6,7 +6,7 @@ Example:
     >>> from proto_tools.tools.structure_prediction.opendde import run_opendde, OpenDDEConfig, OpenDDEInput
     >>> inputs = OpenDDEInput(complexes=[["MVLSPADKTNVKAAW", "GSSGSSGSS"]])
     >>> result = run_opendde(inputs, OpenDDEConfig())
-    >>> print(f"pLDDT: {result.structures[0].metrics['avg_plddt']:.1f}")
+    >>> print(f"pLDDT: {result.structures[0].metrics['avg_plddt']:.3f}")
 """
 
 import json
@@ -15,10 +15,14 @@ import tempfile
 from logging import getLogger
 from typing import Any, ClassVar, cast
 
+from proto_tools.backends import REFERENCE, BackendDevices
+from proto_tools.backends.colabfold import COLABFOLD
 from proto_tools.entities.structures import BFactorType, MSASubsampling, Structure
+from proto_tools.tools.structure_prediction.msa_plan import SentMSA
 from proto_tools.tools.structure_prediction.opendde.helpers import (
     build_chain_msa_paths,
     complex_to_opendde_json,
+    fold_on_colabfold,
 )
 from proto_tools.tools.structure_prediction.shared_data_models import (
     Complex,
@@ -80,7 +84,7 @@ class OpenDDEMetrics(Metrics):
     """Per-structure metrics emitted by OpenDDE prediction.
 
     Metrics documented in ``metric_spec``:
-        avg_plddt (float): Mean predicted LDDT score (0-100). Always present.
+        avg_plddt (float): Mean predicted LDDT score (0-1). Always present.
         ptm (float): Predicted TM-score (0-1). Always present.
         iptm (float): Interface predicted TM-score (0-1); 0.0 for single-chain inputs.
         gpde (float): Global predicted distance error (lower is better). Always present.
@@ -91,13 +95,7 @@ class OpenDDEMetrics(Metrics):
     """
 
     metric_spec: ClassVar[dict[str, MetricSpec]] = {
-        "avg_plddt": {
-            "availability": "always",
-            "type": "float",
-            "min": 0.0,
-            "max": 100.0,
-            "better_values_are": "higher",
-        },
+        "avg_plddt": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "ptm": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "iptm": {"availability": "always", "type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "gpde": {"availability": "always", "type": "float", "min": 0.0, "max": None, "better_values_are": "lower"},
@@ -120,6 +118,7 @@ class OpenDDEMetrics(Metrics):
             "type": "float",
             "min": 0.0,
             "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
         "pae": {
@@ -127,6 +126,7 @@ class OpenDDEMetrics(Metrics):
             "type": "list[list[float]]",
             "min": 0.0,
             "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
     }
@@ -202,6 +202,8 @@ class OpenDDEConfig(MSAStructurePredictionConfig):
         timeout (int | None): Max execution time in seconds; ``None`` waits indefinitely. Default: 1200.
     """
 
+    supported_backend_devices: ClassVar[BackendDevices] = {REFERENCE: {"cpu", "cuda"}, COLABFOLD: {"cuda", "mps"}}
+
     model_checkpoint: str = ConfigField(
         title="Model / Checkpoint",
         default="opendde_v1",
@@ -212,33 +214,39 @@ class OpenDDEConfig(MSAStructurePredictionConfig):
         default=1,
         ge=1,
         description="Independent diffusion samples per complex (--sample); best by ranking score is kept.",
+        reload_on_change=(REFERENCE,),
     )
     num_steps: int = ConfigField(
         title="Number of Diffusion Steps",
         default=200,
         ge=1,
         description="Diffusion denoising steps (--step). Higher = more refined but slower.",
+        reload_on_change=(REFERENCE,),
     )
     num_cycles: int = ConfigField(
         title="Number of Recycling Cycles",
         default=10,
         ge=1,
         description="Recycling iterations (--cycle). Higher = more accurate but slower.",
+        reload_on_change=(REFERENCE,),
     )
     use_template: bool = ConfigField(
         title="Use Template",
         default=False,
         description="Enable OpenDDE's template search pipeline (--use_template).",
+        backend_incompatible_values={COLABFOLD: (True,)},
     )
     use_rna_msa: bool = ConfigField(
         title="Use RNA MSA",
         default=False,
         description="Enable OpenDDE's RNA MSA pipeline (--use_rna_msa).",
+        backend_incompatible_values={COLABFOLD: (True,)},
     )
     atom_confidence: bool = ConfigField(
         title="Per-Atom Confidence",
         default=True,
         description="Write per-atom pLDDT into B-factors (--need_atom_confidence); include_pae_matrix forces it.",
+        backend_incompatible_values={COLABFOLD: (False,)},
     )
     timeout: int | None = ConfigField(
         title="Timeout",
@@ -248,13 +256,22 @@ class OpenDDEConfig(MSAStructurePredictionConfig):
         include_in_key=False,
     )
 
+    def incompatible_backend_reason(self, backend: str, device: str) -> str | None:
+        """Reject checkpoints other than ``opendde_v1`` on ``colabfold``."""
+        if backend == COLABFOLD and self.model_checkpoint != "opendde_v1":
+            return (
+                f"model_checkpoint={self.model_checkpoint!r} is not implemented for backend 'colabfold', "
+                "which runs the 'opendde_v1' weights only"
+            )
+        return super().incompatible_backend_reason(backend, device)
+
     def remote_unsupported_reason(self, device: RemoteDevice) -> str | None:  # noqa: ARG002 - registry contract
         """A local checkpoint file exists only on this machine, so no remote worker can read it."""
         if self.model_checkpoint not in _BUNDLED_MODELS:
             return (
                 "model_checkpoint points to a local file. "
                 f"Use a bundled model name ({', '.join(sorted(_BUNDLED_MODELS))}), or run locally with "
-                "device='cuda' or device='cpu'."
+                "device='gpu' or device='cpu'."
             )
         return None
 
@@ -334,7 +351,7 @@ def run_opendde(inputs: OpenDDEInput, config: OpenDDEConfig, instance: Any = Non
         >>> inputs = OpenDDEInput(complexes=[["MVLSPADKTNVKAAW", "GSSGSSGSS"]])
         >>> config = OpenDDEConfig(num_steps=200, num_cycles=10, verbose=True)
         >>> result = run_opendde(inputs, config)
-        >>> print(f"pLDDT: {result.structures[0].metrics['avg_plddt']:.1f}")
+        >>> print(f"pLDDT: {result.structures[0].metrics['avg_plddt']:.3f}")
     """
     base_seed = config.seed if config.seed is not None else config.get_random_int()
     # Advance the seed per complex so duplicate inputs get distinct seeds.
@@ -362,27 +379,15 @@ def run_opendde(inputs: OpenDDEInput, config: OpenDDEConfig, instance: Any = Non
     )
 
 
-def run_opendde_on_complex(
+def _fold_on_reference(
     config: OpenDDEConfig,
     sp_complex: Complex,
     complex_msas: ComplexMSAs | None,
     instance: Any,
     seed: int,
     dispatch_idx: int,
-) -> Structure:
-    """Fold a single complex with OpenDDE and return its best-ranked structure.
-
-    Args:
-        config (OpenDDEConfig): OpenDDE configuration.
-        sp_complex (Complex): The complex to fold.
-        complex_msas (ComplexMSAs | None): Pre-computed per-chain MSAs for this complex.
-        instance (Any): Optional ToolInstance for persistent execution.
-        seed (int): Per-complex ``modelSeeds`` value passed to OpenDDE.
-        dispatch_idx (int): Position of this complex in the batch (used for the job name).
-
-    Returns:
-        Structure: The best-ranked predicted structure with OpenDDE metrics attached.
-    """
+) -> tuple[str, dict[str, Any], dict[int, SentMSA]]:
+    """Fold one complex on the reference OpenDDE backend and return ``(cif, metrics, sent_msas)``."""
     if config.verbose:
         logger.info("Using local GPU for OpenDDE structure prediction...")
 
@@ -448,7 +453,38 @@ def run_opendde_on_complex(
     if "pae" in formatted_metrics:
         metrics_dict["avg_pae"] = float(formatted_metrics["avg_pae"])
         metrics_dict["pae"] = formatted_metrics["pae"]
+    return cif_output, metrics_dict, msa_sent
 
+
+def run_opendde_on_complex(
+    config: OpenDDEConfig,
+    sp_complex: Complex,
+    complex_msas: ComplexMSAs | None,
+    instance: Any,
+    seed: int,
+    dispatch_idx: int,
+) -> Structure:
+    """Fold a single complex with OpenDDE and return its best-ranked structure.
+
+    Args:
+        config (OpenDDEConfig): OpenDDE configuration.
+        sp_complex (Complex): The complex to fold.
+        complex_msas (ComplexMSAs | None): Pre-computed per-chain MSAs for this complex.
+        instance (Any): Optional ToolInstance for persistent execution.
+        seed (int): Per-complex ``modelSeeds`` value passed to OpenDDE.
+        dispatch_idx (int): Position of this complex in the batch (used for the job name).
+
+    Returns:
+        Structure: The best-ranked predicted structure with OpenDDE metrics attached.
+    """
+    if config.backend == COLABFOLD:
+        cif_output, metrics_dict, msa_sent = fold_on_colabfold(
+            "opendde", config, sp_complex, complex_msas, seed, instance
+        )
+    else:
+        cif_output, metrics_dict, msa_sent = _fold_on_reference(
+            config, sp_complex, complex_msas, instance, seed, dispatch_idx
+        )
     structure = Structure(
         structure=cif_output,
         # With full confidence data (atom_confidence, or include_pae_matrix) OpenDDE writes per-atom

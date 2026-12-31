@@ -64,9 +64,24 @@ def test_input_accepts_x_residue():
     assert AlphaFold2Input(complexes=["MKTLX"]).complexes[0].chain_sequences[0] == "MKTLX"
 
 
-def test_config_rejects_model_num_and_ensemble_together():
-    with pytest.raises(ValidationError, match="mutually exclusive"):
-        AlphaFold2Config(model_num=2, num_ensemble_models=3)
+@pytest.mark.parametrize(
+    ("active_models", "message"),
+    [([], "at least one"), ([1, 1], "must not repeat"), ([0], "1 to 5"), ([6], "1 to 5")],
+)
+def test_config_rejects_an_unusable_active_models(active_models, message):
+    with pytest.raises(ValidationError, match=message):
+        AlphaFold2Config(active_models=active_models)
+
+
+def test_active_models_does_not_restart_worker():
+    """Both backends switch parameter sets per call, so active_models must not restart the worker.
+
+    Marking it also respawns the shared worker on every switch between prediction and the
+    gradient tools that do not declare active_models.
+    """
+    for backend in ("reference", "colabfold"):
+        fields = AlphaFold2Config.reload_fields(backend)
+        assert fields is not None and "active_models" not in fields
 
 
 def _softmax_rows(logits):
@@ -105,7 +120,7 @@ def test_prediction_dispatch_contract(monkeypatch):
 
     def fake_dispatch(toolkit, payload, *, instance=None, config=None):
         captured.append(payload)
-        return {"pdb": _EXAMPLE_PDB, "avg_plddt": 0.85, "ptm": 0.72, "iptm": None, "avg_pae": 1.5, "pae": None}
+        return {"candidates": [{"model_num": 1, "pdb": _EXAMPLE_PDB, "avg_plddt": 0.85, "ptm": 0.72, "avg_pae": 1.5}]}
 
     monkeypatch.setattr(
         "proto_tools.tools.structure_prediction.alphafold2.alphafold2.ToolInstance.dispatch",
@@ -126,6 +141,58 @@ def test_prediction_dispatch_contract(monkeypatch):
     assert structure.msa_conditioning.subsampling.mode == "none"
 
 
+def test_each_complex_folds_under_its_own_seed(monkeypatch):
+    """Masking makes a fold seed-dependent, so duplicate complexes need distinct seeds to differ."""
+    captured: list[dict] = []
+
+    def fake_dispatch(toolkit, payload, *, instance=None, config=None):
+        captured.append(payload)
+        return {"candidates": [{"model_num": 1, "pdb": _EXAMPLE_PDB, "avg_plddt": 0.85, "ptm": 0.72, "avg_pae": 1.5}]}
+
+    monkeypatch.setattr(
+        "proto_tools.tools.structure_prediction.alphafold2.alphafold2.ToolInstance.dispatch",
+        fake_dispatch,
+    )
+
+    inputs = AlphaFold2Input(complexes=["MKTL"] * 3)
+    run_alphafold2(inputs, AlphaFold2Config(use_msa=False, device="cpu", seed=5))
+    assert [payload["seed"] for payload in captured] == [5, 6, 7]
+
+    captured.clear()
+    run_alphafold2(inputs, AlphaFold2Config(use_msa=False, device="cpu"))
+    seeds = [payload["seed"] for payload in captured]
+    assert len(set(seeds)) == 3, seeds
+
+
+def test_the_best_ranked_candidate_is_kept(monkeypatch):
+    """The worker folds every listed set and the host keeps the best-ranked one, not the first sent.
+
+    The metrics and the fold come from the one candidate, so the metrics name which was kept.
+    """
+    captured: list[dict] = []
+
+    def fake_dispatch(toolkit, payload, *, instance=None, config=None):
+        captured.append(payload)
+        return {
+            "candidates": [
+                {"model_num": 1, "pdb": _EXAMPLE_PDB, "avg_plddt": 0.80, "ptm": 0.70, "avg_pae": 1.5},
+                {"model_num": 2, "pdb": _EXAMPLE_PDB, "avg_plddt": 0.90, "ptm": 0.60, "avg_pae": 1.2},
+            ]
+        }
+
+    monkeypatch.setattr(
+        "proto_tools.tools.structure_prediction.alphafold2.alphafold2.ToolInstance.dispatch",
+        fake_dispatch,
+    )
+
+    config = AlphaFold2Config(use_msa=False, device="cpu", active_models=[1, 2])
+    result = run_alphafold2(AlphaFold2Input(complexes=["MKTL"]), config)
+    assert result.success, result.errors
+    assert captured[0]["active_models"] == [1, 2], "both sets must be asked for, not only the one kept"
+    metrics = result.structures[0].metrics
+    assert (metrics["avg_plddt"], metrics["ptm"], metrics["avg_pae"]) == (0.90, 0.60, 1.2)
+
+
 def test_heteromultimer_msa_dispatch_payload(monkeypatch):
     """Heteromultimer with caller-supplied paired MSAs flows per-chain A3Ms (not just chain 0)."""
     from proto_tools.entities.msa import MSA
@@ -135,7 +202,11 @@ def test_heteromultimer_msa_dispatch_payload(monkeypatch):
 
     def fake_dispatch(toolkit, payload, *, instance=None, config=None):
         captured.append(payload)
-        return {"pdb": _EXAMPLE_PDB, "avg_plddt": 0.85, "ptm": 0.72, "iptm": 0.6, "avg_pae": 1.5, "pae": None}
+        return {
+            "candidates": [
+                {"model_num": 1, "pdb": _EXAMPLE_PDB, "avg_plddt": 0.85, "ptm": 0.72, "iptm": 0.6, "avg_pae": 1.5}
+            ]
+        }
 
     monkeypatch.setattr(
         "proto_tools.tools.structure_prediction.alphafold2.alphafold2.ToolInstance.dispatch",
@@ -176,7 +247,11 @@ def test_heteromultimer_paired_dispatch_carries_deep_unpaired_a3m(monkeypatch):
 
     def fake_dispatch(toolkit, payload, *, instance=None, config=None):
         captured.append(payload)
-        return {"pdb": _EXAMPLE_PDB, "avg_plddt": 0.85, "ptm": 0.72, "iptm": 0.6, "avg_pae": 1.5, "pae": None}
+        return {
+            "candidates": [
+                {"model_num": 1, "pdb": _EXAMPLE_PDB, "avg_plddt": 0.85, "ptm": 0.72, "iptm": 0.6, "avg_pae": 1.5}
+            ]
+        }
 
     monkeypatch.setattr(
         "proto_tools.tools.structure_prediction.alphafold2.alphafold2.ToolInstance.dispatch",
@@ -215,7 +290,11 @@ def test_homooligomer_uses_single_a3m_dispatch_path(monkeypatch):
 
     def fake_dispatch(toolkit, payload, *, instance=None, config=None):
         captured.append(payload)
-        return {"pdb": _EXAMPLE_PDB, "avg_plddt": 0.85, "ptm": 0.72, "iptm": 0.6, "avg_pae": 1.5, "pae": None}
+        return {
+            "candidates": [
+                {"model_num": 1, "pdb": _EXAMPLE_PDB, "avg_plddt": 0.85, "ptm": 0.72, "iptm": 0.6, "avg_pae": 1.5}
+            ]
+        }
 
     monkeypatch.setattr(
         "proto_tools.tools.structure_prediction.alphafold2.alphafold2.ToolInstance.dispatch",
@@ -275,3 +354,70 @@ def test_alphafold2_benchmark(request):
     assert result.success, "AlphaFold2 benchmark run failed"
     assert len(result.structures) == 1
     assert is_valid_structure(result.structures[0].structure_cif)
+
+
+# -- MSA masking and parameter sets --------------------------------------------
+
+
+def test_prediction_and_the_gradient_protocols_cache_separate_models():
+    """Masking is baked in at trace time, so the two must not share one cached model.
+
+    The prediction path and ``alphafold2-hallucination-gradient`` agree on protocol, chain count,
+    MSA mode and recycle mode, so before ``use_mlm`` joined the key they collided: whichever ran
+    first handed its model to the other, and a gradient would have been taken through a masked MSA.
+    """
+    module = _load_af2_standalone()
+    created: list[dict] = []
+
+    def fake_mk_af_model(**kwargs):
+        created.append(kwargs)
+        return types.SimpleNamespace(_callbacks={}, opt={"weights": {}, "mlm": {}})
+
+    worker = module.AlphaFold2Model()
+    worker._loaded = True
+    worker.params_dir = "/params"
+    worker._jax = types.SimpleNamespace()
+    worker._mk_af_model = fake_mk_af_model
+
+    prediction = worker._get_model(use_multimer=False, use_msa=False, use_mlm=True)
+    gradient = worker._get_model(
+        protocol="hallucination", use_multimer=False, use_msa=False, recycle_mode="last", use_mlm=False
+    )
+
+    assert prediction is not gradient
+    assert [kwargs["use_mlm"] for kwargs in created] == [True, False]
+    assert worker._get_model(use_multimer=False, use_msa=False, use_mlm=True) is prediction
+    assert len(created) == 2
+
+
+@pytest.mark.uses_gpu(kind="cuda")
+@pytest.mark.pins_backend("reference")
+def test_the_reference_masks_its_msa_at_inference():
+    """Fold in the env: two seeds must disagree, which only masking can cause here."""
+    from proto_tools.utils import run_in_env
+
+    check = Path(__file__).resolve().parent / "_alphafold2_msa_masking_env_check.py"
+    output = run_in_env("alphafold2", script=str(check), device="cuda", timeout=1800)
+    assert "AF2_MSA_MASKING_OK" in output, output
+
+
+@pytest.mark.uses_gpu(kind="cuda")
+@pytest.mark.pins_backend("reference")
+def test_the_reference_clusters_its_extra_msa_rows():
+    """Fold in the env: clustering on and off must disagree, or the profile blocks are still copies."""
+    from proto_tools.utils import run_in_env
+
+    check = Path(__file__).resolve().parent / "_alphafold2_cluster_profile_env_check.py"
+    output = run_in_env("alphafold2", script=str(check), device="cuda", timeout=1800)
+    assert "AF2_CLUSTER_PROFILE_OK" in output, output
+
+
+@pytest.mark.uses_gpu(kind="cuda")
+@pytest.mark.pins_backend("reference")
+def test_the_reference_folds_every_active_parameter_set():
+    """Fold in the env: ``active_models=[1, 2]`` must come back as two candidates, not one."""
+    from proto_tools.utils import run_in_env
+
+    check = Path(__file__).resolve().parent / "_alphafold2_active_models_env_check.py"
+    output = run_in_env("alphafold2", script=str(check), device="cuda", timeout=1800)
+    assert "AF2_ACTIVE_MODELS_OK" in output, output

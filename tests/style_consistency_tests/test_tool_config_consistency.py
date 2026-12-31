@@ -3,8 +3,10 @@
 Tests for tool config consistency.
 """
 
+import inspect
 import re
 import types
+from pathlib import Path
 from typing import Union, get_args, get_origin
 
 import pytest
@@ -12,8 +14,9 @@ from pydantic import ValidationError
 from pydantic.fields import PydanticUndefined
 
 from proto_tools.tools.tool_registry import ToolRegistry
-from proto_tools.utils import AminoAcid
+from proto_tools.utils import AminoAcid, GPUToolConfig
 from proto_tools.utils import BaseConfig as ToolsBaseConfig
+from proto_tools.utils.device import parse_device_count_requirement, parse_device_string
 from proto_tools.utils.sequence import PROTEIN_AMINO_ACIDS
 from tests.style_consistency_tests.helpers import field_description_is_valid, find_missing_fields_in_docstring
 
@@ -119,6 +122,59 @@ def test_tool_config_consistency(config_model):
     )
 
 
+# ── Backend markers ──────────────────────────────────────────────────────────
+
+
+def _lists(values, default) -> bool:
+    """Whether ``values`` holds ``default``, with same-type equality so a listed 0 is not False."""
+    return any(default == v and isinstance(default, bool) == isinstance(v, bool) for v in values)
+
+
+def _defaults_a_marker_refuses(config_model) -> list[str]:
+    """List each marker or combination, as ``fields: backend``, that refuses the config's defaults."""
+    defaults = {name: info.get_default(call_default_factory=True) for name, info in config_model.model_fields.items()}
+    found = []
+    for name, info in config_model.model_fields.items():
+        extra = info.json_schema_extra if isinstance(info.json_schema_extra, dict) else {}
+        for key, values in extra.get("backend_incompatible_values", {}).items():
+            # A PerBackend field is judged by the default the refusing backend itself takes
+            if _lists(values, extra.get("backend_defaults", {}).get(key.partition(":")[0], defaults[name])):
+                found.append(f"{name}: {key}")
+    found.extend(
+        f"{' + '.join(combination.values)}: {combination.backend}"
+        for combination in config_model.backend_incompatible_combinations
+        if all(_lists(values, defaults[name]) for name, values in combination.values.items())
+    )
+    return found
+
+
+@pytest.mark.parametrize("config_model", _list_of_all_tool_config_models())
+def test_backend_markers_never_list_a_default(config_model):
+    """No marker or combination refuses the defaults, so a default config runs on every backend it lists.
+
+    A refused default would make the backend unusable unless the caller changes that field, which
+    is a missing backend implementation, not a refused setting. Leave the backend out of ``supported_backend_devices`` instead.
+    """
+    offenders = _defaults_a_marker_refuses(config_model)
+    assert not offenders, f"{config_model.__name__}: these backend refusals match its defaults: {offenders}"
+
+
+@pytest.mark.parametrize("config_model", _list_of_all_tool_config_models())
+def test_per_backend_defaults_are_listed_as_differences(config_model):
+    """A field whose default differs by backend is named under its toolkit's ``## Backend Differences``."""
+    fields = [
+        name
+        for name, info in config_model.model_fields.items()
+        if isinstance(info.json_schema_extra, dict) and "backend_defaults" in info.json_schema_extra
+    ]
+    if not fields:
+        return
+    agents = Path(inspect.getfile(config_model)).parent / "AGENTS.md"
+    section = agents.read_text().partition("## Backend Differences")[2].partition("\n## ")[0]
+    missing = [name for name in fields if f"`{name}`" not in section]
+    assert not missing, f"{config_model.__name__}: name {missing} under ## Backend Differences in {agents}"
+
+
 # ── Default config instantiation ────────────────────────────────────────────
 
 
@@ -202,6 +258,30 @@ def test_config_carries_its_tool_key(spec):
     # tool_key is class state (ClassVar), never a serialized config field.
     assert "tool_key" not in config_model.model_fields, (
         f"{config_model.__name__}.tool_key leaked into model_fields; it must stay a ClassVar."
+    )
+
+
+# ── Multi-device defaults ────────────────────────────────────────────────────
+
+
+_MULTI_DEVICE_SPECS = [
+    spec for spec in ToolRegistry.list_all() if (parse_device_count_requirement(spec.device_count)["min"] or 1) > 1
+]
+
+
+@pytest.mark.parametrize("spec", _MULTI_DEVICE_SPECS, ids=lambda s: s.key)
+def test_multi_device_tool_defaults_to_its_minimum(spec):
+    """A tool that needs several devices defaults to that many, so its own default can run.
+
+    A tool that only can use several (``"1-2"``) keeps a one-device default, so it still runs
+    on a single-GPU machine.
+    """
+    minimum = parse_device_count_requirement(spec.device_count)["min"]
+    default = spec.config_model.model_fields["device"].default
+    assert issubclass(spec.config_model, GPUToolConfig), f"{spec.key} needs {minimum} devices but is not a GPU tool."
+    assert parse_device_string(default).count >= minimum, (
+        f"{spec.config_model.__name__}.device defaults to {default!r}, but {spec.key} needs "
+        f'device_count={spec.device_count!r}. Declare device with default="gpux{minimum}".'
     )
 
 

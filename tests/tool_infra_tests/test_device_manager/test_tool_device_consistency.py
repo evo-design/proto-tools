@@ -11,9 +11,8 @@ from proto_tools.tools import ToolRegistry
 
 _all_gpu_specs = [spec for spec in ToolRegistry.list_all() if spec.uses_gpu]
 
-# Tools that can use a GPU but should not default to one, so they are exempt from the
-# generic-cuda default check. Both search locally on GPU only when asked; the mmseqs2
-# default is a remote (network) search that claims no device at all.
+# GPU-capable tools exempt from defaulting to "gpu" (mmseqs2 defaults to remote HTTP search and
+# only uses local GPU when explicitly configured).
 _CPU_DEFAULT_GPU_TOOLS = frozenset({"mmseqs2-homology-search", "mmseqs2-search-proteins"})
 
 
@@ -134,12 +133,8 @@ def test_standalone_protocol_compliance(tool_spec):
 
 
 @pytest.mark.parametrize("tool_spec", _all_gpu_specs, ids=lambda spec: spec.key)
-def test_gpu_tools_default_to_generic_cuda(tool_spec):
-    """Test that GPU-enabled tool defaults to 'cuda' (not 'cuda:0' or specific GPUs).
-
-    This ensures consistency with DeviceManager, which expects tools to request
-    generic 'cuda' and handles allocation to specific devices automatically.
-    """
+def test_gpu_tools_default_to_generic_gpu(tool_spec):
+    """GPU tools default to a generic 'gpu' or 'gpuxN', which DeviceManager resolves to specific devices."""
     tool_key = tool_spec.key
 
     config_model = tool_spec.config_model
@@ -156,9 +151,6 @@ def test_gpu_tools_default_to_generic_cuda(tool_spec):
         )
         return
 
-    assert default_device != "cpu", f"{tool_key}: GPU tool defaults to 'cpu' (should be 'cuda' or 'cudaxN')"
-
-    is_generic_cuda = default_device == "cuda" or re.match(r"^cudax\d+$", default_device)
-    assert is_generic_cuda, (
-        f"{tool_key}: defaults to '{default_device}' (should be 'cuda' for single-GPU or 'cudaxN' for multi-GPU)"
+    assert re.fullmatch(r"gpu(x\d+)?", default_device), (
+        f"{tool_key}: defaults to '{default_device}' (should be 'gpu' for single-GPU or 'gpuxN' for multi-GPU)"
     )

@@ -141,14 +141,16 @@ class Snapshotter:
             self._browser = self._playwright = None
 
 
-#: Warnings that describe the state of the machine that ran a notebook rather than the tool's
-#: behaviour. A reader of the committed output cannot act on them and they name local cache
-#: paths, so they are dropped here while the registry still raises them for a real caller.
+#: Warnings that describe the state of the machine or checkout that ran a notebook rather than
+#: the tool's behaviour. A reader of the committed output cannot act on them and they name local
+#: cache paths, so they are dropped here while the registry still raises them for a real caller.
 LOCAL_ONLY_WARNING_SUBSTRINGS = (
     "not migrating",
     "Setup files changed for",
     "Removing environment at",
     "env registrations from",
+    "source does not match versions.yaml",
+    "num_workers is set to 0 on",
 )
 
 
@@ -244,8 +246,14 @@ def _redact_field(value: object) -> tuple[object, int]:
 
 
 def discover_notebooks(only: str | None) -> list[Path]:
-    """Return every ``example.ipynb`` under ``proto_tools``, filtered by ``only``."""
-    notebooks = sorted(REPO_ROOT.glob("proto_tools/**/example.ipynb"))
+    """Return every example notebook under ``proto_tools``, filtered by ``only``.
+
+    Covers ``example.ipynb`` anywhere and every notebook in an ``examples/`` directory, since a
+    toolkit with several examples names them for what they do (``mmseqs2/examples/``).
+    """
+    notebooks = sorted(
+        {*REPO_ROOT.glob("proto_tools/**/example.ipynb"), *REPO_ROOT.glob("proto_tools/**/examples/*.ipynb")}
+    )
     if only:
         notebooks = [n for n in notebooks if only in str(n.relative_to(REPO_ROOT))]
     return notebooks

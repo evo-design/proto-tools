@@ -118,17 +118,19 @@ addopts = [
 ]
 markers = [
     "asyncio: mark test as requiring asyncio",
-    "uses_gpu: mark test as requiring GPU. Optional arg: @pytest.mark.uses_gpu(n) skips unless n GPUs are visible; --multi-gpu selects n >= 2",
+    "uses_gpu: mark test as requiring GPU. Optional args: @pytest.mark.uses_gpu(n, kind=None) skips unless n GPUs of one kind (or of the given kind) are visible; --multi-gpu selects n >= 2",
     "uses_cpu: mark test as CPU-only. Optional arg: @pytest.mark.uses_cpu(n) skips unless n CPUs are visible (matches the count ToolPool's _detect_cpus would see)",
     "slow: Slow tests that may take several minutes",
     "uses_env: Builds or runs a tool env; skipped with --no-envs",
     "requires_credential(*env_vars): Needs these credentials (env vars a ConfigField(credential=...) declares); skipped at collection unless every one is set",
-    "network: Calls a live external service (NCBI, UniProt, RCSB, EBI, ...). Skipped unless --network is passed; NOT enabled by --all or --ext",
+    "network: Calls a live external service (NCBI, UniProt, RCSB, EBI, ...). Skipped unless --with-network is passed; NOT enabled by --with-slow or --with-ext",
     "skip_ci: Skip test in GitHub Actions CI",
-    "extensive: Combinatorial tests (e.g., every tool × device transition). Skipped unless --ext (or --extensive) is passed",
-    "benchmark: Marks the e2e benchmark test for a tool. Required arg: tool_key, e.g. @pytest.mark.benchmark('esm2-embedding'). Skipped by default; opt in additively via --benchmark (or --benchmark-report / --benchmark-tool / --benchmark-toolkit). NOT enabled by --all or --slow.",
+    "extensive: Combinatorial tests (e.g., every tool × device transition). Skipped unless --with-ext (or --with-extensive) is passed",
+    "benchmark: Marks the e2e benchmark test for a tool. Required arg: tool_key, e.g. @pytest.mark.benchmark('esm2-embedding'). Skipped by default; --benchmark (or --benchmark-report / --benchmark-app, which imply it) runs ONLY these; --tool and --toolkit narrow it. NOT enabled by --with-slow or --only-slow.",
     "test_on_platforms: mark test as requiring specific platform architectures. Args: architecture strings (e.g., 'x86_64', 'aarch64')",
-    "include_in_env_report: Include test in --env-report. Requires kwargs: tool='tool-key', category='category_name'. Applied by test_env_report.py",
+    "include_in_env_report: Include test in --env-report. Requires kwargs: tool='tool-key', category='category_name'; optional backend='name' (default reference). Applied by test_env_report.py",
+    "pins_backend(*names): The backends this test pins in its calls (config.backend, ToolInstance, run_in_env); selection under --backend reads it, and a guard enforces it (tests/_selection.py)",
+    "tests_tool(*keys): The tools this test tests, where they cannot be inferred; --tool, --toolkit and --backend select by them (tests/_selection.py)",
 ]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
@@ -143,6 +145,7 @@ omit = [
     "*/tests/*",
     "*/tool_envs/*",
     "*/standalone/*",
+    "proto_tools/tools/*/*/standalone_*/*",
     "*/examples/*",
     "proto_tools/tools/*/*/*.py",
     "proto_tools/modal/*/*_deployment/*_service.py",
@@ -167,6 +170,7 @@ exclude_lines = [
 python_version = "3.12"
 plugins = ["pydantic.mypy"]
 strict = true
+incremental = false  # A cache primed before an edit reports errors a clean run does not, and CI never has one.
 warn_unreachable = true
 enable_error_code = ["redundant-expr", "truthy-bool", "ignore-without-code", "deprecated"]
 explicit_package_bases = true
@@ -353,6 +357,7 @@ ignore = [
 "**/standalone_helpers/__init__.py" = ["F401", "TID252"]
 "**/standalone_helpers/*.py" = ["TID252"]
 "**/standalone/*.py" = ["T20", "S", "PLW0602", "PLW0603", "E402", "PLW1510"]
+"proto_tools/tools/*/*/standalone_*/*.py" = ["T20", "S", "PLW0602", "PLW0603", "E402", "PLW1510"]
 "proto_tools/utils/install_binary.py" = ["T20", "S101", "S603", "S607"]
 "proto_tools/utils/device.py" = ["T20", "PLW1510", "S603", "S607"]
 "proto_tools/utils/proto_home.py" = ["T20"]

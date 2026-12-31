@@ -232,7 +232,10 @@ Two rules for tool authors:
 
 - **Mark every init-affecting field** `reload_on_change=True`. If a field
   changes how the model is constructed but is not marked, a persistent worker
-  will silently keep serving the stale model.
+  will silently keep serving the stale model. When only specific backends bake
+  the field into the loaded model, pass a tuple of backend names—e.g.
+  `reload_on_change=("reference",)`—so backends that accept it per call keep
+  their warm worker.
 - **Standalone scripts must not check for config changes themselves.** The
   `ToolInstance` layer handles restarts. If the standalone script also reloads
   the model, it will load twice.
@@ -407,5 +410,7 @@ along with the deadline.
   scope.
 - Outputs must stay JSON-serializable for the worker wire protocol (see
   `notes/finding-tools.md`).
+- When looping batches over a loaded model, keep every batch the same size, or
+  verify the model tolerates a shrinking one.
 - For batch APIs, prefer one shared worker (`persist()`) or a `ToolPool` over
   repeated per-item `get()` and `shutdown()` calls.

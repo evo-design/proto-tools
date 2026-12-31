@@ -2,8 +2,8 @@
 #
 # Note: Compute dependency variables (RECOMMENDED_JAX_SPEC, RECOMMENDED_JAX_VARIANT,
 # DETECTED_CUDA_VERSION, etc.) are automatically injected by the centralized detection
-# system and don't need to be listed here. Users can still override by setting
-# ALPHAGENOME_JAX_SPEC, ALPHAGENOME_USE_LOCAL_CUDA_ENV, etc. in their environment.
+# system and don't need to be listed here. setup.sh sees only whitelisted variables
+# plus [passthrough], which therefore lists the overrides setup.sh reads.
 #
 # AlphaGenome checkpoint paths are now managed by PROTO_MODEL_CACHE
 # (passed through automatically by persistent_worker.py)
@@ -14,3 +14,6 @@ LD_LIBRARY_PATH=${VENV_PATH}/cuda_env/lib
 [passthrough]
 ALPHAGENOME_CHECKPOINT_PATH
 HF_HUB_OFFLINE
+ALPHAGENOME_JAX_SPEC
+ALPHAGENOME_CUDA_TOOLKIT_CONSTRAINT
+ALPHAGENOME_CUDA_TOOLKIT_VERSION

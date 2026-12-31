@@ -15,13 +15,13 @@ from proto_tools.tools.masked_models.codonfm.shared_data_models import (
 from proto_tools.tools.mutagenesis.codons import codons_encoding
 from proto_tools.tools.tool_registry import tool
 from proto_tools.transforms.masking import RandomMaskingStrategy, apply_masking_strategy
-from proto_tools.utils import AminoAcid, BaseConfig, BaseToolOutput, ConfigField, ToolInstance
+from proto_tools.utils import AminoAcid, BaseToolOutput, ConfigField, GPUToolConfig, ToolInstance
 from proto_tools.utils.sequence import normalize_excluded_amino_acids
 
 CodonFMSampleInput = MaskableCodonSequenceInput
 
 
-class CodonFMSampleConfig(BaseConfig):
+class CodonFMSampleConfig(GPUToolConfig):
     """Configuration for CodonFM (Encodon) masked-codon sampling.
 
     Attributes:
@@ -54,12 +54,6 @@ class CodonFMSampleConfig(BaseConfig):
         gt=0.0,
         allow_inf_nan=False,
         description="Softmax temperature for codon sampling; higher is more diverse.",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="CUDA device to run CodonFM inference on.",
-        include_in_key=False,
     )
     batch_size: int = ConfigField(
         title="Batch Size",

@@ -13,10 +13,10 @@ from proto_tools.entities.structures import BFactorType, Structure
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
     AminoAcid,
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -119,63 +119,60 @@ class BindCraftMetrics(Metrics):
 
     metric_spec: ClassVar[dict[str, MetricSpec]] = {
         # AlphaFold2 confidence
-        "avg_plddt": {"type": "float", "min": 0.0, "max": 1.0, "unit": "fraction", "better_values_are": "higher"},
-        "avg_ptm": {"type": "float", "min": 0.0, "max": 1.0, "unit": "fraction", "better_values_are": "higher"},
-        "avg_iptm": {"type": "float", "min": 0.0, "max": 1.0, "unit": "fraction", "better_values_are": "higher"},
-        "avg_pae": {"type": "float", "min": 0.0, "unit": "Å", "better_values_are": "lower"},
+        "avg_plddt": {"type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
+        "avg_ptm": {"type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
+        "avg_iptm": {"type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
+        "avg_pae": {"type": "float", "min": 0.0, "max": 32.0, "unit": "Å", "better_values_are": "lower"},
         "avg_ipae": {"type": "float", "min": 0.0, "unit": "Å", "better_values_are": "lower"},
-        "avg_iplddt": {"type": "float", "min": 0.0, "max": 1.0, "unit": "fraction", "better_values_are": "higher"},
-        "avg_ss_plddt": {"type": "float", "min": 0.0, "max": 1.0, "unit": "fraction", "better_values_are": "higher"},
+        "avg_iplddt": {"type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
+        "avg_ss_plddt": {"type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "avg_binder_plddt": {
             "type": "float",
             "min": 0.0,
             "max": 1.0,
-            "unit": "fraction",
             "better_values_are": "higher",
         },
-        "avg_binder_ptm": {"type": "float", "min": 0.0, "max": 1.0, "unit": "fraction", "better_values_are": "higher"},
+        "avg_binder_ptm": {"type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         "avg_binder_pae": {"type": "float", "min": 0.0, "unit": "Å", "better_values_are": "lower"},
         # Rosetta interface energies (REU = Rosetta Energy Units)
         "binder_energy_score": {"type": "float", "unit": "REU", "better_values_are": "lower"},
         "dG": {"type": "float", "unit": "REU", "better_values_are": "lower"},
-        "dSASA": {"type": "float", "min": 0.0, "unit": "Å^2", "better_values_are": "context-dependent"},
-        "dG_per_dSASA": {"type": "float", "unit": "REU/Å^2", "better_values_are": "lower"},
+        "dSASA": {"type": "float", "min": 0.0, "unit": "Å²", "better_values_are": "context-dependent"},
+        "dG_per_dSASA": {"type": "float", "unit": "REU/Å²", "better_values_are": "lower"},
         "interface_sasa_pct": {
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         "interface_hydrophobicity": {
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         "surface_hydrophobicity": {
             "type": "float",
             "min": 0.0,
             "max": 1.0,
-            "unit": "fraction",
             "better_values_are": "lower",
         },
         "shape_complementarity": {
             "type": "float",
             "min": 0.0,
             "max": 1.0,
-            "unit": "fraction",
             "better_values_are": "higher",
         },
-        "packstat": {"type": "float", "min": 0.0, "max": 1.0, "unit": "fraction", "better_values_are": "higher"},
+        "packstat": {"type": "float", "min": 0.0, "max": 1.0, "better_values_are": "higher"},
         # H-bonds
         "n_interface_hbonds": {"type": "float", "min": 0.0, "unit": "count", "better_values_are": "higher"},
         "interface_hbonds_pct": {
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "higher",
         },
         "n_interface_unsat_hbonds": {"type": "float", "min": 0.0, "unit": "count", "better_values_are": "lower"},
@@ -183,7 +180,7 @@ class BindCraftMetrics(Metrics):
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "lower",
         },
         # Counts
@@ -198,42 +195,42 @@ class BindCraftMetrics(Metrics):
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         "binder_betasheet_pct": {
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         "binder_loop_pct": {
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         "interface_helix_pct": {
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         "interface_betasheet_pct": {
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         "interface_loop_pct": {
             "type": "float",
             "min": 0.0,
             "max": 100.0,
-            "unit": "percent",
+            "unit": "%",
             "better_values_are": "context-dependent",
         },
         # RMSDs
@@ -379,7 +376,7 @@ class BindCraftInput(BaseToolInput):
 # ============================================================================
 
 
-class BindCraftConfig(BaseConfig):
+class BindCraftConfig(GPUToolConfig):
     """User-facing BindCraft settings.
 
     Defaults match upstream's pinned ``default_4stage_multimer.json``;
@@ -771,12 +768,6 @@ class BindCraftConfig(BaseConfig):
             raise ValueError(f"max_trajectories must be False or a positive int, got {mt!r}.")
         return self
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the tool on.",
-        include_in_key=False,
-    )
     # BindCraft campaigns run hours-to-days; truncating mid-run wastes compute (default: no cap).
     timeout: int | None = ConfigField(
         title="Timeout",
@@ -929,7 +920,7 @@ def example_input() -> BindCraftInput:
     local_only=(
         "bindcraft-design is a multi-hour, multi-step design pipeline, which is better run on your "
         "own machine than billed to a remote worker for a whole campaign. Run locally with "
-        "device='cuda'. For a hosted binder-design run, freebindcraft-design is deployable."
+        "device='gpu'. For a hosted binder-design run, freebindcraft-design is deployable."
     ),
     label="BindCraft Binder Design",
     category="binder_design",

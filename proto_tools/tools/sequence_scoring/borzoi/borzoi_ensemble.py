@@ -16,7 +16,7 @@ from proto_tools.tools.sequence_scoring.borzoi.borzoi_prediction import (
     run_borzoi,
 )
 from proto_tools.tools.tool_registry import tool
-from proto_tools.utils import BaseConfig, BaseToolOutput, ConfigField
+from proto_tools.utils import BaseToolOutput, ConfigField, GPUToolConfig
 from proto_tools.utils.progress import progress_bar
 from proto_tools.utils.tool_io import OUTPUT_METADATA_FIELDS
 
@@ -188,7 +188,7 @@ class BorzoiEnsembleOutput(BaseToolOutput):
 
 
 # Config:
-class BorzoiEnsembleConfig(BaseConfig):
+class BorzoiEnsembleConfig(GPUToolConfig):
     """Configuration for Borzoi ensemble prediction.
 
     Attributes:
@@ -199,12 +199,6 @@ class BorzoiEnsembleConfig(BaseConfig):
         device (str): Device used for inference.
     """
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
-    )
     output_tracks: list[int] = ConfigField(
         title="Output Tracks",
         default=[0],
@@ -245,6 +239,7 @@ def example_input() -> Any:
     output_class=BorzoiEnsembleOutput,
     description="Regulatory activity prediction using all 4 Borzoi replicates",
     uses_gpu=True,
+    gpu_only=True,
     example_input=example_input,
     iterable_input_fields=["sequences"],
     iterable_output_field="results",

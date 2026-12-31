@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from proto_tools.tools.masked_models.shared_data_models import MaskedModelInput
 from proto_tools.tools.tool_registry import tool
-from proto_tools.utils import BaseConfig, BaseToolOutput, ConfigField, ToolInstance
+from proto_tools.utils import BaseToolOutput, ConfigField, GPUToolConfig, ToolInstance
 
 logger = logging.getLogger(__name__)
 
@@ -213,7 +213,7 @@ class ESMCSAEFeaturesOutput(BaseToolOutput):
 
 
 # Config:
-class ESMCSAEFeaturesConfig(BaseConfig):
+class ESMCSAEFeaturesConfig(GPUToolConfig):
     """Configuration for ESM C sparse autoencoder feature extraction.
 
     Sparse autoencoders decompose ESM C's internal activations into a large,
@@ -289,12 +289,6 @@ class ESMCSAEFeaturesConfig(BaseConfig):
         default=1,
         ge=1,
         description="Sequences per GPU forward pass; raise for throughput, lower if OOM",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
 
     @model_validator(mode="after")

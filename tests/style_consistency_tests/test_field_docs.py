@@ -12,62 +12,30 @@ from proto_tools.utils.tool_docs import field_docs_from_docstrings
 from proto_tools.utils.tool_io import OUTPUT_METADATA_FIELDS
 
 
-def _input_models():
-    """Input models of all registered tools."""
-    return [spec.input_model for spec in ToolRegistry.list_all()]
-
-
-def _config_models():
-    """Config models of all registered tools."""
-    return [spec.config_model for spec in ToolRegistry.list_all()]
-
-
-def _output_models():
-    """Output models of all registered tools."""
-    return [spec.output_model for spec in ToolRegistry.list_all()]
-
-
 def _missing_docs(model, exclude=frozenset()):
     """Return fields of ``model`` that resolve to no docstring documentation."""
     docs = field_docs_from_docstrings(model)
     return [name for name in model.model_fields if name not in exclude and not docs.get(name)]
 
 
-@pytest.mark.parametrize("model", _input_models())
-def test_every_input_field_has_docstring_doc(model):
-    """Every input field must resolve to non-empty docstring documentation."""
-    missing = _missing_docs(model)
-    assert not missing, (
-        f"{model.__name__} has no docstring documentation for fields: {missing}. "
-        "Document each field in its class's Google-style 'Attributes:' section."
-    )
-
-
-@pytest.mark.parametrize("model", _config_models())
-def test_every_config_field_has_docstring_doc(model):
-    """Every config field must resolve to non-empty docstring documentation.
+@pytest.mark.parametrize("spec", ToolRegistry.list_all(), ids=lambda spec: spec.key)
+def test_every_field_has_docstring_doc(spec):
+    """Every input, config and output field must resolve to non-empty docstring documentation.
 
     ``field_docs_from_docstrings`` walks the MRO and parses each class's own
     Google-style ``Attributes:`` section. Every field, including those inherited
     from a base config, must produce extractable help text so the schema's
-    per-field ``x-proto-doc`` annotation is always populated.
+    per-field ``x-proto-doc`` annotation is always populated. Framework-managed
+    output metadata (``tool_id``, ``execution_time``, etc.) is excluded, since it
+    is not part of a tool's authored output docstring.
     """
-    missing = _missing_docs(model)
+    missing = {
+        spec.input_model.__name__: _missing_docs(spec.input_model),
+        spec.config_model.__name__: _missing_docs(spec.config_model),
+        spec.output_model.__name__: _missing_docs(spec.output_model, exclude=OUTPUT_METADATA_FIELDS),
+    }
+    missing = {model: fields for model, fields in missing.items() if fields}
     assert not missing, (
-        f"{model.__name__} has no docstring documentation for fields: {missing}. "
-        "Document each field in its class's Google-style 'Attributes:' section."
-    )
-
-
-@pytest.mark.parametrize("model", _output_models())
-def test_every_output_field_has_docstring_doc(model):
-    """Every output field must resolve to non-empty docstring documentation.
-
-    Framework-managed metadata fields (``tool_id``, ``execution_time``, etc.) are
-    excluded — they are not part of a tool's authored output docstring.
-    """
-    missing = _missing_docs(model, exclude=OUTPUT_METADATA_FIELDS)
-    assert not missing, (
-        f"{model.__name__} has no docstring documentation for fields: {missing}. "
+        f"{spec.key} has no docstring documentation for fields: {missing}. "
         "Document each field in its class's Google-style 'Attributes:' section."
     )

@@ -44,10 +44,10 @@ from proto_tools.tools.structure_design.rfd4.helpers import (
 )
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -783,7 +783,7 @@ class RFD4SamplerTuning(BaseModel):
         return {f"{prefix}.{mapping[name]}": value for name, value in self.model_dump(exclude_none=True).items()}
 
 
-class RFD4CommonConfig(BaseConfig):
+class RFD4CommonConfig(GPUToolConfig):
     """Settings shared by every RFD4-Proteina tool.
 
     Attributes:
@@ -907,7 +907,7 @@ class RFD4CommonConfig(BaseConfig):
     )
     device: str = ConfigField(
         title="Device",
-        default="cuda",
+        default="gpu",
         description="Device to run the model on; RFD4 requires a GPU",
         include_in_key=False,
     )

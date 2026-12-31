@@ -10,6 +10,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from proto_tools.tools.testing.mock_mps_tool._backend import MOCK_METAL
+from tests import _selection
 from tests import _warm_workers as w
 
 # ── The pool ──────────────────────────────────────────────────────────────────
@@ -20,8 +22,9 @@ def fake_cache():
     """Stand-in for ToolInstance's cache: get() creates and caches, shutdown_instance() removes."""
     cache: dict[str, MagicMock] = {}
 
-    def get(toolkit, **_):
-        return cache.setdefault(toolkit, MagicMock(name=toolkit))
+    def get(toolkit, backend="reference", **_):
+        key = w.worker_key(toolkit, backend)
+        return cache.setdefault(key, MagicMock(name=key))
 
     def shutdown_instance(key):
         inst = cache.pop(key, None)
@@ -58,6 +61,32 @@ def test_pool_releases_what_the_next_test_does_not_use(fake_cache) -> None:
     assert pool.report()["esm2"]["released"] == 1
 
 
+def test_pool_holds_each_backend_of_a_toolkit_apart(fake_cache) -> None:
+    """A toolkit's reference and mock_metal workers are two workers, kept and released by their keys."""
+    pool = w.WarmWorkers()
+    pool.acquire("mock_mps_tool", "t1")
+    pool.acquire("mock_mps_tool", "t1", "mock_metal")
+    assert set(fake_cache) == {"mock_mps_tool", "mock_mps_tool__mock_metal"}
+    pool.release_except({"mock_mps_tool__mock_metal"}, "t2")
+    assert set(fake_cache) == {"mock_mps_tool__mock_metal"}
+
+
+def test_pool_warms_nothing_on_a_backend_the_toolkit_lacks(fake_cache) -> None:
+    """A file's other toolkit has no worker on the copy's backend, so the pool leaves it cold."""
+    pool = w.WarmWorkers()
+    pool.acquire("mock_cpu_tool", "t1", MOCK_METAL)
+    assert fake_cache == {}
+    assert pool.report() == {}
+
+
+def test_a_test_wants_only_the_workers_its_backend_has(monkeypatch) -> None:
+    monkeypatch.setitem(w._MODULE_TOOLKITS, "m", ["mock_cpu_tool", "mock_mps_tool"])
+    monkeypatch.setattr(w, "warm_eligible", lambda item: True)
+    run = _selection.BackendRun(MOCK_METAL, frozenset({MOCK_METAL}), suffix=MOCK_METAL)
+    item = SimpleNamespace(module=SimpleNamespace(__name__="m"), stash={_selection.BACKEND_RUN: run})
+    assert w.wanted_workers(item) == {w.worker_key("mock_mps_tool", MOCK_METAL)}
+
+
 def test_pool_starts_again_after_something_else_stopped_the_worker(fake_cache) -> None:
     """A test that calls ToolInstance.clear_all() (or resets DeviceManager) must not leave the pool stale."""
     pool = w.WarmWorkers()
@@ -81,8 +110,11 @@ def test_releasing_a_replaced_worker_stops_only_the_pools_own(fake_cache) -> Non
 # ── Ordering ──────────────────────────────────────────────────────────────────
 
 
-def _item(nodeid: str, toolkit: str | None, group: tuple = (), opted: bool = True) -> SimpleNamespace:
-    return SimpleNamespace(nodeid=nodeid, _tk=toolkit, _group=group, _opted=opted)
+def _item(
+    nodeid: str, toolkit: str | None, group: tuple = (), opted: bool = True, backend: str | None = None
+) -> SimpleNamespace:
+    stash = {_selection.BACKEND_RUN: _selection.BackendRun(backend, frozenset({backend}))} if backend else {}
+    return SimpleNamespace(nodeid=nodeid, _tk=toolkit, _group=group, _opted=opted, stash=stash)
 
 
 @pytest.fixture
@@ -121,6 +153,23 @@ def test_order_groups_toolkits_and_restart_groups_and_keeps_everything_else(fake
     assert sorted(i.nodeid for i in items) == before  # reordered, never added or dropped
 
 
+def test_order_runs_each_backend_of_a_toolkit_back_to_back(fake_classifier) -> None:
+    """``--backend all`` copies arrive interleaved; each backend's run together, so its worker carries across."""
+    items = [
+        _item("a.py::t1[reference]", "mock_mps_tool", backend="reference"),
+        _item("a.py::t1[mock_metal]", "mock_mps_tool", backend=MOCK_METAL),
+        _item("b.py::t2[reference]", "mock_mps_tool", backend="reference"),
+        _item("b.py::t2[mock_metal]", "mock_mps_tool", backend=MOCK_METAL),
+    ]
+    w.order_items(items)
+    assert [i.nodeid for i in items] == [
+        "a.py::t1[reference]",
+        "b.py::t2[reference]",
+        "a.py::t1[mock_metal]",
+        "b.py::t2[mock_metal]",
+    ]
+
+
 # ── What a test runs ──────────────────────────────────────────────────────────
 
 
@@ -130,11 +179,28 @@ def test_a_tool_key_parameter_names_the_toolkit() -> None:
     spec = ToolRegistry.get("esm2-score")
     item = SimpleNamespace(
         get_closest_marker=lambda name: None,
+        iter_markers=lambda name: iter(()),
         callspec=SimpleNamespace(params={"tool_spec": spec}),
     )
     assert w.toolkit_of(item) == "esm2"
     item.callspec.params = {"key": "esm2-score"}
     assert w.toolkit_of(item) == "esm2"
+
+
+def test_only_a_parameter_named_toolkit_names_one() -> None:
+    """``pdb`` is a toolkit, but also a format a CPU unit test passes as ``fmt``."""
+
+    def item(**params: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            get_closest_marker=lambda name: None,
+            iter_markers=lambda name: iter(()),
+            callspec=SimpleNamespace(params=params, id="-".join(params.values())),
+            module=None,
+            nodeid="t",
+        )
+
+    assert w.toolkit_of(item(toolkit="pdb")) == "pdb"
+    assert w.toolkit_of(item(fmt="pdb")) is None
 
 
 def test_restart_group_reads_parameters_defaults_and_literals() -> None:

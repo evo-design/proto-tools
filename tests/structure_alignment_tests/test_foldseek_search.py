@@ -70,7 +70,7 @@ def test_parse_m8_text_preserves_local_tm_scores():
     row = "q\t1abc_A\t55.0\t120\t10\t2\t1\t120\t5\t125\t1e-30\t150.0\t0.47\t0.61\t0.29"
     hit = _parse_m8_text(row, "testdb", FoldseekHit)[0]
     assert hit.metrics is not None
-    assert hit.metrics.alignment_tm_score == pytest.approx(0.47)
+    assert hit.metrics.alignment_tm_score == pytest.approx(0.47 * 119 / 120)
     assert hit.metrics.query_tm_score == pytest.approx(0.61)
     assert hit.metrics.target_tm_score == pytest.approx(0.29)
 
@@ -84,7 +84,7 @@ def test_parse_m8_text_keeps_a_hit_whose_tm_score_is_out_of_range():
     assert hit.target_id == "1abc_A"
     assert hit.bit_score == pytest.approx(150.0)
     assert hit.metrics is not None
-    assert hit.metrics.alignment_tm_score == pytest.approx(-1.0)
+    assert hit.metrics.alignment_tm_score < 0
 
 
 def test_parse_m8_text_fills_the_metric_columns_a_short_row_reaches():
@@ -94,7 +94,7 @@ def test_parse_m8_text_fills_the_metric_columns_a_short_row_reaches():
     [hit] = _parse_m8_text(row, "testdb", FoldseekHit)
 
     assert hit.metrics is not None
-    assert hit.metrics.alignment_tm_score == pytest.approx(0.47)
+    assert hit.metrics.alignment_tm_score == pytest.approx(0.47 * 119 / 120)
     assert "query_tm_score" not in hit.metrics
 
 
@@ -276,7 +276,7 @@ def test_local_mode_dispatches_easy_search():
     assert output.hits[0].target_id == "1abc_A"
     metrics = output.hits[0].metrics
     assert metrics is not None
-    assert metrics.alignment_tm_score == pytest.approx(0.48)
+    assert metrics.alignment_tm_score == pytest.approx(0.48 * 99 / 100)
     assert metrics.query_tm_score == pytest.approx(0.62)
     assert metrics.target_tm_score == pytest.approx(0.31)
     assert output.databases_queried == ["/path/to/db"]

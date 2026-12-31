@@ -15,6 +15,7 @@ from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
     ConfigField,
     DifferentiableTerm,
+    GPUToolConfig,
     GradientConfig,
     GradientInput,
     GradientMetadata,
@@ -266,7 +267,7 @@ class EnformerGradientOutput(GradientOutput):
     )
 
 
-class EnformerGradientConfig(GradientConfig):
+class EnformerGradientConfig(GPUToolConfig, GradientConfig):
     """Configuration for the Enformer regulatory-activity gradient tool.
 
     Attributes:
@@ -300,12 +301,6 @@ class EnformerGradientConfig(GradientConfig):
         title="Compute Gradient",
         default=True,
         description="Run backward pass and return gradient; set False for forward-only scoring",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
 
     @field_validator("gradient_terms", mode="before")

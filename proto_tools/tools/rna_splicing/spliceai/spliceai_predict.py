@@ -9,10 +9,9 @@ from pydantic import BaseModel, Field, field_validator
 
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
-    ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -50,20 +49,13 @@ class SpliceAIPredictInput(BaseToolInput):
         return value
 
 
-class SpliceAIPredictConfig(BaseConfig):
+class SpliceAIPredictConfig(GPUToolConfig):
     """Configuration for SpliceAI raw prediction.
 
     Attributes:
         device (str): Device to run inference on. SpliceAI (TensorFlow)
             automatically falls back to CPU when no GPU is visible.
     """
-
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run inference on (e.g. 'cpu', 'cuda', 'cuda:0')",
-        include_in_key=False,
-    )
 
 
 class SpliceAIPrediction(BaseModel):

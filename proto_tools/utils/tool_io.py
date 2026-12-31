@@ -11,12 +11,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 if TYPE_CHECKING:
     # Type-only: ModelWrapValidatorHandler was added in pydantic 2.5, but the runtime code
     # only uses it as an annotation. Importing it lazily keeps the actual floor at pydantic>=2.0.
     from pydantic import ModelWrapValidatorHandler
+
+    # Type-only: BaseConfig lives in base_config, which this module must not import at runtime.
+    from proto_tools.utils.base_config import BaseConfig
 
 from proto_tools.utils.compressed_array import is_compressed_array
 from proto_tools.utils.export_names import sanitize_field
@@ -181,6 +184,91 @@ class MetricSpec(TypedDict, total=False):
 
 _METRICS_REGISTRY: dict[str, type["Metrics"]] = {}
 
+# Declared on every Metrics subclass but never a metric, so metric iteration skips them.
+_NON_METRIC_FIELDS = frozenset({"primary_metric", "metric_type"})
+
+# Canonical unit vocabulary. A metric that is a dimensionless [0, 1] score takes ``None``,
+# not a unit string: it is a score, not a quantity of anything.
+CANONICAL_UNITS = frozenset(
+    {"Å", "Å²", "REU", "REU/Å²", "kcal/mol", "nM", "log10(μM)", "%", "count", "residues", "bits"}
+)
+
+
+def MetricField(  # Capitalized to mirror InputField and ConfigField
+    *,
+    better_values_are: Directionality,
+    availability: str = "always",
+    min_value: float | None = None,
+    max_value: float | None = None,
+    unit: str | None = None,
+    description: str | None = None,
+    default: Any = None,
+) -> Any:
+    """Declare a typed metric field, tagging it so it is reported as a metric.
+
+    Tagging is what separates a metric from a raw payload field. A ``Metrics``
+    subclass may declare both: ``logits`` and ``vocab`` are payload and stay out
+    of ``items()``, ``keys()`` and ``__contains__``, while a ``MetricField`` is
+    walked by all of them once it holds a value.
+
+    ``min_value`` and ``max_value`` are recorded in the spec rather than enforced
+    as Pydantic ``ge``/``le``. Bounds are checked by :meth:`Metrics.validate_against_spec`,
+    which tests call explicitly, so a tool is never refused at construction for a
+    value a fraction outside a bound. They also apply element-wise to list and
+    matrix metrics, where ``ge``/``le`` could not reach the elements at all.
+
+    Args:
+        better_values_are (Directionality): Optimization direction for this metric.
+        availability (str): When the metric is populated. ``"always"`` means
+            ``validate_against_spec`` requires it; anything else documents the condition.
+        min_value (float | None): Lower bound, element-wise for list types; ``None`` is unbounded.
+        max_value (float | None): Upper bound, element-wise for list types; ``None`` is unbounded.
+        unit (str | None): A member of :data:`CANONICAL_UNITS`, or ``None`` for a
+            dimensionless score.
+        description (str | None): Human-readable description for docs and schemas.
+        default (Any): Field default, ``None`` for a metric a run may not emit. Presence
+            is enforced by ``availability``, which ``validate_against_spec`` reads, rather
+            than by making the field required: a tool that omits a metric reports the
+            metrics it has instead of failing to construct its output at all.
+
+    Returns:
+        Any: A ``pydantic.Field`` carrying the metric metadata under
+            ``json_schema_extra["_metric_spec"]``.
+    """
+    spec: dict[str, Any] = {
+        "availability": availability,
+        "min": min_value,
+        "max": max_value,
+        "unit": unit,
+        "better_values_are": better_values_are,
+    }
+    if description is not None:
+        spec["description"] = description
+    return Field(
+        default=default,
+        description=description,
+        json_schema_extra={"_metric_spec": spec},
+    )
+
+
+def _spec_type_of(annotation: Any) -> str | None:
+    """Derive a ``MetricSpec["type"]`` string from a field annotation, or None if unrecognized."""
+    text = str(annotation)
+    for prefix in ("typing.Optional[", "Optional["):
+        if text.startswith(prefix):
+            text = text[len(prefix) : -1]
+    text = text.replace("typing.", "").replace("<class '", "").replace("'>", "")
+    text = text.replace(" | None", "").replace("None | ", "").replace(" ", "")
+    return {
+        "float": "float",
+        "int": "int",
+        "bool": "bool",
+        "list[float]": "list[float]",
+        "list[float|None]": "list[float|None]",
+        "list[Optional[float]]": "list[float|None]",
+        "list[list[float]]": "list[list[float]]",
+    }.get(text)
+
 
 class Metrics(BaseModel):
     """Dual-access metric container for tool outputs.
@@ -194,7 +282,8 @@ class Metrics(BaseModel):
 
     Subclasses declare ``metric_spec`` to document ranges, types, and
     availability. Validation against the spec is performed by test helpers
-    (``tests/tool_infra_tests/_metric_helpers.py``), not at construction.
+    (``tests/tool_infra_tests/_metric_helpers.py``, which walks an output with
+    :func:`walk_metrics`), not at construction.
 
     Example:
         >>> class ESM2Score(Metrics):
@@ -221,12 +310,16 @@ class Metrics(BaseModel):
             Empty on the base class; subclasses override.
         primary_metric (str | None): Name of the metric that best summarizes
             the result overall (e.g. ``"avg_plddt"`` for AlphaFold2). Used by
-            downstream UI and reporting to pick a headline value.
+            downstream UI and reporting to pick a headline value. A class whose
+            headline depends on the run overrides :meth:`primary_metric_for`
+            rather than fixing this default.
     """
 
     model_config = ConfigDict(extra="allow")
 
     metric_spec: ClassVar[dict[str, MetricSpec]] = {}
+    # Declaration order, not a set, so items() and the docs report metrics in the order declared.
+    _metric_field_names: ClassVar[tuple[str, ...]] = ()
     primary_metric: str | None = Field(
         default=None,
         title="Primary Metric",
@@ -243,6 +336,48 @@ class Metrics(BaseModel):
         super().__init_subclass__(**kwargs)
         _METRICS_REGISTRY[cls.__name__] = cls
 
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
+        """Collect ``MetricField`` declarations into ``_metric_field_names`` and ``metric_spec``.
+
+        Runs after Pydantic has built ``model_fields``, so annotations are resolved
+        and a field's declared type can be read. Inherited fields are included, so a
+        subclass of a subclass reports its parent's metrics too. Entries declared both
+        as a ``MetricField`` and in a hand-written ``metric_spec`` dict are a
+        contradiction waiting to drift apart, so they raise rather than pick a winner.
+        """
+        super().__pydantic_init_subclass__(**kwargs)
+        names: list[str] = []
+        derived: dict[str, MetricSpec] = {}
+        for name, field in cls.model_fields.items():
+            if name in _NON_METRIC_FIELDS:
+                continue
+            extra = field.json_schema_extra
+            spec = extra.get("_metric_spec") if isinstance(extra, dict) else None
+            if not isinstance(spec, dict):
+                continue
+            names.append(name)
+            entry = dict(spec)
+            spec_type = _spec_type_of(field.annotation)
+            if spec_type is not None:
+                entry["type"] = spec_type
+            derived[name] = entry  # type: ignore[assignment]  # built to MetricSpec's shape
+        cls._metric_field_names = tuple(names)
+        own = dict(vars(cls).get("metric_spec", {}))
+        clash = sorted(set(own) & set(derived))
+        if clash:
+            raise TypeError(
+                f"{cls.__name__} declares {clash} both as a MetricField and in metric_spec. "
+                "Keep one: the MetricField, unless the metric has no typed field."
+            )
+        if derived:
+            merged: dict[str, MetricSpec] = {}
+            for base in reversed(cls.__mro__[1:]):
+                merged.update(getattr(base, "metric_spec", {}) or {})
+            merged.update(own)
+            merged.update(derived)
+            cls.metric_spec = merged
+
     @model_validator(mode="wrap")
     @classmethod
     def _rebuild_subtype(cls, data: Any, handler: "ModelWrapValidatorHandler[Metrics]") -> "Metrics":
@@ -258,6 +393,23 @@ class Metrics(BaseModel):
             if target is not None and target is not cls and issubclass(target, cls):
                 return target.model_validate(data)
         return handler(data)
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_metrics(self, handler: Any) -> dict[str, Any]:
+        """Drop declared-but-unpopulated metrics so a dump matches ``dict(self.items())``.
+
+        A monomer's ``iptm`` is declared and ``None``. Keeping it in the payload would
+        tell every reader the tool emitted a null confidence rather than none at all,
+        and would disagree with ``items()``. Dropping it keeps the two in step; the
+        field's ``None`` default restores it on the way back in.
+        """
+        dumped = handler(self)
+        if not isinstance(dumped, dict):
+            return dumped  # type: ignore[no-any-return]  # a non-dict dump has no metrics to drop
+        for name in type(self)._metric_field_names:
+            if dumped.get(name, False) is None:
+                del dumped[name]
+        return dumped
 
     @model_validator(mode="after")
     def _stamp_metric_type(self) -> "Metrics":
@@ -294,7 +446,22 @@ class Metrics(BaseModel):
             return {k: v for k, v in data.items() if v is not None or k in declared}
         return data
 
-    # ── Mapping-style access (walks __pydantic_extra__ only) ─────────────────
+    # ── Mapping-style access (populated MetricFields, then extras) ───────────
+
+    def _populated(self) -> dict[str, MetricValue]:
+        """Metrics this run actually has: declared ``MetricField``s holding a value, then extras.
+
+        A declared metric left unpopulated is absent here, so ``"iptm" in m`` is
+        False for a monomer while ``m.iptm`` still returns ``None`` rather than
+        raising. Payload fields are never included.
+        """
+        populated: dict[str, MetricValue] = {}
+        for name in type(self)._metric_field_names:
+            value = getattr(self, name, None)
+            if value is not None:
+                populated[name] = value
+        populated.update(self.__pydantic_extra__ or {})
+        return populated
 
     def __getitem__(self, key: str) -> MetricValue:
         """Return the metric value for ``key``.
@@ -306,20 +473,23 @@ class Metrics(BaseModel):
             MetricValue: The stored metric value.
 
         Raises:
-            KeyError: If ``key`` is not present in the extras.
+            KeyError: If no metric of that name is populated on this run.
         """
-        extra = self.__pydantic_extra__ or {}
-        if key not in extra:
+        populated = self._populated()
+        if key not in populated:
             raise KeyError(key)
-        return extra[key]  # type: ignore[no-any-return]  # Pydantic types extras as dict[str, Any]
+        return populated[key]
 
     def __setitem__(self, key: str, value: MetricValue) -> None:
-        """Set a metric value by name.
+        """Set a metric value by name, routing to the declared field when there is one.
 
         Args:
             key (str): The metric name.
             value (MetricValue): The metric value to store.
         """
+        if key in type(self)._metric_field_names:
+            setattr(self, key, value)
+            return
         extra = self.__pydantic_extra__
         if extra is None:
             extra = {}
@@ -327,32 +497,32 @@ class Metrics(BaseModel):
         extra[key] = value
 
     def __contains__(self, key: object) -> bool:
-        """Whether ``key`` is a stored metric name."""
-        return key in (self.__pydantic_extra__ or {})
+        """Whether a metric of that name is populated on this run."""
+        return key in self._populated()
 
     def __iter__(self) -> Iterator[str]:  # type: ignore[override]
-        """Iterate over stored metric names (not values)."""
-        return iter(self.__pydantic_extra__ or {})
+        """Iterate over populated metric names (not values)."""
+        return iter(self._populated())
 
     def __len__(self) -> int:
-        """Return the number of stored metrics."""
-        return len(self.__pydantic_extra__ or {})
+        """Return the number of populated metrics."""
+        return len(self._populated())
 
     def keys(self) -> KeysView[str]:
-        """Return a view over stored metric names."""
-        return (self.__pydantic_extra__ or {}).keys()
+        """Return a view over populated metric names."""
+        return self._populated().keys()
 
     def values(self) -> ValuesView[MetricValue]:
-        """Return a view over stored metric values."""
-        return (self.__pydantic_extra__ or {}).values()
+        """Return a view over populated metric values."""
+        return self._populated().values()
 
     def items(self) -> ItemsView[str, MetricValue]:
-        """Return a view over (name, value) pairs of stored metrics."""
-        return (self.__pydantic_extra__ or {}).items()
+        """Return a view over (name, value) pairs of populated metrics."""
+        return self._populated().items()
 
     def get(self, key: str, default: Any = None) -> Any:
-        """Return the metric value for ``key`` if present, else ``default``."""
-        return (self.__pydantic_extra__ or {}).get(key, default)
+        """Return the metric value for ``key`` if populated, else ``default``."""
+        return self._populated().get(key, default)
 
     def update(self, other: "Metrics | Mapping[str, MetricValue]") -> None:
         """Merge metrics from ``other`` into this container in place.
@@ -361,12 +531,32 @@ class Metrics(BaseModel):
             other (Metrics | Mapping[str, MetricValue]): Metrics to merge.
                 Existing keys are overwritten.
         """
-        extra = self.__pydantic_extra__
-        if extra is None:
-            extra = {}
-            object.__setattr__(self, "__pydantic_extra__", extra)
-        src = other.__pydantic_extra__ or {} if isinstance(other, Metrics) else other
-        extra.update(src)
+        src = other._populated() if isinstance(other, Metrics) else other
+        for key, value in src.items():
+            self[key] = value
+
+    @classmethod
+    def primary_metric_for(cls, _inputs: "BaseToolInput", _config: "BaseConfig") -> str | None:
+        """Return the headline metric for a run with these inputs and config.
+
+        The base class has no opinion and returns ``None``; the class default for
+        ``primary_metric`` stands. A subclass overrides this when the right headline
+        depends on the run rather than being fixed — a scoring mode that emits a
+        different metric, for instance. Returning ``None`` from an override is
+        meaningful: it says this run has no headline metric at all.
+
+        The tool wrapper calls this once per run and stamps the answer onto every
+        metrics container in the output, so a tool function never passes its config
+        to a ``Metrics`` constructor. Only classes that override it are consulted.
+
+        Args:
+            _inputs (BaseToolInput): The run's inputs. Unused here.
+            _config (BaseConfig): The run's config. Unused here.
+
+        Returns:
+            str | None: The metric name to use as the headline, or ``None``.
+        """
+        return None
 
     @property
     def primary_value(self) -> MetricValue | None:
@@ -383,8 +573,12 @@ class Metrics(BaseModel):
     def validate_against_spec(self) -> None:
         """Assert spec-declared metrics are present, correctly typed, and in-range.
 
-        Three checks, in order:
+        Four checks, in order:
 
+        0. **Headline**: a class that picks its headline per run (see
+           :func:`chooses_primary_metric`) must name a metric this run emitted.
+           Classes with a fixed default are exempt, so adding the hook to one
+           toolkit cannot start failing another.
         1. **Presence**: every ``metric_spec`` entry whose ``availability`` is
            ``"always"`` must be a stored key on this container. Absent
            always-available metrics are a tool bug, not a quiet miss.
@@ -411,6 +605,11 @@ class Metrics(BaseModel):
                 raise AssertionError(
                     f"Metric {name!r} declared as always-available but missing from {type(self).__name__}"
                 )
+        if chooses_primary_metric(type(self)) and self.primary_metric is not None and self.primary_metric not in self:
+            raise AssertionError(
+                f"{type(self).__name__}.primary_metric is {self.primary_metric!r}, which this run did not emit; "
+                f"metrics present: {sorted(self.keys())}"
+            )
         for name, value in self.items():
             value_spec = self.metric_spec.get(name)
             if value_spec is None:
@@ -533,6 +732,58 @@ def _check_list_in_spec(name: str, value: Any, spec: MetricSpec) -> None:
             raise AssertionError(f"Metric {name!r} element at index {i} = {entry} above declared max {max_v}")
 
 
+def chooses_primary_metric(metrics_class: type[Metrics]) -> bool:
+    """Return whether ``metrics_class`` picks its headline metric per run.
+
+    True when the class, or one of its bases below :class:`Metrics`, declares its own
+    :meth:`Metrics.primary_metric_for`. Identity on the bound classmethod cannot answer
+    this: attribute access builds a fresh object each time, so even ``Metrics`` would
+    compare unequal to itself. The declaration is looked up in the MRO instead.
+
+    Args:
+        metrics_class (type[Metrics]): The container class to inspect.
+
+    Returns:
+        bool: Whether the class overrides the hook.
+    """
+    for klass in metrics_class.__mro__:
+        if klass is Metrics:
+            return False
+        if "primary_metric_for" in klass.__dict__:
+            return True
+    return False
+
+
+def walk_metrics(obj: object) -> Iterator[Metrics]:
+    """Yield every :class:`Metrics` instance reachable from ``obj``.
+
+    Recurses through ``BaseModel`` fields and ``list``/``tuple`` containers, so it finds
+    metrics on direct-store outputs (``output.metrics``), iterable outputs
+    (``output.scores[i]``, where each item is itself a ``Metrics``), and
+    structures-with-metrics (``output.structures[i].metrics``).
+
+    Args:
+        obj (object): Any object to search; typically a ``BaseToolOutput``.
+
+    Yields:
+        Metrics: Each metrics container found, in field-declaration order.
+    """
+    if isinstance(obj, Metrics):
+        yield obj
+        return
+    if isinstance(obj, BaseModel):
+        for field_name in type(obj).model_fields:
+            try:
+                value = getattr(obj, field_name)
+            except AttributeError:
+                continue
+            yield from walk_metrics(value)
+        return
+    if isinstance(obj, (list, tuple)):
+        for item in obj:
+            yield from walk_metrics(item)
+
+
 class BaseToolInput(BaseModel):
     """Base class for primary tool inputs.
 
@@ -629,6 +880,7 @@ class BaseToolInput(BaseModel):
 OUTPUT_METADATA_FIELDS: set[str] = {
     "tool_id",
     "tool_version",
+    "backend",
     "execution_time",
     "timestamp",
     "success",
@@ -653,6 +905,8 @@ class BaseToolOutput(BaseModel, ABC):
         tool_version (str | None): Version of the toolkit that produced the output,
             from its ``versions.yaml``. Suffixed ``+dirty`` when the source no longer
             matches that version. See ``notes/versioning.md``.
+        backend (str | None): The backend that produced the output, e.g. ``"reference"``. See
+            ``notes/backends.md``.
         execution_time (float | None): Execution time in seconds.
         timestamp (datetime): Execution timestamp.
         success (bool | None): Whether execution succeeded. ``True`` for any
@@ -685,6 +939,11 @@ class BaseToolOutput(BaseModel, ABC):
         default=None,
         title="Tool Version",
         description="Toolkit version from versions.yaml; suffixed '+dirty' if the source has changed",
+    )
+    backend: str | None = Field(
+        default=None,
+        title="Execution Backend",
+        description="Backend that produced this result, e.g. 'reference'.",
     )
     execution_time: float | None = Field(
         default=None,

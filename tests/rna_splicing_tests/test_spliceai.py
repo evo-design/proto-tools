@@ -23,7 +23,6 @@ from proto_tools.tools import (
     run_spliceai_score,
 )
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_dna_sequences
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _persistent_tool = make_persistent_fixture("spliceai")
@@ -176,7 +175,6 @@ def _run_score(tmp_path: Path, device: str) -> None:
     # Abolishing the donor is what this variant is known for, so donor-loss must dominate.
     assert gene.ds_dl > 0.5, f"Expected a strong donor-loss signal for IVS-I-1, got {gene.ds_dl}"
     assert all(isinstance(dp, int) for dp in (gene.dp_ag, gene.dp_al, gene.dp_dg, gene.dp_dl))
-    assert_metrics_in_spec(result)
     assert 0.0 <= snv.metrics["max_delta_score"] <= 1.0
 
     # Complex MNV → SpliceAI emits '.', parsed to None; no crash, no max_delta.
@@ -213,13 +211,13 @@ def test_spliceai_predict_cpu() -> None:
 @pytest.mark.uses_gpu
 def test_spliceai_score_gpu(tmp_path: Path) -> None:
     """SpliceAI variant scoring on GPU."""
-    _run_score(tmp_path, "cuda")
+    _run_score(tmp_path, "gpu")
 
 
 @pytest.mark.uses_gpu
 def test_spliceai_predict_gpu() -> None:
     """SpliceAI raw prediction on GPU."""
-    _run_predict("cuda")
+    _run_predict("gpu")
 
 
 # ── Benchmark ─────────────────────────────────────────────────────────────────
@@ -276,11 +274,10 @@ def test_spliceai_score_benchmark(request: pytest.FixtureRequest, tmp_path: Path
     # device is pinned deliberately: this benchmark scores against a fixture mini-genome that
     # exists only on this machine, so the config refuses a remote device by design. Leaving the
     # harness to route it would turn --use-modal into a guaranteed refusal rather than a measurement.
-    config = SpliceAIScoreConfig(reference_fasta=str(genome), annotation=str(annotation), device="cuda")
+    config = SpliceAIScoreConfig(reference_fasta=str(genome), annotation=str(annotation), device="gpu")
 
     result = benchmark_twice(request, "spliceai", lambda: run_spliceai_score(inputs, config))
     validate_output(result)
-    assert_metrics_in_spec(result)
 
     assert result.tool_id == "spliceai-score"
     assert len(result.results) == n

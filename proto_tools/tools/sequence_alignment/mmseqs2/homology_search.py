@@ -25,10 +25,10 @@ from proto_tools.entities.msa import MSA
 from proto_tools.tools.sequence_alignment.mmseqs2.remote_search import search_remote_msas
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
     propagate,
@@ -294,7 +294,7 @@ class Mmseqs2HomologySearchOutput(BaseToolOutput):
 # ============================================================================
 
 
-class Mmseqs2HomologySearchConfig(BaseConfig):
+class Mmseqs2HomologySearchConfig(GPUToolConfig):
     """Configuration for ``mmseqs2-homology-search``.
 
     Attributes:
@@ -347,7 +347,7 @@ class Mmseqs2HomologySearchConfig(BaseConfig):
     device: str = ConfigField(
         title="Device",
         default="cpu",
-        description="`cuda` (or `cuda:N`) runs MMseqs2-GPU, needing a `.idx_pad` index and Linux; `cpu` runs on CPU.",
+        description="`gpu` (or `gpu:N`) runs MMseqs2-GPU, needing a `.idx_pad` index and Linux; `cpu` runs on CPU.",
     )
     use_metagenomic_db: bool = ConfigField(
         title="Use Metagenomic Database",
@@ -381,9 +381,13 @@ class Mmseqs2HomologySearchConfig(BaseConfig):
         include_in_key=False,
     )
 
+    def cpu_warning(self) -> str | None:
+        """Return None because MMseqs2 defaults to CPU by design."""
+        return None
+
     @property
     def uses_gpu_search(self) -> bool:
-        """Whether ``device`` selects MMseqs2-GPU. Ignored when the search is remote."""
+        """Whether the resolved ``device`` selects MMseqs2-GPU (CUDA only). Ignored for remote searches."""
         from proto_tools.utils.device import parse_device_string
 
         return parse_device_string(self.device).kind == "cuda"
@@ -398,10 +402,9 @@ class Mmseqs2HomologySearchConfig(BaseConfig):
             )
         return self
 
-    @property
-    def gpus_per_instance(self) -> int:
-        """Number of GPUs the configured search uses. Remote search runs over the network and claims none."""
-        return 0 if self.search_mode == "remote" else super().gpus_per_instance
+    def ignores_device(self) -> bool:
+        """Return True for remote searches, which run over HTTP and do not use ``device``."""
+        return self.search_mode == "remote"
 
     def local_execution_reason(self, device: RemoteDevice) -> str | None:
         """Remote search is an HTTP call to the ColabFold API, reachable from wherever the caller is."""
@@ -494,10 +497,7 @@ def run_mmseqs2_homology_search(
     entry = DatasetRegistry.get(dataset_name, MMseqs2DatabaseEntry)
     cache_dir = get_dataset_dir(dataset_name)
 
-    # Disk checks happen here (not as Config validators) so Config()
-    # construction stays cheap and works in CI / fresh dev machines without
-    # any datasets provisioned. The user only hits this error when they
-    # actually try to dispatch a search.
+    # Validate disk databases at dispatch time rather than in Config so Config() stays cheap in CI.
     if entry.auto_provision and not entry.is_built(cache_dir, gpu=config.uses_gpu_search):
         # Tiny in-tree fixture entries build themselves on first dispatch so
         # CI / smoke tests don't need a separate provisioning step.
@@ -525,10 +525,8 @@ def run_mmseqs2_homology_search(
     # Sensitivity: user override > registry default
     sensitivity = config.sensitivity if config.sensitivity is not None else entry.search_flags.sensitivity
 
-    # Inner colabfold_search timeout fires 30s before the framework's outer
-    # ToolInstance timeout so the standalone returns a structured error with
-    # explicit subprocess cleanup instead of being hard-killed mid-call.
-    # When the outer timeout is unbounded (None), the inner is also unbounded.
+    # Fire inner timeout 30s before ToolInstance's outer timeout for clean subprocess teardown
+    # (remains None when outer timeout is unbounded).
     _OUTER_TIMEOUT_GRACE_S = 30
     inner_timeout = None if config.timeout is None else max(1, config.timeout - _OUTER_TIMEOUT_GRACE_S)
 
@@ -574,10 +572,8 @@ def run_mmseqs2_homology_search(
 
     pairing_int = _PAIRING_MODE_INT[config.pairing_strategy]
 
-    # A3M files are intermediates: the standalone writes them, the tool layer
-    # parses them into in-memory MSA objects, then the tempdir auto-cleans.
-    # Persistence goes through `result.export(path, "a3m")` — same pattern as
-    # every other tool with file outputs.
+    # Standalone writes temporary A3M files parsed into in-memory MSA objects; users persist via
+    # result.export(path, "a3m").
     results: list[Mmseqs2HomologySearchResult | None] = [None] * len(inputs.queries)
     with tempfile.TemporaryDirectory(prefix="mmseqs2_homology_search_") as tmp_dir_str:
         tmp_root = Path(tmp_dir_str)
@@ -966,19 +962,8 @@ def _auto_provision(name: str, cache_dir: Path, *, require_idx_pad: bool) -> Non
             logger.info("Auto-provision skipped for %r: another worker already provisioned it", name)
             return
 
-        # The mmseqs env carries the ``mmseqs`` binary; the download step inside
-        # ``provision()`` also needs ``curl`` (or wget/aria2c). On hosts that
-        # don't ship one (e.g. CentOS 7), ``ToolInstance._ensure_foundation_env``
-        # provisions a shared micromamba env with curl/git/gcc — prepend its
-        # ``bin/`` here so the download tool is reachable, mirroring what
-        # ``ToolInstance._setup`` does for the setup.sh subprocess. Returns
-        # None when the host already provides the tools, in which case nothing
-        # extra is added.
-        #
-        # NOTE: PATH mutation is process-global and not thread-safe. Safe today
-        # because auto_provision only fires from a single test thread; if this
-        # ever runs from a ToolPool worker, swap to passing env_bin into a
-        # provision() variant that resolves mmseqs explicitly.
+        # Prepend mmseqs and foundation bin/ (for curl) so provision() works on minimal hosts.
+        # Process-global PATH mutation is safe here because auto_provision only runs in single-threaded tests.
         foundation_path = ToolInstance._ensure_foundation_env()
         path_prefix = str(env_bin)
         if foundation_path is not None:

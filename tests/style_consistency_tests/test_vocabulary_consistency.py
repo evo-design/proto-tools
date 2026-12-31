@@ -30,7 +30,6 @@ from proto_tools.utils.sequence_logits import NucleotideSequenceLogits, ProteinS
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _TOOLS_DIR = _REPO_ROOT / "proto_tools" / "tools"
-_WORKER_VOCABULARY = Path(worker_vocabulary.__file__).resolve()
 
 
 # ── Parent and worker agree ──────────────────────────────────────────────────
@@ -112,22 +111,23 @@ def _string_literals(tree: ast.Module) -> list[str]:
     return [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
 
 
-@pytest.mark.parametrize("source_path", _python_sources(), ids=lambda p: str(p.relative_to(_TOOLS_DIR)))
-def test_toolkits_do_not_retype_a_canonical_alphabet(source_path: Path) -> None:
+def test_toolkits_do_not_retype_a_canonical_alphabet() -> None:
     """A toolkit references the canonical constant instead of spelling an alphabet out again.
 
     Retyping an alphabet is how a column order silently drifts: a transposed pair produces a
     valid-looking matrix whose gradient is attributed to the wrong symbols.
     """
-    if source_path.resolve() == _WORKER_VOCABULARY:
-        return
-    tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
-    offenders = {literal: owner for literal, owner in _CANONICAL_ALPHABETS.items() if literal in _string_literals(tree)}
-
+    offenders = []
+    for path in _python_sources():
+        literals = _string_literals(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))
+        offenders += [
+            f"{path.relative_to(_TOOLS_DIR)}: {literal!r} (owned by {owner})"
+            for literal, owner in _CANONICAL_ALPHABETS.items()
+            if literal in literals
+        ]
     assert not offenders, (
-        f"{source_path.relative_to(_TOOLS_DIR)} spells out "
-        + ", ".join(f"{literal!r} (owned by {owner})" for literal, owner in offenders.items())
-        + ". Import the canonical constant instead; see notes/gradients.md."
+        "These files spell out a canonical alphabet. Import the constant instead; see notes/gradients.md:\n  "
+        + "\n  ".join(offenders)
     )
 
 

@@ -1,6 +1,6 @@
 """tests/tool_infra_tests/test_setup_download_helpers.py.
 
-Tests for the setup.sh download helpers in standalone_helpers.sh, run in bash against file:// URLs.
+Tests for the setup.sh download and build helpers in standalone_helpers.sh, run in bash (downloads against file:// URLs).
 """
 
 import hashlib
@@ -398,6 +398,7 @@ def _hold_lock(lock: Path, script: str) -> subprocess.Popen:
     raise AssertionError("holder never took the lock")
 
 
+@pytest.mark.skip_ci  # sleeps out a real stall window; the clock, not the runner, sets its duration
 @_needs_flock
 def test_waiter_outlasts_stall_window_while_holder_makes_progress(tmp_path: Path) -> None:
     """A slow but live download keeps its waiters waiting, however long it takes."""
@@ -427,6 +428,7 @@ def test_waiter_gives_up_on_a_stalled_holder(tmp_path: Path) -> None:
     assert elapsed < 10
 
 
+@pytest.mark.skip_ci  # sleeps out a real lock wait; the clock, not the runner, sets its duration
 @_needs_flock
 def test_waiter_has_no_hard_cap_by_default(tmp_path: Path) -> None:
     """Without PROTO_LOCK_TIMEOUT_SECONDS, a waiter with no progress path waits until the lock is free."""
@@ -477,6 +479,7 @@ def _serve(handler: type[http.server.BaseHTTPRequestHandler]) -> http.server.Thr
     return server
 
 
+@pytest.mark.skip_ci  # sleeps out a real stall window; the clock, not the runner, sets its duration
 def test_download_keeps_a_slow_transfer_that_is_still_progressing(tmp_path: Path) -> None:
     """A download that keeps receiving data is never aborted, however slow, even past the stall window."""
     server = _serve(_TricklingHandler)
@@ -508,6 +511,7 @@ class _StallingHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+@pytest.mark.skip_ci  # sleeps out a real stall window; the clock, not the runner, sets its duration
 def test_download_aborts_a_stalled_transfer(tmp_path: Path) -> None:
     """A transfer that receives nothing for PROTO_DOWNLOAD_STALL_SECONDS fails and leaves no temp file."""
     server = _serve(_StallingHandler)
@@ -683,3 +687,26 @@ def test_git_checkout_reports_a_failed_clone(tmp_path: Path) -> None:
 
     assert result.returncode != 0
     assert "could not clone" in result.stderr
+
+
+def test_a_failed_dalphaball_build_removes_its_temp_dir(tmp_path):
+    """A build that fails partway leaves no clone behind in the temp dir."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    record = tmp_path / "clone_dest"
+    (bin_dir / "git").write_text(f'#!/bin/sh\nfor last; do :; done\nprintf %s "$last" > "{record}"\nexit 1\n')
+    (bin_dir / "git").chmod(0o755)
+
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "MAMBA_BIN": "true", "VENV_PATH": str(tmp_path)}
+    result = subprocess.run(
+        ["bash", "-c", f'set -euo pipefail; source "{_HELPERS}"; proto_build_dalphaball "{tmp_path}/DAlphaBall.gcc"'],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+
+    assert result.returncode != 0
+    clone_dir = Path(record.read_text())
+    assert clone_dir.is_absolute(), clone_dir
+    assert not clone_dir.exists(), f"{clone_dir} was left behind"

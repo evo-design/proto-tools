@@ -19,7 +19,6 @@ from proto_tools.tools.structure_prediction import (
 )
 from proto_tools.tools.structure_prediction.rf3.helpers import complex_to_rf3_json
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_protein_sequences
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 
 _persistent_tool = make_persistent_fixture("rf3")
 
@@ -148,12 +147,11 @@ def test_rf3_multi_chain_populates_chain_pair_matrices():
     )
     assert result.success
     m = result.structures[0].metrics
-    assert len(m.chain_ptm) == 2
+    assert len(m.chain_plddt) == 2
     assert m.iptm is not None
     assert len(m.chain_pair_pae) == 2 and len(m.chain_pair_pae[0]) == 2
     assert m.chain_pair_pae[0][0] == 0.0 and m.chain_pair_pae[1][1] == 0.0
     assert m.chain_pair_pae[0][1] == m.chain_pair_pae[1][0] >= 0.0
-    assert_metrics_in_spec(result)
 
 
 @pytest.mark.uses_gpu
@@ -176,7 +174,7 @@ def test_rf3_single_chain_metrics_and_seed_advances_per_complex():
     assert 0.0 <= m.ptm <= 1.0
     assert m.avg_pae >= 0.0
     assert m.pde >= 0.0
-    assert len(m.chain_ptm) == 1
+    assert len(m.chain_plddt) == 1
     # Single-chain inputs get empty chain-pair matrices (no pair to compute).
     assert m.chain_pair_pae == []
     assert m.chain_pair_pde == []
@@ -185,7 +183,6 @@ def test_rf3_single_chain_metrics_and_seed_advances_per_complex():
     per_residue = s.per_residue_plddt
     assert per_residue is not None
     assert sum(per_residue) / len(per_residue) == pytest.approx(m.avg_plddt, abs=0.05)
-    assert_metrics_in_spec(result)
 
 
 # ── Benchmark ─────────────────────────────────────────────────────────────────
@@ -208,11 +205,11 @@ def test_rf3_prediction_benchmark(request: pytest.FixtureRequest) -> None:
     assert len(result.structures) == 8
     for structure in result.structures:
         assert is_valid_structure(structure.structure_cif)
-    assert_metrics_in_spec(result)
 
 
 @pytest.mark.uses_env
 @pytest.mark.slow
+@pytest.mark.pins_backend("reference")
 def test_rf3_reported_msa_depth_matches_checkpoint_config():
     """Foundry builds RF3's inference pipeline from the checkpoint's first validation transform."""
     from proto_tools.tools.structure_prediction.rf3.rf3_prediction import RF3_N_MSA

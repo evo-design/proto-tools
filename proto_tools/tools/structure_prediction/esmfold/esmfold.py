@@ -54,15 +54,11 @@ from proto_tools.utils import (
     resolve_terms,
     return_invalid_protein_chars,
 )
+from proto_tools.utils.standalone_helpers_source.standalone_helpers.oom import is_gpu_oom
 from proto_tools.utils.tool_io import Directionality, Metrics, MetricSpec
 
 # Up to 4 halvings (e.g. 1200→600→300→150→75) before re-raising the OOM.
 _MAX_OOM_HALVINGS = 4
-
-
-def _is_cuda_oom(exc: RuntimeError) -> bool:
-    """Match ``torch.OutOfMemoryError`` (modern) or ``RuntimeError("out of memory")`` (legacy)."""
-    return "out of memory" in str(exc).lower()
 
 
 # ============================================================================
@@ -107,26 +103,15 @@ class ESMFoldInput(StructurePredictionInput):
             complexes (list[Complex]): Complexes to validate.
 
         Checks:
-        - Valid protein characters (including 'X' for unknown)
         - Bare chain-residue sum ≤ 2400 (coarse early guard; the linker-aware
           2,400 cap is enforced in ``prepare_complexes`` where the configured
           ``chain_linker`` is known)
 
         Note:
-            Entity type validation (proteins only) is handled automatically
-            by the base class using SUPPORTED_ENTITY_TYPES.
+            Entity type validation (proteins only) and the residue alphabet are handled
+            automatically by the base class.
         """
         for comp_idx, comp in enumerate(complexes):
-            # Validate characters
-            for chain_idx, chain_seq in enumerate(comp.chain_sequences):
-                invalid_chars = return_invalid_protein_chars(chain_seq, additional_valid_chars="X")
-                if invalid_chars:
-                    raise ValueError(
-                        f"Invalid protein characters in complex {comp_idx}, chain {chain_idx}: "
-                        f"{', '.join(sorted(invalid_chars))}"
-                    )
-
-            # Check ESMFold length limit
             if comp.sum_of_chain_lengths() > 2400:
                 raise ValueError(f"Complex {comp_idx} too long ({comp.sum_of_chain_lengths()} positions, max 2400)")
 
@@ -182,14 +167,16 @@ class ESMFoldMetrics(Metrics):
             "availability": "depends on model output",
             "type": "float",
             "min": 0.0,
-            "max": None,
+            "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
         "pae": {
             "availability": "when include_pae_matrix=True",
             "type": "list[list[float]]",
             "min": 0.0,
-            "max": None,
+            "max": 32.0,
+            "unit": "Å",
             "better_values_are": "lower",
         },
     }
@@ -759,7 +746,7 @@ def run_esmfold(
                     for chunk in _split_into_safe_batches(sub_batch, max_residues=cap):
                         attempt_results.extend(_dispatch(chunk))
             except RuntimeError as exc:
-                if not _is_cuda_oom(exc):
+                if not is_gpu_oom(exc):
                     raise
                 next_cap = cap // 2
                 if next_cap < floor or attempt == _MAX_OOM_HALVINGS:

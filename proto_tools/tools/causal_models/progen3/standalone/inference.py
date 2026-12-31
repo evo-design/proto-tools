@@ -52,9 +52,10 @@ class ProGen3Model:
         """
         logger.update_status("Loading ProGen3 weights")
 
-        from standalone_helpers import set_current_cuda_device
+        from standalone_helpers import device_kind, set_current_cuda_device
 
-        set_current_cuda_device(device)
+        if device_kind(device) == "cuda":
+            set_current_cuda_device(device)
 
         import torch
         from progen3.modeling import ProGen3ForCausalLM

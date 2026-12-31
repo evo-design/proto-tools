@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from proto_tools.tools.tool_registry import ToolSpec
+from proto_tools.utils.device import parse_device_string
 
 EXCLUDED_CATEGORIES: frozenset[str] = frozenset({"database_retrieval"})
 
@@ -56,4 +57,7 @@ def build_inputs_and_config(
         config_kwargs.setdefault("out_prefix", str(tmp_path / "blast_db"))
 
     config = spec.config_model.minimal(**config_kwargs)
+    # An explicit gpu request keeps a GPU test off cpu where the tool's GPU kind is not visible
+    if spec.uses_gpu and "device" not in config.model_fields_set and parse_device_string(config.device).kind == "gpu":
+        config = spec.config_model.minimal(**config_kwargs, device=config.device)
     return inputs, config

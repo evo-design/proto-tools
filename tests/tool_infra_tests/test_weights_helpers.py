@@ -85,7 +85,7 @@ def _wait_past_clock_tick(path: Path) -> None:
     """Wait out ``path``'s timestamp tick, so a stamp written afterwards is not "racy".
 
     A tick is a few milliseconds on most filesystems but a whole second on those that store
-    timestamps in seconds (Lustre, used for shared model caches).
+    timestamps in seconds (as some parallel filesystems used for shared model caches do).
     """
     whole_seconds = path.lstat().st_ctime_ns % 1_000_000_000 == 0
     _real_sleep(1.05 if whole_seconds else 0.05)

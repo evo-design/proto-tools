@@ -26,7 +26,6 @@ from proto_tools.utils import (
     BaseToolOutput,
     ConfigField,
     ToolInstance,
-    return_invalid_protein_chars,
 )
 from proto_tools.utils.device import RemoteDevice
 from proto_tools.utils.tool_io import Metrics
@@ -53,6 +52,8 @@ class BioEmuInput(StructurePredictionInput):
 
     SUPPORTED_ENTITY_TYPES: ClassVar[set[str]] = {"protein"}
     ALLOWS_CHAIN_MODIFICATIONS: ClassVar[bool] = False
+    # BioEmu embeds a sequence residue by residue and has no token for an unknown one.
+    PROTEIN_EXTRA_RESIDUES: ClassVar[str] = ""
 
     @field_validator("complexes", mode="after")
     @classmethod
@@ -66,14 +67,6 @@ class BioEmuInput(StructurePredictionInput):
                 )
 
             chain_seq = comp.chain_sequences[0]  # SUPPORTED_ENTITY_TYPES rejects ligands upstream
-            invalid_chars = return_invalid_protein_chars(chain_seq)
-            if invalid_chars:
-                raise ValueError(
-                    f"Invalid protein characters in complex {comp_idx}: "
-                    f"{', '.join(sorted(invalid_chars))}. "
-                    "BioEmu requires standard amino acid sequences."
-                )
-
             if len(chain_seq) > 500:
                 logger.warning(
                     f"Complex {comp_idx} has {len(chain_seq)} residues. "

@@ -39,20 +39,12 @@ from proto_tools.tools.masked_models.codonfm.shared_data_models import CODONFM_M
 from proto_tools.tools.mutagenesis.codons import CODON_TO_AA
 from proto_tools.transforms.masking import RandomMaskingStrategy
 from tests.conftest import benchmark_twice, make_persistent_fixture
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
 
 _persistent_tool = make_persistent_fixture("codonfm")
 
 # A short in-frame CDS (ATG start) reused across the model integration tests.
 _CDS = "ATGGTGAGCAAGGGCGAGGAGCTGTTCACC"  # 30 nt, 10 codons
-
-
-def _skip_if_no_gpu() -> None:
-    from proto_tools.utils.device import number_of_visible_gpus
-
-    if number_of_visible_gpus() < 1:
-        pytest.skip("CodonFM GPU test requires a visible CUDA GPU")
 
 
 # ---------------------------------------------------------------------------
@@ -494,28 +486,23 @@ def test_codonfm_sample_can_pin_the_start_codon(monkeypatch) -> None:
 @pytest.mark.slow
 def test_codonfm_fitness_real_gpu() -> None:
     """Real GPU smoke test for CodonFM fitness through the tool worker."""
-    _skip_if_no_gpu()
-
     result = run_codonfm_fitness(
         CodonFMFitnessInput(sequences=[_CDS, "ATGGCCACCGTG"]),
-        CodonFMFitnessConfig(model_checkpoint="encodon_80m", batch_size=2, device="cuda"),
+        CodonFMFitnessConfig(model_checkpoint="encodon_80m", batch_size=2, device="gpu"),
     )
     validate_output(result)
     assert result.tool_id == "codonfm-fitness"
     assert len(result.results) == 2
     assert all(math.isfinite(r.fitness) for r in result.results)
-    assert_metrics_in_spec(result)
 
 
 @pytest.mark.uses_gpu
 @pytest.mark.slow
 def test_codonfm_embeddings_real_gpu() -> None:
     """Real GPU smoke test for CodonFM CLS embeddings."""
-    _skip_if_no_gpu()
-
     result = run_codonfm_embeddings(
         CodonFMEmbeddingsInput(sequences=[_CDS]),
-        CodonFMEmbeddingsConfig(model_checkpoint="encodon_80m", device="cuda"),
+        CodonFMEmbeddingsConfig(model_checkpoint="encodon_80m", device="gpu"),
     )
     assert result.tool_id == "codonfm-embedding"
     embedding = result.results[0].embedding
@@ -527,8 +514,6 @@ def test_codonfm_embeddings_real_gpu() -> None:
 @pytest.mark.slow
 def test_codonfm_score_real_gpu() -> None:
     """Real GPU smoke test for CodonFM mutation scoring (a synonymous vs missense substitution)."""
-    _skip_if_no_gpu()
-
     result = run_codonfm_score(
         CodonFMScoreInput(
             mutations=[
@@ -536,7 +521,7 @@ def test_codonfm_score_real_gpu() -> None:
                 {"sequence": _CDS, "codon_position": 2, "ref_codon": "GTG", "alt_codon": "AAA"},  # missense
             ]
         ),
-        CodonFMScoreConfig(model_checkpoint="encodon_80m", batch_size=2, device="cuda"),
+        CodonFMScoreConfig(model_checkpoint="encodon_80m", batch_size=2, device="gpu"),
     )
     assert len(result.results) == 2
     for row in result.results:
@@ -595,11 +580,9 @@ def test_codonfm_gradient_probability_mode_matches_logit_mode() -> None:
     gradients are related by the softmax Jacobian:
     ``g_logit[i] = p[i] * (g_prob[i] - sum_j p[j] * g_prob[j])``.
     """
-    _skip_if_no_gpu()
-
     logits = one_hot_codon_logits(_CDS, sharpness=2.0)
     probabilities = [[math.exp(v) / sum(math.exp(u) for u in row) for v in row] for row in logits]
-    config = CodonFMGradientConfig(model_checkpoint="encodon_80m", batch_size=4, device="cuda")
+    config = CodonFMGradientConfig(model_checkpoint="encodon_80m", batch_size=4, device="gpu")
 
     logit_mode = run_codonfm_gradient(CodonFMGradientInput(inputs=logits, temperature=1.0), config)
     probability_mode = run_codonfm_gradient(CodonFMGradientInput(inputs=probabilities, temperature=None), config)
@@ -626,11 +609,9 @@ def test_codonfm_gradient_probability_mode_matches_logit_mode() -> None:
 @pytest.mark.slow
 def test_codonfm_gradient_real_gpu() -> None:
     """Real GPU smoke test for the differentiable masked-PLL codon objective."""
-    _skip_if_no_gpu()
-
     result = run_codonfm_gradient(
         CodonFMGradientInput(inputs=one_hot_codon_logits(_CDS, sharpness=2.0), temperature=0.6),
-        CodonFMGradientConfig(model_checkpoint="encodon_80m", batch_size=4, device="cuda"),
+        CodonFMGradientConfig(model_checkpoint="encodon_80m", batch_size=4, device="gpu"),
     )
     validate_output(result)
     assert result.tool_id == "codonfm-gradient"
@@ -650,15 +631,13 @@ def test_codonfm_gradient_real_gpu() -> None:
 @pytest.mark.slow
 def test_codonfm_sample_real_gpu() -> None:
     """Real GPU smoke test: masked-codon resampling preserves length and stays codon-aligned."""
-    _skip_if_no_gpu()
-
     result = run_codonfm_sample(
         CodonFMSampleInput(sequences=[_CDS]),
         CodonFMSampleConfig(
             model_checkpoint="encodon_80m",
             masking_strategy=RandomMaskingStrategy(num_mutations=3),
             temperature=1.0,
-            device="cuda",
+            device="gpu",
             seed=0,
         ),
     )
@@ -678,14 +657,13 @@ def test_codonfm_sample_real_gpu_rewrites_only_the_masked_codon() -> None:
     overwrites that position with ``mask_token_id``. If the swap leaked, or the position were
     off by one, an unmasked codon would come back changed.
     """
-    _skip_if_no_gpu()
     original = [_CDS[i : i + 3] for i in range(0, len(_CDS), 3)]
     target = 4
     masked = "".join("___" if index == target else codon for index, codon in enumerate(original))
 
     result = run_codonfm_sample(
         CodonFMSampleInput(sequences=[masked]),
-        CodonFMSampleConfig(model_checkpoint="encodon_80m", device="cuda", seed=0),
+        CodonFMSampleConfig(model_checkpoint="encodon_80m", device="gpu", seed=0),
     )
     sampled = [result.sequences[0][i : i + 3] for i in range(0, len(_CDS), 3)]
 
@@ -705,10 +683,9 @@ def test_codonfm_sample_real_gpu_never_encodes_an_excluded_amino_acid() -> None:
     excluded residues at every seed tried at this length, so a clean constrained run is evidence
     the codons were withheld rather than a lucky draw.
     """
-    _skip_if_no_gpu()
     excluded = ["C", "L", "W"]
     masked = "___" * 60
-    config = {"model_checkpoint": "encodon_80m", "device": "cuda", "temperature": 2.0, "seed": 0}
+    config = {"model_checkpoint": "encodon_80m", "device": "gpu", "temperature": 2.0, "seed": 0}
 
     result = run_codonfm_sample(
         CodonFMSampleInput(sequences=[masked]),
@@ -730,16 +707,14 @@ def test_codonfm_sample_real_gpu_never_encodes_an_excluded_amino_acid() -> None:
 @pytest.mark.slow
 def test_codonfm_gradient_forward_mode_matches_backward_loss() -> None:
     """compute_gradient=False keeps the scalar masked-PLL objective identical to the backward pass."""
-    _skip_if_no_gpu()
-
     inputs = CodonFMGradientInput(inputs=one_hot_codon_logits(_CDS, sharpness=2.0), temperature=0.6)
     backward = run_codonfm_gradient(
-        inputs, CodonFMGradientConfig(model_checkpoint="encodon_80m", batch_size=4, seed=42, device="cuda")
+        inputs, CodonFMGradientConfig(model_checkpoint="encodon_80m", batch_size=4, seed=42, device="gpu")
     )
     forward = run_codonfm_gradient(
         inputs,
         CodonFMGradientConfig(
-            model_checkpoint="encodon_80m", batch_size=4, seed=42, compute_gradient=False, device="cuda"
+            model_checkpoint="encodon_80m", batch_size=4, seed=42, compute_gradient=False, device="gpu"
         ),
     )
     assert backward.results[0].terms[0].gradient is not None and forward.results[0].terms[0].gradient is None

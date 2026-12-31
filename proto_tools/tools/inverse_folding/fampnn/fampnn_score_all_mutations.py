@@ -17,10 +17,10 @@ from proto_tools.tools.inverse_folding.fampnn._readable import fampnn_readable_p
 from proto_tools.tools.inverse_folding.shared_data_models import flat_readable_positions
 from proto_tools.tools.tool_registry import tool
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     InputField,
     ToolInstance,
 )
@@ -78,7 +78,7 @@ class FAMPNNScoreAllMutationsInput(BaseToolInput):
     )
 
 
-class FAMPNNScoreAllMutationsConfig(BaseConfig):
+class FAMPNNScoreAllMutationsConfig(GPUToolConfig):
     """Configuration for exhaustive FAMPNN mutation scoring.
 
     Attributes:
@@ -99,12 +99,6 @@ class FAMPNNScoreAllMutationsConfig(BaseConfig):
         default=16,
         ge=1,
         description="Number of positions to score simultaneously on GPU.",
-    )
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on",
-        include_in_key=False,
     )
 
 

@@ -4,7 +4,7 @@ Toolkit versions pinned to a hash of the toolkit's source.
 
 Each toolkit's ``versions.yaml`` maps version to source hash, newest first. The hash
 covers the files a toolkit's results depend on. These include toolkit files
-other than docs, examples, and example data, along with its shared environment,
+other than docs, examples, example data, and ``platforms.yaml``, along with its shared environment,
 category modules, and first-party model definitions. The toolkit
 and category ``__init__.py`` files only re-export tools, so they are left out. Python
 comments and blank lines are ignored, while docstring edits change the hash. See
@@ -25,6 +25,8 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
+
+from proto_tools.backends import REFERENCE
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +54,9 @@ _UNHASHED_ENTRIES = frozenset(
 _EXAMPLE_DATA_PREFIX = "example_"
 
 _DOC_SUFFIXES = frozenset({".md", ".ipynb"})
+
+# Files anywhere in a toolkit or shared env that record verification, not behaviour.
+_UNHASHED_NAMES = frozenset({"platforms.yaml"})
 
 
 def defining_files(tool_key: str) -> list[Path]:
@@ -139,8 +144,9 @@ def hashed_files(toolkit_dir: Path) -> dict[str, Path]:
         toolkit_dir (Path): The toolkit directory.
 
     Returns:
-        dict[str, Path]: Label (``toolkit/...``, ``env/...``, or, for a shared module, its
-            ``proto_tools/...`` path) to absolute file path.
+        dict[str, Path]: Mapping from label to absolute file path—``toolkit/...`` for toolkit files,
+            ``env/...`` or ``env_<backend>/...`` for shared environments referenced by a backend
+            directory, and ``proto_tools/...`` for shared first-party modules.
     """
     from proto_tools.tools import ToolRegistry
     from proto_tools.utils.tool_instance import ToolInstance
@@ -152,13 +158,16 @@ def hashed_files(toolkit_dir: Path) -> dict[str, Path]:
         if not (p.parent == toolkit_dir and p.name.startswith(_EXAMPLE_DATA_PREFIX))
     }
 
-    try:
-        env_dir, _env_name = ToolInstance._packaged_env_def(toolkit_dir.name)
-    except ValueError:
-        env_dir = None  # no standalone environment, e.g. an HTTP-only database fetch
-    if env_dir is not None and not env_dir.resolve().is_relative_to(toolkit_dir):
-        env_dir = env_dir.resolve()
-        files |= {f"env/{p.relative_to(env_dir).as_posix()}": p for p in _walk(env_dir)}
+    # Each backend folder may name a shared env outside the toolkit; reference keeps the plain env/ label.
+    for backend in [REFERENCE, *sorted(p.name.removeprefix("standalone_") for p in toolkit_dir.glob("standalone_*"))]:
+        try:
+            env_dir, _env_name = ToolInstance._packaged_env_def(toolkit_dir.name, backend)
+        except ValueError:
+            continue  # no standalone environment, e.g. an HTTP-only database fetch
+        if not env_dir.resolve().is_relative_to(toolkit_dir):
+            env_dir = env_dir.resolve()
+            label = "env" if backend == REFERENCE else f"env_{backend}"
+            files |= {f"{label}/{p.relative_to(env_dir).as_posix()}": p for p in _walk(env_dir)}
 
     # A category's __init__.py only re-exports its toolkits, so it never changes behaviour.
     shared = (
@@ -285,7 +294,12 @@ def _walk(root: Path, top_level_skip: frozenset[str] = frozenset()) -> Iterator[
         parts = path.relative_to(root).parts
         if parts[0] in top_level_skip or not path.is_file():
             continue
-        if "__pycache__" in parts or path.name.startswith(".") or path.suffix in {".pyc", *_DOC_SUFFIXES}:
+        if (
+            "__pycache__" in parts
+            or path.name.startswith(".")
+            or path.name in _UNHASHED_NAMES
+            or path.suffix in {".pyc", *_DOC_SUFFIXES}
+        ):
             continue
         yield path
 

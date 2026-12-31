@@ -36,6 +36,7 @@ from proto_tools.utils.sequence_logits import (
     ProteinSequenceLogits,
     SequenceLogits,
 )
+from tests._gpu_mocks import fake_gpus
 
 
 def _gradient_specs() -> list[Any]:
@@ -402,6 +403,7 @@ def test_single_item_normalizes_and_empty_is_rejected(spec: Any) -> None:
         spec.input_model(inputs=[])
 
 
+@fake_gpus(2)
 def test_gradient_batch_fans_out_across_pool_slots(monkeypatch: pytest.MonkeyPatch) -> None:
     """A batch split across two pool workers returns one result per item, in input order.
 
@@ -414,8 +416,6 @@ def test_gradient_batch_fans_out_across_pool_slots(monkeypatch: pytest.MonkeyPat
     from proto_tools.utils.tool_instance import ToolInstance
     from proto_tools.utils.tool_pool import ToolPool
 
-    # esm2-gradient is a GPU tool, so the pool needs slots; the faked worker lets them be fictional.
-    monkeypatch.setattr("proto_tools.utils.tool_pool.number_of_visible_gpus", lambda: 2)
     DeviceManager.reset_instance()
     ToolInstance.clear_all()
 
@@ -495,8 +495,12 @@ def test_relaxation_formula_runs_in_jax_env() -> None:
 
 
 @pytest.mark.uses_env
+@pytest.mark.pins_backend("reference")
 def test_alphafold2_relaxation_matches_the_contract_in_env() -> None:
     """AlphaFold2 relaxes inside ColabDesign, so its own blend is checked against the contract.
+
+    Pinned to the reference backend: ColabDesign is what relaxes, and it lives in that environment
+    alone. The colabfold environment holds the port's binaries and has no ``soft_seq`` to compare.
 
     ``_alphafold2_relaxation_env_checks.py`` compares ColabDesign's ``soft_seq`` against the
     shared formula, and ties the no-preprocessing case to ``relaxed_sequence_jax``.

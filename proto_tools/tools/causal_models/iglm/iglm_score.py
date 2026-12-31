@@ -93,6 +93,10 @@ class IgLMScoringConfig(CausalModelScoringConfig):
         kwargs.setdefault("model_checkpoint", "IgLM-S")
         return cast("IgLMScoringConfig", super().minimal(**kwargs))
 
+    def cpu_warning(self) -> str | None:
+        """Return None because IgLM checkpoints are small enough to run on CPU."""
+        return None
+
 
 # ============================================================================
 # Tool Implementation

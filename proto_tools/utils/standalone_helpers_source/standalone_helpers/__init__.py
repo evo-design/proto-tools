@@ -47,23 +47,21 @@ from .compression import (
     compress_array,
     is_compressed_array,
 )
-from .containers import (
-    ContainerRuntime,
-    ResolvedExecutable,
-    resolve_container_runtime,
-    resolve_executable,
-)
 from .device import (
     _apply_jax_subprocess_env,
     _parse_cuda_indices,
+    device_kind,
+    empty_cache,
     get_subprocess_device_env,
+    gpu_shares_system_memory,
     move_model_to_device,
     resolve_jax_device,
     set_current_cuda_device,
 )
 from .memory import get_jax_memory_stats, get_pytorch_memory_stats
 from .msa_usage import count_a3m_rows, report_msa_rows_loaded
-from .oom import GpuOutOfMemoryError, is_cuda_oom, oom_guard, raise_oom, release_cuda_memory
+from .oom import GpuOutOfMemoryError, is_gpu_oom, oom_guard, raise_oom, release_gpu_memory
+from .page_cache import warm_weights
 from .recovery import is_checkpoint_corruption_error, retry_on_checkpoint_corruption
 
 # ``iterative_sampling`` is not re-exported: it imports torch at module level, so keeping it off the package init lets torch-less envs (CI) import this package. Standalones import the submodule directly.
@@ -102,15 +100,13 @@ __all__ = [
     "_COMPRESSED_ARRAY_SENTINEL",
     "compress_array",
     "is_compressed_array",
-    # container execution
-    "ContainerRuntime",
-    "ResolvedExecutable",
-    "resolve_container_runtime",
-    "resolve_executable",
     # device
     "_apply_jax_subprocess_env",
     "_parse_cuda_indices",
+    "device_kind",
+    "empty_cache",
     "get_subprocess_device_env",
+    "gpu_shares_system_memory",
     "move_model_to_device",
     "set_current_cuda_device",
     "resolve_jax_device",
@@ -122,10 +118,12 @@ __all__ = [
     "report_msa_rows_loaded",
     # oom
     "GpuOutOfMemoryError",
-    "is_cuda_oom",
+    "is_gpu_oom",
     "oom_guard",
     "raise_oom",
-    "release_cuda_memory",
+    "release_gpu_memory",
+    # page cache
+    "warm_weights",
     # checkpoint recovery
     "is_checkpoint_corruption_error",
     "retry_on_checkpoint_corruption",

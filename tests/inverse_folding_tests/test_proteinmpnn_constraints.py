@@ -564,7 +564,8 @@ def test_scoring_does_not_warn_about_a_user_excluded_readable_position(monkeypat
     with caplog.at_level(logging.WARNING):
         payload = _score_payload(monkeypatch, structure, excluded={"A": [2]})
 
-    assert caplog.text == ""
+    proteinmpnn = "proto_tools.tools.inverse_folding.proteinmpnn"
+    assert [r.getMessage() for r in caplog.records if r.name.startswith(proteinmpnn)] == []
     assert payload["fixed_positions"] is not None
 
 

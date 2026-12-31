@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from proto_tools.utils.tool_cache import ToolCache, _program_tool_cache
+from tests._gpu_mocks import fake_gpus
 from tests.conftest import benchmark_twice, make_persistent_fixture, random_dna_sequences
 from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import validate_output
@@ -20,13 +21,6 @@ def fresh_cache():
     token = _program_tool_cache.set(cache)
     yield cache
     _program_tool_cache.reset(token)
-
-
-def _skip_if_no_gpu() -> None:
-    from proto_tools.utils.device import number_of_visible_gpus
-
-    if number_of_visible_gpus() < 1:
-        pytest.skip("PARADE GPU test requires a visible CUDA GPU")
 
 
 def test_parade_input_normalizes_and_validates() -> None:
@@ -167,7 +161,7 @@ def test_parade_checkpoint_link_vs_path_and_https_enforcement() -> None:
         == "https://example.com/X.ckpt"
     )
     # Local paths pass through unchanged and are NOT treated as links.
-    for path in ("/oak/checkpoints/model.ckpt", "model.ckpt", "sub/model.ckpt", "./model.ckpt"):
+    for path in ("/data/checkpoints/model.ckpt", "model.ckpt", "sub/model.ckpt", "./model.ckpt"):
         assert ParadeActivityConfig(model_checkpoint=path).model_checkpoint == path
     assert ParadeActivityConfig().model_checkpoint == "parade"
     with pytest.raises(ValueError, match="model_checkpoint must not be empty"):
@@ -393,6 +387,7 @@ def test_parade_gradient_term_resolves_cell_line_name() -> None:
     assert shorthand.gradient_terms[0].id == "activity", "the id names the kind, the selector the cell"
 
 
+@fake_gpus(1)
 def test_parade_activity_run_dispatches_and_maps_scores(monkeypatch) -> None:
     """run_parade_activity dispatches to the worker and pivots per-cell scores."""
     import proto_tools.tools.sequence_scoring.parade.parade_activity as parade_activity
@@ -519,6 +514,7 @@ def test_parade_activity_accepts_mixed_lengths(monkeypatch) -> None:
     assert [r.sequence_length for r in result.results] == [50, 49]
 
 
+@fake_gpus(1)
 def test_parade_stability_run_dispatches_and_maps_log_ratios(monkeypatch) -> None:
     """run_parade_stability dispatches to the worker and maps per-sequence log-ratios."""
     import proto_tools.tools.sequence_scoring.parade.parade_stability as parade_stability
@@ -717,6 +713,7 @@ def test_parade_gradient_config_revalidates_on_assignment_either_way() -> None:
         other.gradient_terms = ["c13"]
 
 
+@fake_gpus(1)
 def test_parade_gradient_run_dispatches_gradient_terms(monkeypatch) -> None:
     """run_parade_gradient dispatches relaxed logits, construct type, and the selected cells."""
     import proto_tools.tools.sequence_scoring.parade.parade_gradient as parade_gradient
@@ -775,8 +772,6 @@ def test_parade_gradient_run_dispatches_gradient_terms(monkeypatch) -> None:
 @pytest.mark.slow
 def test_parade_activity_real_gpu_utr3() -> None:
     """Real GPU smoke test for the distinct 3'UTR checkpoint (6-cell panel incl. c13, ~240 nt)."""
-    _skip_if_no_gpu()
-
     from proto_tools.tools.sequence_scoring.parade import (
         ParadeActivityConfig,
         ParadeActivityInput,
@@ -785,7 +780,7 @@ def test_parade_activity_real_gpu_utr3() -> None:
 
     result = run_parade_activity(
         ParadeActivityInput(sequences=["ACGT" * 60, "TGCA" * 60]),  # 240 nt: the 3'UTR training length
-        ParadeActivityConfig(construct_type="utr3", batch_size=2, device="cuda"),
+        ParadeActivityConfig(construct_type="utr3", batch_size=2, device="gpu"),
     )
 
     assert len(result.results) == 2
@@ -793,7 +788,6 @@ def test_parade_activity_real_gpu_utr3() -> None:
     for sequence_result in result.results:
         assert set(sequence_result.scores) == {"c1", "c2", "c4", "c6", "c17", "c13"}
         assert all(math.isfinite(score) for score in sequence_result.scores.values())
-    assert_metrics_in_spec(result)
 
 
 def _softmax_rows(logits):
@@ -811,8 +805,6 @@ def _softmax_rows(logits):
 @pytest.mark.slow
 def test_parade_gradient_probability_mode_matches_logit_mode() -> None:
     """temperature=None on softmax(L) evaluates the same relaxed sequence as temperature=1.0 on L."""
-    _skip_if_no_gpu()
-
     from proto_tools.tools.sequence_scoring.parade import (
         ParadeGradientConfig,
         ParadeGradientInput,
@@ -820,7 +812,7 @@ def test_parade_gradient_probability_mode_matches_logit_mode() -> None:
     )
 
     logits = [[0.1, 0.2, 0.3, 0.4]] * 50
-    config = ParadeGradientConfig(device="cuda")
+    config = ParadeGradientConfig(device="gpu")
 
     logit_mode = run_parade_gradient(ParadeGradientInput(inputs=[logits], temperature=1.0), config)
     probability_mode = run_parade_gradient(
@@ -838,8 +830,6 @@ def test_parade_gradient_probability_mode_matches_logit_mode() -> None:
 @pytest.mark.slow
 def test_parade_gradient_real_gpu_utr3() -> None:
     """Real GPU smoke test for the 3'UTR differentiable path (c13 objective, ~240 nt)."""
-    _skip_if_no_gpu()
-
     from proto_tools.tools.sequence_scoring.parade import (
         ParadeGradientConfig,
         ParadeGradientInput,
@@ -851,7 +841,7 @@ def test_parade_gradient_real_gpu_utr3() -> None:
         ParadeGradientConfig(
             construct_type="utr3",
             gradient_terms=["c2", "c13"],
-            device="cuda",
+            device="gpu",
         ),
     )
 
@@ -867,8 +857,6 @@ def test_parade_gradient_real_gpu_utr3() -> None:
 @pytest.mark.slow
 def test_parade_stability_real_gpu() -> None:
     """Real GPU smoke test for PARADE 3' UTR stability through the tool worker."""
-    _skip_if_no_gpu()
-
     from proto_tools.tools.sequence_scoring.parade import (
         ParadeStabilityConfig,
         ParadeStabilityInput,
@@ -877,7 +865,7 @@ def test_parade_stability_real_gpu() -> None:
 
     result = run_parade_stability(
         ParadeStabilityInput(sequences=["ACGT" * 46 + "AC", "TGCA" * 46 + "GT"]),  # 186 nt: the training length
-        ParadeStabilityConfig(batch_size=2, device="cuda"),
+        ParadeStabilityConfig(batch_size=2, device="gpu"),
     )
 
     assert len(result.results) == 2
@@ -888,8 +876,6 @@ def test_parade_stability_real_gpu() -> None:
 @pytest.mark.slow
 def test_parade_gradient_real_gpu() -> None:
     """Real GPU smoke test for differentiable PARADE UTR activity."""
-    _skip_if_no_gpu()
-
     from proto_tools.tools.sequence_scoring.parade import (
         ParadeGradientConfig,
         ParadeGradientInput,
@@ -901,7 +887,7 @@ def test_parade_gradient_real_gpu() -> None:
         ParadeGradientConfig(
             construct_type="utr5",
             gradient_terms=["c2", "c6"],
-            device="cuda",
+            device="gpu",
         ),
     )
 
@@ -922,8 +908,6 @@ def test_parade_one_hot_relaxed_input_matches_discrete_activity() -> None:
     transposed nucleotide column or an off-by-one in the relaxed encoding. ``temperature=None``
     is what makes the comparison exact: a softmax over one-hot *logits* would not be one-hot.
     """
-    _skip_if_no_gpu()
-
     from proto_tools.tools.sequence_scoring.parade import (
         ParadeActivityConfig,
         ParadeActivityInput,
@@ -939,7 +923,7 @@ def test_parade_one_hot_relaxed_input_matches_discrete_activity() -> None:
 
     discrete = run_parade_activity(
         ParadeActivityInput(sequences=[sequence]),
-        ParadeActivityConfig(construct_type="utr5", device="cuda"),
+        ParadeActivityConfig(construct_type="utr5", device="gpu"),
     )
     relaxed = run_parade_gradient(
         ParadeGradientInput(inputs=[one_hot], temperature=None),
@@ -947,7 +931,7 @@ def test_parade_one_hot_relaxed_input_matches_discrete_activity() -> None:
             construct_type="utr5",
             gradient_terms=["c2"],
             compute_gradient=False,
-            device="cuda",
+            device="gpu",
         ),
     )
 
@@ -968,15 +952,13 @@ def test_parade_mixed_length_grouping_preserves_order() -> None:
     an interleaved 50/30/50/30 batch over the default utr5 panel and checks each result
     matches the same sequence scored within its own length group, position for position.
     """
-    _skip_if_no_gpu()
-
     from proto_tools.tools.sequence_scoring.parade import (
         ParadeActivityConfig,
         ParadeActivityInput,
         run_parade_activity,
     )
 
-    config = ParadeActivityConfig(construct_type="utr5", device="cuda")
+    config = ParadeActivityConfig(construct_type="utr5", device="gpu")
     interleaved = ["A" * 50, "C" * 30, "GC" * 25, "AT" * 15]  # lengths 50, 30, 50, 30
     mixed = run_parade_activity(ParadeActivityInput(sequences=interleaved), config)
     assert [r.sequence_length for r in mixed.results] == [50, 30, 50, 30]
@@ -984,7 +966,6 @@ def test_parade_mixed_length_grouping_preserves_order() -> None:
     for sequence_result in mixed.results:
         assert set(sequence_result.scores) == {"c1", "c2", "c4", "c6", "c17"}
         assert all(math.isfinite(score) for score in sequence_result.scores.values())
-    assert_metrics_in_spec(mixed)
 
     ref_50 = run_parade_activity(ParadeActivityInput(sequences=["A" * 50, "GC" * 25]), config)
     ref_30 = run_parade_activity(ParadeActivityInput(sequences=["C" * 30, "AT" * 15]), config)
@@ -1014,7 +995,6 @@ def test_parade_activity_benchmark(request: pytest.FixtureRequest) -> None:
 
     result = benchmark_twice(request, "parade", lambda: run_parade_activity(inputs, config))
     validate_output(result)
-    assert_metrics_in_spec(result)
     assert result.tool_id == "parade-activity"
     assert len(result.results) == 25000
 
@@ -1071,7 +1051,6 @@ def test_parade_gradient_benchmark(request: pytest.FixtureRequest) -> None:
 
     result = benchmark_twice(request, "parade", run_batch)
     validate_output(result)
-    assert_metrics_in_spec(result)
     assert result.tool_id == "parade-gradient"
     assert len(result.results) == 256
     assert all(item.terms[0].gradient is not None for item in result.results)

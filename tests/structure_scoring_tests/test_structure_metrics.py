@@ -12,7 +12,6 @@ from proto_tools.tools.structure_scoring.structure_metrics import (
     StructureQualityMetrics,
     run_structure_metrics,
 )
-from tests.tool_infra_tests._metric_helpers import assert_metrics_in_spec
 from tests.tool_infra_tests.test_export_functionality import (
     validate_export_output,
     validate_output,
@@ -100,7 +99,6 @@ END
     pdb_path.write_text(pdb_content)
 
     result = run_structure_metrics(StructureMetricsInput(structures=[str(pdb_path)]))
-    assert_metrics_in_spec(result)
 
     assert isinstance(result, StructureMetricsOutput)
     assert len(result.metrics) == 1

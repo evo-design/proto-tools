@@ -5,7 +5,6 @@ import logging
 import os
 import platform
 import re
-import shutil
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -218,18 +217,22 @@ def resolve_num_threads(configured: int | None) -> int:
 # ============================================================================
 # GPU Info
 # ============================================================================
+_NVIDIA_DRIVER_VERSION_FILES = (Path("/sys/module/nvidia/version"), Path("/proc/driver/nvidia/version"))
+
+
 @functools.lru_cache(maxsize=1)
 def get_gpu_info() -> GPUInfo:
-    """Collect GPU information using nvidia-smi.
+    """Collect GPU information using nvidia-smi, falling back to the CUDA driver when nvidia-smi is unavailable.
 
-    Cached for the lifetime of the process
+    Cached for the lifetime of the process.
 
     Returns:
         GPUInfo: GPU availability, count, driver/CUDA versions, and device details.
     """
-    # Check if CUDA is explicitly disabled
-    cvd = os.environ.get("CUDA_VISIBLE_DEVICES")
-    if cvd is not None and cvd.strip() == "":
+    # CUDA_VISIBLE_DEVICES can hide every GPU ("", or an invalid or repeated first entry)
+    from proto_tools.utils import device
+
+    if device.parse_cuda_visible_devices(os.environ.get("CUDA_VISIBLE_DEVICES")) == []:
         return GPUInfo(
             available=False,
             count=0,
@@ -238,42 +241,21 @@ def get_gpu_info() -> GPUInfo:
             devices=[],
         )
 
-    # Check if nvidia-smi exists
-    if not shutil.which("nvidia-smi"):
-        return GPUInfo(
-            available=False,
-            count=0,
-            driver_version=None,
-            cuda_version=None,
-            devices=[],
-        )
+    if not device.nvidia_smi_present():
+        return _gpu_info_without_nvidia_smi()
 
     try:
-        # Query GPU info
-        result = subprocess.run(
-            [
-                "nvidia-smi",
-                "--query-gpu=index,name,compute_cap,memory.total,driver_version",
-                "--format=csv,noheader,nounits",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=10,
+        out = device._run_nvidia_smi_query(
+            "--query-gpu=index,name,compute_cap,memory.total,driver_version",
+            "--format=csv,noheader,nounits",
         )
-
-        if result.returncode != 0:
-            return GPUInfo(
-                available=False,
-                count=0,
-                driver_version=None,
-                cuda_version=None,
-                devices=[],
-            )
+        if out is None:
+            return _gpu_info_without_nvidia_smi()
 
         devices = []
         driver_version = None
 
-        for line in result.stdout.strip().split("\n"):
+        for line in out.strip().split("\n"):
             if not line.strip():
                 continue
             parts = [p.strip() for p in line.split(",")]
@@ -284,9 +266,7 @@ def get_gpu_info() -> GPUInfo:
                 try:
                     vram_gb = round(float(parts[3]) / 1024, 1)
                 except (ValueError, TypeError):
-                    # Unified memory GPUs (e.g., GB10) report [N/A] for
-                    # dedicated VRAM; fall back to total system RAM since
-                    # it's all GPU-addressable.
+                    # Unified-memory GPUs (e.g., GB10) report [N/A] VRAM; fall back to host RAM.
                     vram_gb = round(_get_ram_gb(), 1)
                 driver_version = parts[4]
 
@@ -319,6 +299,52 @@ def get_gpu_info() -> GPUInfo:
             cuda_version=None,
             devices=[],
         )
+
+
+def get_accelerator_info() -> list[dict[str, Any]]:
+    """Return all accelerators on the machine across all kinds, for display only.
+
+    Enumerates physical devices across the whole machine (matching nvidia-smi indices for CUDA)
+    and ignores ``CUDA_VISIBLE_DEVICES`` and ``PROTO_HIDDEN_ACCELERATORS`` so output matches
+    nvidia-smi and Activity Monitor. Use ``visible_gpus`` for devices available to a call, and
+    :func:`get_gpu_info` for the NVIDIA metadata used to pick a tool environment's CUDA build.
+
+    Returns:
+        list[dict[str, Any]]: One ``{"device", "name", "memory_gb"}`` dict per accelerator, e.g.
+            ``{"device": "mps:0", "name": "Apple M3 Max", "memory_gb": 68.7}``.
+    """
+    from proto_tools.utils.device import get_gpu_memory_info
+
+    return [
+        {"device": f"{gpu.kind}:{gpu.index}", "name": gpu.name, "memory_gb": round(gpu.total_bytes / 1e9, 1)}
+        for gpu in get_gpu_memory_info()
+    ]
+
+
+def _gpu_info_without_nvidia_smi() -> GPUInfo:
+    """Build a minimal GPUInfo from the CUDA driver and kernel module when nvidia-smi is unavailable."""
+    from proto_tools.utils.device import _cuda_inventory
+
+    gpus = _cuda_inventory() or []
+    return GPUInfo(
+        available=bool(gpus),
+        count=len(gpus),
+        driver_version=_kernel_driver_version() if gpus else None,
+        cuda_version=None,
+        devices=[GPUDevice(index=index, name="", compute_capability="", vram_gb=0.0) for index, _ in gpus],
+    )
+
+
+def _kernel_driver_version() -> str | None:
+    """Read the NVIDIA driver version reported by the kernel module, or ``None`` if unavailable."""
+    for path in _NVIDIA_DRIVER_VERSION_FILES:
+        try:
+            match = re.search(r"\d+\.\d+(\.\d+)?", path.read_text())
+        except OSError:
+            continue
+        if match:
+            return match.group(0)
+    return None
 
 
 def _get_cuda_version() -> str | None:
@@ -536,7 +562,7 @@ def _sanitize_hostname(hostname: str) -> str:
     - Collapses consecutive separators and strips leading/trailing ones
     - Truncates to 40 characters
     """
-    # Strip domain suffix: "sh04-15n01.int" -> "sh04-15n01"
+    # Strip domain suffix: "node-01.cluster.local" -> "node-01"
     hostname = hostname.split(".")[0]
     # Keep only filename-safe characters
     hostname = re.sub(r"[^a-zA-Z0-9\-]", "-", hostname)
@@ -586,11 +612,8 @@ def get_platform_id(
         if username:
             parts.append(username)
 
-    # Determine cluster/OS prefix
-    # Named platforms and macOS are already unique; generic OS names
-    # (e.g. "linux") get the hostname appended to disambiguate machines.
-    # Hostname patterns registered in _HOSTNAME_ALIASES resolve to
-    # friendly names and are treated as named platforms (no raw hostname).
+    # Pick cluster/OS prefix; append hostname only for generic OS names (named platforms and
+    # macOS are already unique).
     include_hostname = False
     hostname_alias = _resolve_hostname_alias(platform_info.hostname)
     if "dgx" in platform_info.hostname.lower() or "spark" in platform_info.hostname.lower():
@@ -622,8 +645,9 @@ def get_platform_id(
         elif "v100" in gpu_name:
             gpu_part = "v100"
         else:
-            # Fallback: use compute capability
-            gpu_part = f"sm{gpu_info.devices[0].compute_capability.replace('.', '')}"
+            # Fallback: use compute capability, unknown without nvidia-smi
+            compute_capability = gpu_info.devices[0].compute_capability
+            gpu_part = f"sm{compute_capability.replace('.', '')}" if compute_capability else "gpu"
     else:
         gpu_part = "cpu"
 
@@ -772,6 +796,7 @@ def collect_system_info() -> dict[str, Any]:
                 for d in gpu_info.devices
             ],
         },
+        "accelerators": get_accelerator_info(),
         "parent_process_env": {
             "type": parent_env.type,
             "name": parent_env.name,

@@ -27,14 +27,17 @@ from proto_tools.tools.sequence_alignment.mmseqs2.homology_search import (
     Mmseqs2HomologySearchConfig,
 )
 from proto_tools.utils import (
-    BaseConfig,
     BaseToolInput,
     BaseToolOutput,
     ConfigField,
+    GPUToolConfig,
     GradientResult,
     InputField,
     detect_sequence_type,
     format_sequence_for_error,
+    return_invalid_dna_chars,
+    return_invalid_nucleotide_chars,
+    return_invalid_protein_chars,
 )
 
 if TYPE_CHECKING:
@@ -181,6 +184,8 @@ class StructurePredictionInput(BaseToolInput):
     # Subclasses must define this
     SUPPORTED_ENTITY_TYPES: ClassVar[set[str]]
     ALLOWS_CHAIN_MODIFICATIONS: ClassVar[bool]
+    # Extra allowed protein residues beyond the 20 canonicals (default "X"; narrow to "" if unsupported).
+    PROTEIN_EXTRA_RESIDUES: ClassVar[str] = "X"
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Validate that subclasses define required class attributes."""
@@ -316,6 +321,49 @@ class StructurePredictionInput(BaseToolInput):
 
         return final_complexes
 
+    @field_validator("complexes", check_fields=False)
+    @classmethod
+    def validate_sequence_alphabets(cls, complexes: list[Complex]) -> list[Complex]:
+        """Reject residues or bases outside the predictor's supported alphabet.
+
+        Runs after ``normalize_complexes``, so inferred chain types are checked against their final
+        entity type. Ligand and glycan chains are skipped because SMILES strings and CCD codes are
+        validated separately by ``Fragment`` and ``parse_smiles_string``.
+
+        Args:
+            complexes (list[Complex]): Normalized input complexes.
+
+        Returns:
+            list[Complex]: ``complexes`` unchanged.
+
+        Raises:
+            ValueError: Naming the complex, chain, invalid characters, and 1-based first position.
+        """
+        for comp_idx, comp in enumerate(complexes):
+            for chain_idx, chain in enumerate(comp.chains):
+                if not isinstance(chain, Chain):
+                    continue
+                if chain.entity_type == "protein":
+                    extra = cls.PROTEIN_EXTRA_RESIDUES
+                    invalid = return_invalid_protein_chars(chain.sequence, extra)
+                    allowed = "the twenty canonical amino acids" + (f" and {', '.join(extra)}" if extra else "")
+                elif chain.entity_type == "dna":
+                    invalid = return_invalid_dna_chars(chain.sequence, "N")
+                    allowed = "A, C, G, T and N"
+                elif chain.entity_type == "rna":
+                    invalid = return_invalid_nucleotide_chars(chain.sequence, "N")
+                    allowed = "A, C, G, T, U and N"
+                else:
+                    continue
+                if invalid:
+                    characters = ", ".join(sorted(invalid))
+                    at = next(i for i, c in enumerate(chain.sequence, start=1) if c in invalid)
+                    raise ValueError(
+                        f"Complex {comp_idx}, chain {chain_idx} is a {chain.entity_type} chain carrying "
+                        f"{characters} (first at position {at}); {cls.__name__} accepts {allowed}."
+                    )
+        return complexes
+
     def __len__(self) -> int:
         """Get the number of complexes."""
         return len(self.complexes)
@@ -344,7 +392,7 @@ class StructurePredictionInput(BaseToolInput):
         return entity_type_set
 
 
-class StructurePredictionConfig(BaseConfig):
+class StructurePredictionConfig(GPUToolConfig):
     """Base configuration for structure prediction models.
 
     Structure prediction tools inherit these shared settings and add
@@ -360,12 +408,6 @@ class StructurePredictionConfig(BaseConfig):
             and adds noticeable serialization cost. Default: ``False``.
     """
 
-    device: str = ConfigField(
-        title="Device",
-        default="cuda",
-        description="Device to run the model on (e.g., 'cuda', 'cpu')",
-        include_in_key=False,
-    )
     include_pae_matrix: bool = ConfigField(
         title="Include PAE Matrix",
         default=False,
@@ -441,10 +483,8 @@ class MSAStructurePredictionConfig(StructurePredictionConfig):
             StructurePredictionInput | tuple[StructurePredictionInput, MSAStructurePredictionConfig]:
                 Inputs with MSAs populated, paired with a use_msa-enabled config when MSAs were supplied.
         """
-        # Pre-supplied MSAs bypass the search and its query-row remap; validate their chain
-        # keying so every predictor catches mis-keyed MSAs uniformly, then return a config
-        # with use_msa=True so the model actually consumes them. Returned as a copy, never
-        # assigned: mutating self would carry use_msa=True into the caller's later calls.
+        # Validate pre-supplied MSA chain keys and return a copy with use_msa=True without
+        # mutating the caller's config.
         if inputs.msas is not None:
             _validate_complex_msas_match_chains(inputs.complexes, inputs.msas)
             return inputs, self.model_copy(update={"use_msa": True})
@@ -625,10 +665,8 @@ def _preprocess_structure_prediction_msas(
         msa_search_config = msa_search_config.model_copy()
         msa_search_config._client_identity = client_identity
 
-    # Build query groups + per-complex reassembly plan: heterocomplex chains → one paired group;
-    # single-chain / homo-multimer → unpaired queries deduped by sequence. Every query carries a
-    # globally-unique sequence_id (`u{idx}` singletons, `p{group}_{chain}` paired) since shared chains
-    # can recur across groups and sequence-hash auto-ids would reject them as duplicates.
+    # Group heterocomplexes for paired search and dedup singletons/homo-multimers by sequence;
+    # assign unique sequence_ids (u{idx} / p{group}_{chain}) so repeated chains don't collide.
     queries_input: list[tuple[str, str] | list[tuple[str, str]]] = []
     unpaired_seq_to_query_idx: dict[str, int] = {}
     # Per complex: (protein chains as (chain_idx, sequence), paired group index or None).
@@ -689,9 +727,7 @@ def _preprocess_structure_prediction_msas(
         if msa is not None:
             seq_to_msa[seq] = msa
 
-    # Reassemble one bundle per complex. Keep an explicit empty bundle when a
-    # completed search found no homologs: dropping it would erase the difference
-    # between "not requested" and "requested with no hits" before dispatch.
+    # Keep an explicit empty bundle on zero hits to distinguish "searched, no hits" from "not requested".
     msas_list: list[ComplexMSAs] = []
     for protein_chains, paired_query_idx in complex_plans:
         per_chain: dict[int, MSA] = {}
@@ -703,9 +739,7 @@ def _preprocess_structure_prediction_msas(
             unpaired_per_chain: dict[int, MSA] | None = None
             if any(m is not None for m in paired_result.paired_msas):
                 chain_msas, paired = paired_result.paired_msas, True
-                # The same search already produced each chain's deep unpaired MSA; retain it
-                # (as unpaired_per_chain) so predictors can use full per-chain depth alongside
-                # the paired rows, instead of discarding it.
+                # Retain each chain's deep unpaired MSA alongside the paired rows for extra depth.
                 if any(m is not None for m in paired_result.msas):
                     unpaired_per_chain = {
                         ch_idx: umsa

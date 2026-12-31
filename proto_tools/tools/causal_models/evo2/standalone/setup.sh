@@ -3,12 +3,13 @@
 set -euo pipefail
 source standalone_helpers.sh
 
-if [ "$(uname -s)" != "Linux" ] || [ "$(uname -m)" != "x86_64" ]; then
-    echo "ERROR: Evo 2 Flash requires Linux x86_64 and an NVIDIA GPU" >&2
+ARCH=$(uname -m)
+if [ "$(uname -s)" != "Linux" ] || { [ "$ARCH" != "x86_64" ] && [ "$ARCH" != "aarch64" ]; }; then
+    echo "ERROR: Evo 2 Flash requires Linux (x86_64 or aarch64) and an NVIDIA GPU" >&2
     exit 1
 fi
 
-VLLM_WHEEL="https://github.com/vllm-project/vllm/releases/download/v0.26.0/vllm-0.26.0+cu129-cp38-abi3-manylinux_2_28_x86_64.whl"
+VLLM_WHEEL="https://github.com/vllm-project/vllm/releases/download/v0.26.0/vllm-0.26.0+cu129-cp38-abi3-manylinux_2_28_${ARCH}.whl"
 uv pip install --python "$VENV_PATH/bin/python" \
     --extra-index-url https://download.pytorch.org/whl/cu129 \
     --index-strategy unsafe-best-match \

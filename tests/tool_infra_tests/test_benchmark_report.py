@@ -102,7 +102,7 @@ def test_collector_records_and_writes(tmp_path):
 
 
 def test_collector_overwrites_existing_report(tmp_path):
-    """A second run for the same tool overwrites the prior file (no append, no merge)."""
+    """A second run of the same tool and backend replaces that backend's section."""
     collector = BenchmarkReportCollector(output_dir=tmp_path, backend_url=None)
     item = _FakeItem(nodeid="tests/x.py::test_benchmark_esmfold")
     collector.record_result(item, "esmfold-prediction", "passed", 1.0)
@@ -115,3 +115,27 @@ def test_collector_overwrites_existing_report(tmp_path):
     assert "status-failed" in text
     assert "timeout" in text
     assert "status-passed" not in text
+
+
+def test_each_backend_gets_a_section_and_a_narrowed_run_keeps_the_others(tmp_path):
+    """Backends render as sections in registered order; rerunning one leaves the other's numbers, and a skip keeps them."""
+    item = _FakeItem(nodeid="tests/x.py::test_benchmark_mock")
+    collector = BenchmarkReportCollector(output_dir=tmp_path, backend_url=None)
+    collector.record_result(item, "mock-mps-tool-run", "passed", 2.0, backend="mock_metal")
+    collector.record_result(item, "mock-mps-tool-run", "passed", 1.0, backend="reference")
+    collector.write_reports()
+
+    narrowed = BenchmarkReportCollector(output_dir=tmp_path, backend_url=None)
+    narrowed.record_result(item, "mock-mps-tool-run", "failed", 3.0, backend="mock_metal", error_message="boom")
+    narrowed.write_reports()
+
+    # Another machine that cannot run mock_metal skips it, which measures nothing
+    elsewhere = BenchmarkReportCollector(output_dir=tmp_path, backend_url=None)
+    elsewhere.record_result(item, "mock-mps-tool-run", "skipped", 0.0, backend="mock_metal")
+    elsewhere.write_reports()
+
+    text = (tmp_path / "mock_mps_tool" / "mock-mps-tool-run.md").read_text()
+    assert text.count("# `mock-mps-tool-run`") == 1
+    reference, mock_metal = text.split("## `reference`")[1].split("## `mock_metal`")
+    assert "1.00s" in reference and "status-passed" in reference
+    assert "3.00s" in mock_metal and "### Error" in mock_metal and "2.00s" not in mock_metal
