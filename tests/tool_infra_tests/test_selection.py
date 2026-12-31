@@ -217,13 +217,16 @@ def test_a_local_benchmark_run_runs_every_backend_unless_narrowed(config, expect
     assert b.run_backend(config) == expected
 
 
-def test_benchmark_mode_keeps_a_benchmark_that_runs_no_tool_env() -> None:
-    config = _config(benchmark=True)
-    config.hook = types.SimpleNamespace(pytest_deselected=lambda **kwargs: pytest.fail("deselected"))
+@pytest.mark.parametrize(("backend", "kept"), [(None, True), (b.ALL, True), (MOCK_METAL, False)])
+def test_benchmark_mode_keeps_a_benchmark_that_runs_no_tool_env(backend: str | None, kept: bool) -> None:
+    """``--backend all`` asks for every backend, so it keeps such a benchmark; naming one narrows to env tests."""
+    config, dropped = _config(backend, benchmark=True), []
+    config.hook = types.SimpleNamespace(pytest_deselected=lambda **kwargs: dropped.extend(kwargs["items"]))
     item = _item(benchmark=_CPU, uses_env=False)
     items = [item]
     b.select(config, items)
-    assert items == [item]
+    assert items == ([item] if kept else [])
+    assert dropped == ([] if kept else [item])
 
 
 @pytest.mark.parametrize(

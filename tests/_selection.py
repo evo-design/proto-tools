@@ -14,14 +14,16 @@ their toolkits. One whose tools cannot, but whose toolkit can (an env check thro
   users. ``--backend NAME`` is a filter. It keeps the tests that run a tool env (``uses_env``) of a
   tool implementing NAME (for a test that belongs to a toolkit only, of a toolkit with a tool
   implementing NAME), and the tests whose ``pins_backend`` marker lists NAME, and runs each once
-  with ``PROTO_BACKEND=NAME`` and ``PROTO_BACKEND_STRICT=1``. ``--backend all`` keeps the same tests
-  and runs an unmarked one once per backend, as copies whose ID ends in the backend; a
-  ``pins_backend`` test runs once.
+  with ``PROTO_BACKEND=NAME`` and ``PROTO_BACKEND_STRICT=1``. ``--backend all`` names every backend
+  rather than narrowing to one, so it does not narrow selection either: it keeps those tests and the
+  tests that run no tool env, runs an unmarked env test once per backend, as copies whose ID ends in
+  the backend, and runs a ``pins_backend`` test or a test with no tool env once.
 - Benchmark mode (``--benchmark``, ``--benchmark-report``, ``--benchmark-app``) runs every backend
-  by default, as ``--backend all`` does, but keeps the benchmarks that run no tool env, once each.
-  ``--backend NAME`` narrows it as usual. Under ``--use-modal`` it runs each once, on the deployment:
-  without ``--backend`` on whichever backend the deployment resolves, with it on that backend, which
-  reaches the container through ``PROTO_BACKEND``.
+  by default, as ``--backend all`` does. ``--backend NAME`` narrows it as usual. Under
+  ``--use-modal`` it runs each once, on the deployment: without ``--backend`` on whichever backend
+  the deployment resolves, with it on that backend, which reaches the container through
+  ``PROTO_BACKEND``. Refreshing a deployment's benchmarks on every backend it serves therefore
+  needs ``--backend all``.
 
 A guard, installed for each kept test, checks the calls it makes:
 
@@ -298,7 +300,7 @@ def select(config: pytest.Config, items: list[pytest.Item]) -> None:
             continue
         runs = backend_runs(item, requested)
         if not runs:
-            (dropped if explicit is not None else kept).append(item)
+            (dropped if explicit not in (None, ALL) else kept).append(item)
             continue
         own, tool_tier = own_toolkits(item), bool(_warm_workers.tested_tool_keys(item))
         for run in runs:
